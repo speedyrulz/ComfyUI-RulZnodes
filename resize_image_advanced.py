@@ -12,6 +12,10 @@ a few additions:
   * upscale_mode      - "upscale_by" multiplies both edges of the target size,
                         "total_megapixels" scales the target to the nearest total
                         pixel count. Both respect divisible_by.
+  * scale_direction   - "both" / "downscale_only" / "upscale_only": limits
+                        upscale_by and total_megapixels so the output is never
+                        larger (downscale_only) or never smaller (upscale_only)
+                        than image_1's pixel count.
   * output resolution - reported back to the node UI after execution.
   * defaults          - upscale_method = lanczos, keep_proportion = crop.
 
@@ -183,6 +187,9 @@ def pad_image(image, left, right, top, bottom, color, pad_mode, mask=None):
 
 def round_to_divisible(value, divisible_by):
     """Round to the nearest multiple of divisible_by (never below one multiple / 1 px)."""
+    # Drop float noise first (e.g. 2000.0000001 from a sqrt) so an exact halfway value
+    # rounds the same way however it was computed.
+    value = round(float(value), 6)
     if divisible_by > 1:
         return max(divisible_by, int(round(value / divisible_by)) * divisible_by)
     return max(1, int(round(value)))
@@ -197,6 +204,7 @@ class ResizeImageV2Advanced:
     keep_proportion_modes = ["stretch", "resize", "pad", "pad_edge", "pad_edge_pixel", "crop", "pillarbox_blur", "total_pixels"]
     upscale_modes = ["disabled", "upscale_by", "total_megapixels"]
     input_size_modes = ["off", "image_1", "image_2"]
+    scale_directions = ["both", "downscale_only", "upscale_only"]
 
     @classmethod
     def INPUT_TYPES(s):
@@ -219,6 +227,7 @@ class ResizeImageV2Advanced:
                 "image_2": ("IMAGE", {"tooltip": "Optional. Only its width/height are used (when use_input_size = image_2); the output is always a resized image_1."}),
                 "mask": ("MASK",),
                 "device": (["cpu", "gpu"],),
+                "scale_direction": (s.scale_directions, {"default": "both", "tooltip": "Limits upscale_by and total_megapixels against image_1's own pixel count.\nboth: scale up or down freely.\ndownscale_only: never larger than image_1; a smaller target is kept, a larger one stays at image_1's pixel count.\nupscale_only: never smaller than image_1; a larger target is kept, a smaller one stays at image_1's pixel count.\nThe result is still rounded to divisible_by."}),
             },
             "hidden": {
                 "unique_id": "UNIQUE_ID",
@@ -233,12 +242,14 @@ class ResizeImageV2Advanced:
 Resizes the image to the specified width and height.
 Size can be taken from image_1 or image_2 (use_input_size), multiplied
 (upscale_by) or fitted to a total pixel count (total_megapixels).
+scale_direction can limit those two to downscaling only or upscaling
+only, relative to image_1's size.
 All target sizes are rounded to the nearest multiple of divisible_by.
 The resulting output resolution is shown on the node.
 """
 
     # ------------------------------------------------------------------
-    def compute_target_size(self, W, H, width, height, use_input_size, upscale_mode, upscale_by, total_megapixels, divisible_by, W2=None, H2=None):
+    def compute_target_size(self, W, H, width, height, use_input_size, upscale_mode, upscale_by, total_megapixels, divisible_by, W2=None, H2=None, scale_direction="both"):
         """Resolve the requested width/height after the advanced options are applied."""
         if use_input_size == "image_1":
             width, height = W, H
@@ -271,18 +282,29 @@ The resulting output resolution is shown on the node.
             base_w *= scale
             base_h *= scale
 
+        # scale_direction: keep the scaled target's pixel count on the allowed side of
+        # image_1's own pixel count. A target on the wrong side is rescaled (keeping its
+        # aspect ratio) to image_1's pixel count, i.e. image_1 is left at its own size.
+        input_pixels = float(W * H)
+        target_pixels = base_w * base_h
+        if (scale_direction == "downscale_only" and target_pixels > input_pixels) or \
+           (scale_direction == "upscale_only" and target_pixels < input_pixels):
+            clamp = math.sqrt(input_pixels / target_pixels)
+            base_w *= clamp
+            base_h *= clamp
+
         return round_to_divisible(base_w, divisible_by), round_to_divisible(base_h, divisible_by)
 
     # ------------------------------------------------------------------
     def resize(self, image_1, use_input_size, width, height, upscale_mode, upscale_by, total_megapixels,
                keep_proportion, upscale_method, divisible_by, pad_color, crop_position, unique_id,
-               device="cpu", image_2=None, mask=None, per_batch=64):
+               device="cpu", image_2=None, mask=None, scale_direction="both", per_batch=64):
         image = image_1
         B, H, W, C = image.shape
         H2, W2 = (image_2.shape[1], image_2.shape[2]) if image_2 is not None else (None, None)
 
         width, height = self.compute_target_size(
-            W, H, width, height, use_input_size, upscale_mode, upscale_by, total_megapixels, divisible_by, W2, H2
+            W, H, width, height, use_input_size, upscale_mode, upscale_by, total_megapixels, divisible_by, W2, H2, scale_direction
         )
 
         # Treat ComfyUI's 64x64 placeholder mask as no mask
