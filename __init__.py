@@ -17,6 +17,7 @@ _MODULES = (
     "generate_text",
     "claude_vision",
     "openrouter_vision",
+    "llm_suite_vision",
     "load_model_clip_vae",
 )
 
