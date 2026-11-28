@@ -729,8 +729,10 @@ loaded, and when more than one is: the message lists them, so pick one by name. 
 computer is skipped by `loaded model`, but you can pick it by name. A name picks the model whose id (or library path)
 is exactly that, and only when it is loaded. The dropdown lists the local models LLM Suite knows when ComfyUI loads
 the node list, and is read again when it is older than about 10 seconds, so a model you load later shows up. When LLM
-Suite is not running, the list is just `loaded model`. OpenRouter models that LLM Suite lists are never used: they
-cost money, and **RulZ OpenRouter Vision** is for them.
+Suite is not running, the list is just `loaded model`. ComfyUI never waits for an LLM Suite that was off at the last
+read: the list is fetched in the background and shows up the next time you refresh the node list (**R**) or reload
+the page. OpenRouter models that LLM Suite lists are never used: they cost money, and **RulZ OpenRouter Vision** is
+for them.
 
 **Images.** The model needs a vision projector: load a vision model in LLM Suite with its mmproj file. When LLM Suite
 says the loaded model has none, the node stops before sending anything and says so.

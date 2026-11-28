@@ -71,6 +71,7 @@ _LOCK = threading.Lock()
 _DROPDOWN = None      # the ids for the dropdown from the last fetch; None until a fetch ended
 _FETCHED_AT = 0.0     # time.monotonic() of the last finished fetch
 _INFLIGHT = None      # an Event while a fetch runs
+_LAST_OK = False      # whether the last fetch reached LLM Suite
 
 
 # ---- the address and the key ----
@@ -144,8 +145,8 @@ def _local_entries(payload):
 
 def _fetch_models(done, base):
     """Worker: GET /v1/models and keep the ids. Runs in a daemon thread; its result is kept even when it comes late."""
-    global _DROPDOWN, _FETCHED_AT, _INFLIGHT
-    ids = []
+    global _DROPDOWN, _FETCHED_AT, _INFLIGHT, _LAST_OK
+    ids, ok = [], False
     try:
         key = _resolve_key()
         if key and re.fullmatch(r"[\x21-\x7e]+", key) is None:
@@ -155,11 +156,12 @@ def _fetch_models(done, base):
         if response.status_code != 200:
             raise ValueError(f"HTTP {response.status_code}")
         ids = sorted({e["id"].strip() for e in _local_entries(response.json())}, key=lambda m: (m.lower(), m))
+        ok = True
     except Exception as e:  # LLM Suite not running, an odd reply: the list is just "loaded model"
         logger.info("RulZ LLM Suite Vision: model list not fetched (%s)", type(e).__name__)
     finally:
         with _LOCK:
-            _DROPDOWN, _FETCHED_AT, _INFLIGHT = [LOADED_MODEL] + ids, time.monotonic(), None
+            _DROPDOWN, _FETCHED_AT, _INFLIGHT, _LAST_OK = [LOADED_MODEL] + ids, time.monotonic(), None, ok
         done.set()
 
 
@@ -169,6 +171,11 @@ def get_models(wait=LIST_WAIT):
     One fetch runs at a time. A result is kept for ten seconds only, because LLM Suite is often not running when
     ComfyUI starts and models get loaded later. When there is no answer in time the list is the last one, or just
     `loaded model`.
+
+    A caller only waits when the last fetch reached LLM Suite, or when no fetch has ended yet. From WSL, a connection
+    to a port nothing listens on in Windows hangs until its timeout instead of being refused at once, so after a
+    failed fetch the last list is returned straight away and the new one is ready for the next caller. ComfyUI calls
+    INPUT_TYPES when its page loads and for every queued prompt, so it must not wait on a server that is off.
     """
     global _INFLIGHT
     try:
@@ -180,8 +187,8 @@ def get_models(wait=LIST_WAIT):
         if stale and _INFLIGHT is None:
             _INFLIGHT = threading.Event()
             threading.Thread(target=_fetch_models, args=(_INFLIGHT, base), daemon=True).start()
-        event = _INFLIGHT
-    if event is not None:
+        event = _INFLIGHT if (_LAST_OK or _DROPDOWN is None) else None
+    if event is not None and wait > 0:
         event.wait(wait)
     with _LOCK:
         return list(_DROPDOWN) if _DROPDOWN is not None else [LOADED_MODEL]
@@ -782,6 +789,9 @@ class RulZLLMSuiteVision:
             logger.info("RulZ LLM Suite Vision: %s", status)
         return {"ui": {"text": ["\n".join(statuses)], "generated": answers}, "result": (answers, thoughts)}
 
+
+# Start the first fetch in the background now, so the browser's first node list does not wait for it.
+get_models(wait=0)
 
 NODE_CLASS_MAPPINGS = {"RulZLLMSuiteVision": RulZLLMSuiteVision}
 NODE_DISPLAY_NAME_MAPPINGS = {"RulZLLMSuiteVision": "RulZ LLM Suite Vision"}
