@@ -10,6 +10,7 @@ import io
 import os
 import shutil
 import string
+import tempfile
 import threading
 from collections import OrderedDict
 
@@ -162,13 +163,27 @@ def _import_one(src, input_dir):
     stem, ext = os.path.splitext(os.path.basename(src))
     dest = os.path.join(input_dir, stem + ext)
     n = 1
+    source_hash = None
     with _import_lock:
         while os.path.exists(dest):
-            if _same_content(src, dest):
-                return os.path.basename(dest)
+            if os.path.getsize(src) == os.path.getsize(dest):
+                if source_hash is None:
+                    source_hash = _sha256(src)
+                if source_hash == _sha256(dest):
+                    return os.path.basename(dest)
             dest = os.path.join(input_dir, f"{stem} ({n}){ext}")
             n += 1
-        shutil.copy2(src, dest)
+        fd, tmp = tempfile.mkstemp(prefix=".rulz-import-", suffix=".tmp", dir=input_dir)
+        try:
+            os.close(fd)
+            shutil.copy2(src, tmp)
+            os.replace(tmp, dest)
+        except BaseException:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+            raise
     return os.path.basename(dest)
 
 

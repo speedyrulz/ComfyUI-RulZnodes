@@ -207,6 +207,15 @@ function applySelection() {
   updateCount();
 }
 
+// The JSON body of a reply, or an error with the server's message (or the HTTP status
+// when the body is not JSON, such as an HTML error page).
+async function responseData(resp) {
+  const data = await resp.json().catch(() => null);
+  if (!resp.ok) throw new Error(data?.error ?? `${resp.status} ${resp.statusText}`);
+  if (data === null) throw new Error("Invalid JSON response");
+  return data;
+}
+
 // Show a folder. The selection belongs to one folder, so it is cleared on a change
 // of folder and kept (for the files that still exist) on a refresh.
 async function open(path) {
@@ -215,8 +224,7 @@ async function open(path) {
   let data;
   try {
     const resp = await api.fetchApi(`${ROUTE}/list?path=${encodeURIComponent(path)}`);
-    data = await resp.json();
-    if (!resp.ok) throw new Error(data?.error ?? `${resp.status} ${resp.statusText}`);
+    data = await responseData(resp);
   } catch (e) {
     if (id !== requestId) return false;
     setInfo(e.message || String(e), true);
@@ -290,8 +298,7 @@ async function loadSelected() {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ paths }),
     });
-    const data = await resp.json();
-    if (!resp.ok) throw new Error(data?.error ?? `${resp.status} ${resp.statusText}`);
+    const data = await responseData(resp);
 
     if (data.files.length) {
       const { node, note } = targetNode();
