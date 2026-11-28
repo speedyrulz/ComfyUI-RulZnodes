@@ -59,7 +59,7 @@ def string_to_color(color_string: str) -> List[int]:
                 color_list = [int(v * 255) for v in values]
             else:
                 color_list = [int(v) for v in values]
-        except ValueError:
+        except (ValueError, OverflowError):
             logging.warning(f"Invalid color format: {color_string}. Using default black.")
     elif color_string.startswith('#') or (color_string.lstrip('#').isalnum() and not color_string.lstrip('#').replace('.', '', 1).isdigit()):
         color_string_stripped = color_string.lstrip('#')
@@ -78,7 +78,7 @@ def string_to_color(color_string: str) -> List[int]:
             value = float(color_string.strip())
             value = int(value * 255) if 0 <= value <= 1 else int(value)
             color_list = [value, value, value]
-        except ValueError:
+        except (ValueError, OverflowError):
             logging.warning(f"Invalid color format: {color_string}. Using default black.")
 
     return np.clip(color_list, 0, 255).tolist()
@@ -121,11 +121,14 @@ def pad_image(image, left, right, top, bottom, color, pad_mode, mask=None):
             return img_nchw
 
         out_image = torch.zeros((B, padded_height, padded_width, C), dtype=image.dtype, device=image.device)
-        for b in range(B):
+        # Several frames per pass is much faster than one at a time (same output); up to 8 frames
+        # and about 8 megapixels of canvas per pass, so 4K frames still go one by one.
+        chunk = max(1, min(8, 8_000_000 // max(1, padded_height * padded_width)))
+        for b in range(0, B, chunk):
             scale_fill = max(padded_width / float(W), padded_height / float(H)) if (W > 0 and H > 0) else 1.0
             bg_w = max(1, int(round(W * scale_fill)))
             bg_h = max(1, int(round(H * scale_fill)))
-            src_b = image[b].movedim(-1, 0).unsqueeze(0)
+            src_b = image[b:b + chunk].movedim(-1, 1)
             bg = common_upscale(src_b, bg_w, bg_h, "bilinear", crop="disabled")
             y0 = max(0, (bg_h - padded_height) // 2)
             x0 = max(0, (bg_w - padded_width) // 2)
@@ -151,7 +154,7 @@ def pad_image(image, left, right, top, bottom, color, pad_mode, mask=None):
                 rgb = rgb * (1.0 - desat) + gray * desat
                 bg[:, 0:3, :, :] = rgb
             bg = torch.clamp(bg * 0.35, 0.0, 1.0)
-            out_image[b] = bg.squeeze(0).movedim(0, -1)
+            out_image[b:b + chunk] = bg.movedim(1, -1)
         out_image[:, pad_top:pad_top + H, pad_left:pad_left + W, :] = image
         out_masks = torch.ones((B, padded_height, padded_width), dtype=image.dtype, device=image.device)
         if mask is not None:
@@ -308,7 +311,7 @@ The resulting output resolution is shown on the node.
         )
 
         # Treat ComfyUI's 64x64 placeholder mask as no mask
-        if mask is not None and mask.shape[-2:] == (64, 64) and (H != 64 or W != 64):
+        if mask is not None and mask.shape[-2:] == (64, 64) and (H != 64 or W != 64) and not torch.any(mask):
             mask = None
 
         # Scale mask to match image dimensions if they differ
@@ -413,11 +416,11 @@ The resulting output resolution is shown on the node.
                 old_aspect = old_width / old_height
                 new_aspect = width / height
                 if old_aspect > new_aspect:
-                    crop_w = round(old_height * new_aspect)
+                    crop_w = max(1, round(old_height * new_aspect))
                     crop_h = old_height
                 else:
                     crop_w = old_width
-                    crop_h = round(old_width / new_aspect)
+                    crop_h = max(1, round(old_width / new_aspect))
                 if crop_position == "center":
                     x = (old_width - crop_w) // 2
                     y = (old_height - crop_h) // 2

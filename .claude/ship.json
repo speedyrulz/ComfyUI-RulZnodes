@@ -5,7 +5,9 @@
     "default": "auto",
     "source": "Memory commit-pr-merge-after-node-updates (2026-11-10): \"commit, create a pr, then merge, always do this when updating nodes\"; pulls added 2026-11-13: \"in the future pull them for me when updated\". Still stop and ask for anything unusual: failing checks, merge conflicts, force pushes."
   },
-  "checks": [],
+  "checks": [
+    { "run": "python -B -m pytest tests -q", "shell": "powershell" }
+  ],
   "neverStage": ["AGENTS.md", "CLAUDE.md"],
   "delivery": {
     "mode": "pr",

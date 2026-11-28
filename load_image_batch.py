@@ -1,4 +1,6 @@
 import json
+import datetime
+import tempfile
 import os
 import re
 import threading
@@ -25,21 +27,45 @@ def _load_state():
     path = STATE_FILE if os.path.exists(STATE_FILE) else _LEGACY_STATE_FILE
     try:
         with open(path, "r", encoding="utf-8") as f:
-            return json.load(f)
-    except Exception:
+            state = json.load(f)
+        if not isinstance(state, dict):
+            raise ValueError("progress is not an object")
+        return state
+    except FileNotFoundError:
         return {}
+    except (ValueError, UnicodeDecodeError) as e:
+        corrupt = path + ".corrupt-" + datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
+        try:
+            os.replace(path, corrupt)
+            print(f"[LoadImageBatchSimple] invalid progress {path} moved to {corrupt}: {e}")
+            return {}
+        except OSError as move_error:
+            print(f"[LoadImageBatchSimple] could not move invalid progress {path} to {corrupt}: {move_error}")
+            return None
+    except OSError as e:
+        print(f"[LoadImageBatchSimple] could not read progress {path}; not saving progress: {e}")
+        return None
 
 
 def _save_state(state):
+    tmp = None
     try:
-        os.makedirs(os.path.dirname(STATE_FILE), exist_ok=True)
-        tmp = STATE_FILE + ".tmp"
-        with open(tmp, "w", encoding="utf-8") as f:
+        folder = os.path.dirname(STATE_FILE)
+        os.makedirs(folder, exist_ok=True)
+        fd, tmp = tempfile.mkstemp(dir=folder, prefix="batch_state.", suffix=".tmp")
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
             json.dump(state, f, indent=2)
+            f.flush()
         os.replace(tmp, STATE_FILE)
     except OSError as e:
         # Losing the bookmark is better than failing the run.
         print(f"[LoadImageBatchSimple] could not save progress to {STATE_FILE}: {e}")
+    finally:
+        if tmp is not None and os.path.exists(tmp):
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
 
 
 def _resolve_dir(directory):
@@ -117,6 +143,9 @@ class LoadImageBatchSimple:
 
         with _lock:
             state = _load_state()
+            save_progress = state is not None
+            if state is None:
+                state = {}
             index = 0 if reset else int(state.get(directory, 0))
 
             if index >= total:
@@ -133,7 +162,8 @@ class LoadImageBatchSimple:
             if next_index >= total and loop:
                 next_index = 0
             state[directory] = next_index
-            _save_state(state)
+            if save_progress:
+                _save_state(state)
 
         print(f"[LoadImageBatchSimple] {index + 1}/{total}: {filename}")
 

@@ -86,7 +86,7 @@ class LoadImageWithFilenameHEIC:
             if "A" in frame.getbands():
                 alpha = np.array(frame.getchannel("A")).astype(np.float32) / 255.0
                 mask = 1.0 - torch.from_numpy(alpha)
-            elif frame.mode == "P" and "transparency" in frame.info:
+            elif frame.mode in ("P", "L", "RGB") and "transparency" in frame.info:
                 alpha = np.array(frame.convert("RGBA").getchannel("A")).astype(np.float32) / 255.0
                 mask = 1.0 - torch.from_numpy(alpha)
             else:

@@ -119,10 +119,7 @@ def get_models():
                 models = []
         if not models:
             models = list(FALLBACK_MODELS)
-        elif DEFAULT_MODEL in models:
-            models.remove(DEFAULT_MODEL)
-        if models[0] != DEFAULT_MODEL:
-            models.insert(0, DEFAULT_MODEL)
+        models = [DEFAULT_MODEL] + [model for model in models if model != DEFAULT_MODEL]
         _MODEL_CACHE = models
         return list(models)
 

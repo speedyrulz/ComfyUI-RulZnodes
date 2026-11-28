@@ -30,6 +30,17 @@ except ImportError:  # ComfyUI without Qwen Image 2.1
 
 KEY = "rulz_qwen_sparse_sage"
 MAX_DENSITY = 0.85  # above this the block list saves too little over dense Sage
+SAGE_MAX_HEAD_DIM = 128  # sageattn pads smaller head dims to 64 or 128 and raises above 128
+
+
+def _pause_malloc_graph():
+    """comfy.model_prefetch.pause_malloc_graph() where this ComfyUI has it, else a no-op context."""
+    try:
+        import comfy.model_prefetch as model_prefetch
+        pause = getattr(model_prefetch, "pause_malloc_graph", None)
+    except ImportError:
+        pause = None
+    return pause() if pause is not None else contextlib.nullcontext()
 
 
 def parse_layers(text):
@@ -119,8 +130,12 @@ class SparsePatch:
                 return out
         if self.previous is not None:
             return self.previous(func, q, k, v, heads, mask=mask, **kwargs)
-        if mask is None and sageattn is not None and q.dim() == (4 if kwargs.get("skip_reshape", False) else 3) and q.dtype in (torch.float16, torch.bfloat16):
-            return sage_dense(q, k, v, heads, kwargs.get("skip_output_reshape", False))
+        skip_reshape = kwargs.get("skip_reshape", False)
+        if mask is None and sageattn is not None and q.dim() == (4 if skip_reshape else 3) and q.dtype in (torch.float16, torch.bfloat16):
+            # sageattn pads head dims up to 64 or 128 and raises above 128; other models may have larger ones
+            head_dim = q.shape[-1] if skip_reshape else q.shape[-1] // heads
+            if 0 < head_dim <= SAGE_MAX_HEAD_DIM:
+                return sage_dense(q, k, v, heads, kwargs.get("skip_output_reshape", False))
         return func(q, k, v, heads, mask=mask, **kwargs)
 
     def sparse(self, q, k, v, heads, transformer_options):
@@ -148,10 +163,13 @@ class SparsePatch:
                         self.warned = True
                         logging.warning(f"RulZ Qwen Sparse Sage: running dense, {reason}")
                 else:
-                    m = predict(qn, kn, self.tau, text_blocks)
-                    density = m.float().mean().item()
-                    if density <= MAX_DENSITY:
-                        entry = mask_to_lut(m) + (density,)
+                    # The block lists live across steps, so allocate them outside ComfyUI's malloc graph
+                    # (Qwen Image 2.1's forward runs inside malloc_graph_begin/end).
+                    with _pause_malloc_graph():
+                        m = predict(qn, kn, self.tau, text_blocks)
+                        density = m.float().mean().item()
+                        if density <= MAX_DENSITY:
+                            entry = mask_to_lut(m) + (density,)
                 self.masks[key] = entry
             if not entry:
                 return None
