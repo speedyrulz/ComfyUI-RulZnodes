@@ -34,6 +34,7 @@
 | [**RulZ Generate Text**](#rulz-generate-text) | Generate Text that writes several answers in one pass: a list of prompts, one answer per image, or variations of one prompt. Eight answers take about as long as one. |
 | [**RulZ Claude Vision**](#rulz-claude-vision) | Sends an image (or several), a system prompt and a prompt to Claude through the Anthropic API and returns its answer and thinking summary. |
 | [**RulZ OpenRouter Vision**](#rulz-openrouter-vision) | Sends an image (or several), a system prompt and a prompt to any model on OpenRouter and returns its answer and thinking summary. |
+| [**RulZ LLM Suite Vision**](#rulz-llm-suite-vision) | Sends an image (or several), a system prompt and a prompt to the model already loaded in RulZ LLM Suite and returns its answer and thinking. It never loads a model. |
 | [**RulZ Load Model, CLIP and VAE**](#rulz-load-model-clip-and-vae) | Load Diffusion Model, Load CLIP and Load VAE in one node, with all of their settings. |
 
 All nodes are in the **RulZnodes** category of the node menu.
@@ -65,6 +66,7 @@ is not installed for you:
 | RulZ Generate Text | A ComfyUI version with the built-in **Generate Text** node and a text encoder that writes text. Its speed needs an NVIDIA GPU. |
 | RulZ Claude Vision | The `anthropic` Python package (in `requirements.txt`) and an Anthropic API key. |
 | RulZ OpenRouter Vision | An OpenRouter API key. Nothing to install: it uses `requests`, which ComfyUI already has. |
+| RulZ LLM Suite Vision | RulZ LLM Suite running with its API server turned on (Developer tab) and a model loaded; for images, a vision model loaded with its mmproj file. Nothing to install. |
 
 > **Coming from the standalone packs?** Remove `ComfyUI-image-load-filename-heic`, `load-image-batch-simple`,
 > `mask-intelligent-crop`, `resize-image-v2-advanced`, `ComfyUI-DeSkin` and `ComfyUI-DisableComfyCompiler` from
@@ -689,6 +691,88 @@ to try `any provider`.
 - An empty prompt with no image is an error. A reply cut off at `max_tokens` is returned with a note, and when
   thinking used up all the tokens and no text is left, the note says so. A model that declines the request raises
   an error with its reason.
+
+## RulZ LLM Suite Vision
+
+`RulZLLMSuiteVision`: asks the model that is already loaded in **RulZ LLM Suite** about an image (or several). It is
+the sibling of **RulZ Claude Vision** and **RulZ OpenRouter Vision** for a model that runs on your own PC, so it costs
+nothing per run. It sends an optional image or image batch, a system prompt and a prompt to LLM Suite's local API
+server and returns the model's reply and, when the model shows it, its thinking. The idea: keep a model loaded in LLM
+Suite on one GPU and ask it from ComfyUI while ComfyUI renders on the other, without the model being reloaded.
+
+**This node never loads a model.** LLM Suite loads a model when a request names none, or names one that is not
+loaded. So before each run the node reads the list of models from LLM Suite and names only a model that is listed as
+loaded, by its exact library path, which LLM Suite matches before anything else. When there is none to use, the node
+stops with an error and sends no request.
+
+| Input | Description |
+|---|---|
+| `model` | `loaded model` (the default) or the name of a model; see below. A workflow saved with a name that is not in the list still runs. |
+| `thinking` | `model default`, `off`, `on`, `low`, `medium` or `high`; see below. Default `model default`. |
+| `system_prompt` | Standing instructions for the model. Can stay empty. |
+| `prompt` | What to ask. Wire a list to ask several things, one answer each. |
+| `max_tokens` | The most tokens the model may write, thinking included. Default `16000`. |
+| `temperature` | `-1` (the default) sends nothing and the model uses its own setting. Otherwise 0 to 2. |
+| `seed` | Sent to the model, lowered to 31 bits. It makes answers repeatable, not guaranteed identical. It also lets you force the node to run again. |
+| `image` (optional) | A picture or an image batch to ask about. Up to 100 images per request. Needs a vision model; see below. |
+| `image_mode` (optional) | `all images in one request`, or `one answer per image`, which asks the prompt once per image. |
+| `server_url` (optional) | Where LLM Suite's API server listens. Default `http://127.0.0.1:1234`. Works with or without a trailing slash or `/v1`. |
+| `api_key` (optional) | The API key of LLM Suite's API server, only needed when you set one there. See the warning below. |
+
+**Outputs:** `text` and `thinking` (what the model showed of its thinking, empty when it shows none). Both are lists
+with one entry per request, so a node after this one runs once per answer. The node status line shows the model that
+answered, the thinking setting sent, the tokens in and out, the speed in tokens per second, where the model runs and
+any note.
+
+**Which model.** `loaded model` uses the one local model that is loaded in LLM Suite. It is an error when no model is
+loaded, and when more than one is: the message lists them, so pick one by name. A model that runs on a rented cloud
+computer is skipped by `loaded model`, but you can pick it by name. A name picks the model whose id (or library path)
+is exactly that, and only when it is loaded. The dropdown lists the local models LLM Suite knows when ComfyUI loads
+the node list, and is read again when it is older than about 10 seconds, so a model you load later shows up. When LLM
+Suite is not running, the list is just `loaded model`. OpenRouter models that LLM Suite lists are never used: they
+cost money, and **RulZ OpenRouter Vision** is for them.
+
+**Images.** The model needs a vision projector: load a vision model in LLM Suite with its mmproj file. When LLM Suite
+says the loaded model has none, the node stops before sending anything and says so.
+
+**Thinking.** `model default` sends nothing. `off` and `on` turn the model's thinking switch off or on. `low`, `medium`
+and `high` turn it on and also set the effort. Not every model has thinking or effort levels: a chat template without
+the switch ignores the setting. The status line shows what was sent.
+
+**Which GPU.** The GPU a model runs on is set in LLM Suite, in the load settings under **GPUs**: choose the card
+ComfyUI does not render on. The node reads those settings and shows in the status line which card the model is on (or
+that it is on the CPU, on a rental, or split over several cards), and adds "same GPU as ComfyUI" when it is the card
+ComfyUI uses. This is a best-effort note: it never stops a run.
+
+**Server address.** ComfyUI in WSL with mirrored networking reaches LLM Suite on Windows at `127.0.0.1`, so the
+default works. Otherwise set LLM Suite's API server to listen on the network, put the PC's address in `server_url`,
+and set an API key in LLM Suite. To change the default for every new node, set the `RULZ_LLM_SUITE_URL` environment
+variable. The node ignores proxy settings: a call to your own PC never goes through a proxy.
+
+**API key.** Only needed when LLM Suite's API server has one. The node looks in this order and uses the first it finds:
+
+1. the `api_key` input;
+2. the `RULZ_LLM_SUITE_API_KEY` environment variable;
+3. the first line of `llm_suite_api_key.txt` in the RulZnodes folder (the file is git-ignored);
+4. none: no key is sent.
+
+> **Warning:** a key typed into `api_key` is saved in the workflow file and in the metadata of every PNG that
+> ComfyUI saves, so anyone you share those with gets your key. Use the environment variable or the key file instead.
+
+**How it works and its limits:**
+
+- The request is streamed, so the **Cancel** button of ComfyUI stops the node at once, and LLM Suite stops the
+  generation. A request is never tried again, because a retry could make LLM Suite load a model.
+- There is one small gap: when you unload the model between the node's check and its request, LLM Suite would load
+  it again. Nothing in LLM Suite's API can forbid that.
+- When **API server sampling override** is on for a model in LLM Suite, it replaces the `temperature` the node sends.
+- A model that LLM Suite's API server loaded itself is unloaded again after the server's idle timeout. This node never
+  loads one, and a model you loaded in LLM Suite stays loaded.
+- Images are sent as PNG. An image over 8000 pixels on an edge is scaled down to fit, and one whose PNG is over
+  5 MB is sent as JPEG and, if still too big, shrunk until it fits. Alpha is dropped. LLM Suite takes requests up to
+  64 MiB: with many large images, send fewer or use `one answer per image`.
+- An empty prompt with no image is an error. A reply cut off at `max_tokens` is returned with a note, and when
+  thinking used up all the tokens and no text is left, the note says so.
 
 ## RulZ Load Model, CLIP and VAE
 
