@@ -54,7 +54,10 @@ THINKING_CHOICES = ["model default", "off", "on", "low", "medium", "high"]
 MAX_IMAGES = 100
 
 # The dropdown list is fetched in a daemon thread and kept for this long; LLM Suite may start or load models later.
+# INPUT_TYPES runs on ComfyUI's event loop, so a refresh waits only briefly: LLM Suite on this PC answers in
+# milliseconds, and a slower answer is shown on the next refresh instead.
 LIST_WAIT = 2.0
+LIST_REFRESH_WAIT = 0.5
 LIST_MAX_AGE = 10.0
 LIST_TIMEOUT = (1.5, 3.0)
 # Calls made at the start of a run (model list, /props, load settings).
@@ -172,10 +175,12 @@ def get_models(wait=LIST_WAIT):
     ComfyUI starts and models get loaded later. When there is no answer in time the list is the last one, or just
     `loaded model`.
 
-    A caller only waits when the last fetch reached LLM Suite, or when no fetch has ended yet. From WSL, a connection
-    to a port nothing listens on in Windows hangs until its timeout instead of being refused at once, so after a
-    failed fetch the last list is returned straight away and the new one is ready for the next caller. ComfyUI calls
-    INPUT_TYPES when its page loads and for every queued prompt, so it must not wait on a server that is off.
+    A caller waits up to `wait` seconds only while no fetch has ended yet (in practice only just after ComfyUI starts,
+    since the module starts a fetch when it loads), and up to half a second when the last fetch reached LLM Suite.
+    From WSL, a connection to a port nothing listens on in Windows hangs until its timeout instead of being refused
+    at once, so after a failed fetch the last list is returned straight away and the new one is ready for the next
+    caller. ComfyUI calls INPUT_TYPES on its event loop when its page loads and for every queued prompt, so it must
+    not wait on a server that is off.
     """
     global _INFLIGHT
     try:
@@ -187,7 +192,9 @@ def get_models(wait=LIST_WAIT):
         if stale and _INFLIGHT is None:
             _INFLIGHT = threading.Event()
             threading.Thread(target=_fetch_models, args=(_INFLIGHT, base), daemon=True).start()
-        event = _INFLIGHT if (_LAST_OK or _DROPDOWN is None) else None
+        event = _INFLIGHT
+        if _DROPDOWN is not None:
+            wait = min(wait, LIST_REFRESH_WAIT) if _LAST_OK else 0
     if event is not None and wait > 0:
         event.wait(wait)
     with _LOCK:
