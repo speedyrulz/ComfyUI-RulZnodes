@@ -121,13 +121,14 @@ def pad_image(image, left, right, top, bottom, color, pad_mode, mask=None):
             return img_nchw
 
         out_image = torch.zeros((B, padded_height, padded_width, C), dtype=image.dtype, device=image.device)
-        # Several frames per pass is much faster than one at a time (same output); up to 8 frames
-        # and about 8 megapixels of canvas per pass, so 4K frames still go one by one.
-        chunk = max(1, min(8, 8_000_000 // max(1, padded_height * padded_width)))
+        scale_fill = max(padded_width / float(W), padded_height / float(H)) if (W > 0 and H > 0) else 1.0
+        bg_w = max(1, int(round(W * scale_fill)))
+        bg_h = max(1, int(round(H * scale_fill)))
+        # Several frames per pass is much faster than one at a time (same output). The largest tensor
+        # is the scaled background before its crop, so a pass holds up to 8 frames and about 8
+        # megapixels of it; large frames still go one by one.
+        chunk = max(1, min(8, 8_000_000 // (bg_w * bg_h)))
         for b in range(0, B, chunk):
-            scale_fill = max(padded_width / float(W), padded_height / float(H)) if (W > 0 and H > 0) else 1.0
-            bg_w = max(1, int(round(W * scale_fill)))
-            bg_h = max(1, int(round(H * scale_fill)))
             src_b = image[b:b + chunk].movedim(-1, 1)
             bg = common_upscale(src_b, bg_w, bg_h, "bilinear", crop="disabled")
             y0 = max(0, (bg_h - padded_height) // 2)
