@@ -786,8 +786,9 @@ def _resolve(image_name, model_name, device, prompt, max_detections, threshold, 
             return _resolve_on(image_name, model_name, device, prompt, max_detections, threshold, points)
     except torch.cuda.OutOfMemoryError:
         raise RuntimeError(
-            f"Not enough free VRAM on {run_on} for SAM 3. Set device to another GPU, or wait until the workflow "
-            "using it has finished."
+            f"Not enough free VRAM on {run_on} for SAM 3. A workflow running on it, or a model an earlier workflow "
+            "left loaded, is holding the memory. Set device to another GPU, wait until the running workflow has "
+            "finished, or free VRAM by unloading models (Unload Models / Free model and node cache)."
         )
     finally:
         handle = _models.get(model_name)

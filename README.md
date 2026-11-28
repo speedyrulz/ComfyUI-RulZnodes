@@ -85,7 +85,7 @@ is not installed for you:
 | Output | Description |
 |---|---|
 | `image` | The image. Files with several frames (animated GIF or WebP, multi-page TIFF) load as a batch; frames whose size differs from the first are skipped. |
-| `mask` | 1 − alpha, so transparent areas are white. Palette transparency counts too. All black when the image has no transparency. |
+| `mask` | 1 − alpha, so transparent areas are white. Palette transparency and a PNG's transparent colour (tRNS) count too. All black when the image has no transparency. |
 | `filename` | The file's name without folder or extension, e.g. `IMG_0042`. |
 
 - Lists PNG, JPEG (`.jpg`, `.jpeg`, `.jfif`), WebP, BMP, GIF and TIFF files from the top level of ComfyUI's
@@ -195,7 +195,9 @@ output. After each run the node shows `current / total — filename`.
 - Images are taken in natural filename order (`img2` before `img10`).
 - Progress is saved per directory in `ComfyUI/user/rulznodes/batch_state.json`, so queueing 5 runs and then 5
   more covers all 10 images, even across a ComfyUI restart or an update of this pack. Files added to or removed
-  from the folder are picked up on the next run.
+  from the folder are picked up on the next run. A damaged progress file is moved aside as
+  `batch_state.json.corrupt-<date-time>` (with a message in the console) instead of being overwritten, and progress
+  starts again from the first image.
 - A folder that doesn't exist or has no images stops the run with an error naming it.
 
 ## RulZ Mask Intelligent Crop
@@ -267,7 +269,7 @@ No dependency on ComfyUI-KJNodes.
 |---|---|
 | `IMAGE` | The resized image. Batches of more than 64 images are processed 64 at a time. |
 | `width` / `height` | The output size. |
-| `mask` | The resized mask. In the pad modes it is white over the padding when no mask is connected. With no mask connected in the other modes it is an empty 64×64 mask, and a connected 64×64 mask is treated as no mask (ComfyUI's placeholder). |
+| `mask` | The resized mask. In the pad modes it is white over the padding when no mask is connected. With no mask connected in the other modes it is an empty 64×64 mask, and a connected all-black 64×64 mask is treated as no mask (ComfyUI's placeholder). |
 
 After a run the node shows `W x H  (MP)  |  image_1 W x H`, plus `|  image_2 W x H` when `image_2` is
 connected. Before the first run it reads *output resolution (run to compute)*.
@@ -676,7 +678,7 @@ to try `any provider`.
 
 - The model list is fetched from openrouter.ai, without a key and without any information about you, when ComfyUI
   first loads the node list. The node waits at most a few seconds for it and shows a built-in list when it does not
-  arrive, then tries again at most every five minutes. The list is not refreshed during a ComfyUI run once it is in.
+  arrive, then tries again at most every five minutes in the background, without making the node list wait again. The list is not refreshed during a ComfyUI run once it is in.
   It leaves out batch-priced `:batch` entries and models that output images, audio or video. It also holds what each
   model accepts (temperature, seed, thinking levels, the most tokens it writes), and the node leaves out what a model
   does not accept and says so in the status line. A run still works when the list could not be fetched, only
