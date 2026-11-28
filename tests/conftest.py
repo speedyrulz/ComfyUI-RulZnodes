@@ -7,8 +7,10 @@ Run from the repository root:  python -m pytest tests
 Modules are imported as `rulznodes.<module>` through `load(name)`. The pack's own
 __init__.py is never run (it would import every node at once).
 """
+import atexit
 import importlib
 import os
+import shutil
 import sys
 import tempfile
 import types
@@ -25,6 +27,7 @@ sys.dont_write_bytecode = True
 # tmp_path. The defaults (used while a module is first imported) are a throwaway
 # folder, so nothing is ever written into the repository.
 _DEFAULT_BASE = tempfile.mkdtemp(prefix="rulznodes-tests-")
+atexit.register(shutil.rmtree, _DEFAULT_BASE, ignore_errors=True)
 DIRS = {kind: os.path.join(_DEFAULT_BASE, kind) for kind in ("input", "output", "temp", "user")}
 
 

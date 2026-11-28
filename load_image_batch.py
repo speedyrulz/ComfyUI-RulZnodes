@@ -146,7 +146,10 @@ class LoadImageBatchSimple:
             save_progress = state is not None
             if state is None:
                 state = {}
-            index = 0 if reset else int(state.get(directory, 0))
+            try:
+                index = 0 if reset else max(0, int(state.get(directory, 0)))
+            except (TypeError, ValueError):  # a hand-edited or damaged entry: start from the first image
+                index = 0
 
             if index >= total:
                 if loop:

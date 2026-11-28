@@ -72,7 +72,7 @@ _META = {}            # every model OpenRouter listed, by id
 _DROPDOWN = None      # the ids for the dropdown once a list was fetched; None until then
 _INFLIGHT = None      # an Event while a fetch runs
 _NEXT_TRY = 0.0       # time.monotonic() before which a failed fetch is not repeated
-_ATTEMPTS = 0
+_INPUT_TYPES_WAITED = False  # INPUT_TYPES runs on ComfyUI's event loop: it waits for the list once per run
 
 
 # ---- the model list ----
@@ -133,22 +133,28 @@ def _fetch_models(done):
         done.set()
 
 
-def get_models(wait=LIST_WAIT, poll=None, input_types=False):
+def get_models(wait=None, poll=None, input_types=False):
     """The model ids for the dropdown: the live list when it can be had within `wait` seconds, else the fixed one.
 
     One fetch runs at a time, however many callers ask. A list that arrives after the wait is kept for the next
     caller. A failed fetch is tried again at most every five minutes; a good list is kept for the whole run.
     `poll`, when given, is called every tenth of a second while waiting (to check for Cancel).
+    `input_types` marks a call from INPUT_TYPES, which ComfyUI makes on its event loop (the node list, prompt
+    checks): such calls wait at most once per run, and later ones take whatever list there is at once.
     """
-    global _INFLIGHT, _ATTEMPTS
+    global _INFLIGHT, _INPUT_TYPES_WAITED
+    if wait is None:
+        wait = LIST_WAIT
     with _LOCK:
         if _DROPDOWN is None and _INFLIGHT is None and time.monotonic() >= _NEXT_TRY:
-            _ATTEMPTS += 1
             _INFLIGHT = threading.Event()
             threading.Thread(target=_fetch_models, args=(_INFLIGHT,), daemon=True).start()
         event = _INFLIGHT
-        if input_types and _ATTEMPTS > 1:
-            event = None
+        if input_types and event is not None:
+            if _INPUT_TYPES_WAITED:
+                event = None
+            else:
+                _INPUT_TYPES_WAITED = True
     if event is not None:
         deadline = time.monotonic() + wait
         while not event.is_set():

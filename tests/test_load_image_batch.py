@@ -83,3 +83,14 @@ def test_save_uses_unique_temporary_files_and_cleans_up(tmp_path, monkeypatch):
     assert len(set(paths)) == 2
     assert all(os.path.basename(p).startswith("batch_state.") and p.endswith(".tmp") for p in paths)
     assert not list(tmp_path.glob("*.tmp"))
+
+
+def test_damaged_folder_entry_starts_from_the_first_image(dirs, tmp_path, monkeypatch):
+    mod = load("load_image_batch")
+    state = tmp_path / "batch_state.json"
+    monkeypatch.setattr(mod, "STATE_FILE", str(state))
+    folder = os.path.abspath(_folder_with_images(str(tmp_path / "pics"), 3))
+    for bad in ("not a number", None, -99):
+        state.write_text(json.dumps({folder: bad}), encoding="utf-8")
+        out = mod.LoadImageBatchSimple().load(folder, False, True)
+        assert out["result"][3] == 0, f"entry {bad!r} did not restart at the first image"

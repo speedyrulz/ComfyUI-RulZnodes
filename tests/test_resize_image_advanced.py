@@ -7,7 +7,7 @@ from conftest import load
 def _resize(image, mask=None, **overrides):
     mod = load("resize_image_advanced")
     args = dict(
-        image_1=image, use_input_size=False, width=128, height=128, upscale_mode="width_height",
+        image_1=image, use_input_size="off", width=128, height=128, upscale_mode="disabled",
         upscale_by=1.0, total_megapixels=1.0, keep_proportion="stretch", upscale_method="nearest-exact",
         divisible_by=1, pad_color="0, 0, 0", crop_position="center", unique_id="1", device="cpu",
         image_2=None, mask=mask,
