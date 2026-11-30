@@ -1,0 +1,87 @@
+# Model tools
+
+Detailed reference. For install and an overview, see the [README](../README.md).
+
+## RulZ Disable Comfy Compiler
+
+<img alt="RulZ Disable Comfy Compiler after a Load Diffusion Model node" src="https://raw.githubusercontent.com/speedyrulz/ComfyUI-RulZnodes/main/assets/screenshots/disable_comfy_compiler.png" width="560">
+
+`DisableComfyCompiler`: a per-workflow replacement for the `--disable-comfy-compiler` launch flag.
+
+The node takes a `MODEL` and returns a clone that turns the Comfy model compiler (and its CUDA graph
+subfeature) off only while that model's diffusion forward pass runs. The flags are restored afterwards, so
+other workflows are unaffected. `disable` is on by default; set it to off to pass the model through untouched.
+
+Start ComfyUI without `--disable-comfy-compiler` and place the node right before the sampler, after any other
+nodes that patch the model. It keeps model wrappers set before it, but a node after it that sets its own model
+function wrapper replaces it.
+
+- Tested on ComfyUI 0.37.0 with Qwen Image 2.1.
+- Only the diffusion model is covered; text encoders, the VAE and latent previews are not affected.
+
+## RulZ Qwen Sparse Sage Attention
+
+<img alt="RulZ Qwen Sparse Sage Attention after a Load Diffusion Model node" src="https://raw.githubusercontent.com/speedyrulz/ComfyUI-RulZnodes/main/assets/screenshots/qwen_sparse_sage_attention.png" width="580">
+
+`QwenSparseSageAttention`: block-sparse SageAttention 2 for Qwen Image 2.1.
+
+From the second sampling step on, Qwen Image 2.1 reuses cached text and reference-image keys, and the image being
+generated puts most of its attention on a minority of them. On that step the node estimates, for every layer,
+head and block of 128 queries (separately for the positive and negative prompt), the fewest 64-token key blocks
+that hold `tau` of the attention. Text blocks are always kept. For the rest of the run it computes only those
+blocks, with a copy of SageAttention's kernel that skips the others. With every block kept the kernel is as
+accurate as SageAttention (the same error against exact attention in testing, though not bit-for-bit the same
+output).
+
+| Input | Description |
+|---|---|
+| `model` | A Qwen Image 2.1 model. Other models are not made sparse: their attention runs dense as described below (SageAttention where it applies), and the console says so. |
+| `tau` | Share of the estimated attention kept. 0.9 to 1, default `0.99`, which matched plain SageAttention's quality in testing; lower is faster and less exact. |
+| `dense_layers` | Transformer blocks that always run dense, e.g. `0, 30-31`. Default `0`: block 0 attends almost everywhere. |
+
+**Output:** `model`.
+
+Use it instead of **Patch Sage Attention KJ**, or after it. Whatever the node doesn't make sparse runs dense:
+the first step, masked attention, the `dense_layers`, layers where the estimate keeps more than 85% of the
+blocks anyway, and attention that isn't fp16 / bf16 with a head size of 64 or 128. Dense attention goes through
+the attention patch before this node if there is one; otherwise unmasked fp16 / bf16 attention uses
+SageAttention and the rest uses ComfyUI's own attention. A Sage patch placed after this node replaces it.
+
+After the second step the console reports how many layers run sparse and the average share of key blocks
+they keep.
+
+On an RTX 5060 Ti with an int8 Qwen Image 2.1 Edit model, 8 steps at 1728x2304 (4 MP) with one 4 MP reference,
+sampling steps took 3.45 s instead of 4.5 s, and the output matched plain SageAttention as closely as SageAttention
+matches full-precision attention. At 1 MP the steps are about 18% faster, but the one-time block estimate on the
+second step takes most of that back.
+
+Flux 2 (Klein) is not made sparse by this node: every token, reference included, attends every other token, and
+ComfyUI's built-in **Model Sparse Attention** node (method `sol-attn`) handles that layout faster. With Klein 9B
+int8 at 1792x2336 and a 4 MP reference, 4 steps, it took steps from 10.8 s to 8.4 s on an RTX 5060 Ti and from 14.4 s
+to 10.8 s on an RTX 4060 Ti at `tau` 0.8, with no visible change.
+
+- Needs SageAttention 2 (`sageattention`, tested with 2.2) and an RTX 40 (sm89) or RTX 50 / DGX Spark (sm120 /
+  sm121) GPU.
+- Needs the CUDA toolkit (`nvcc`), `ninja` and a C++ compiler: the first run builds the kernel, which takes 2 to
+  3 minutes, and later runs load it. Without them, or on other GPUs, attention stays dense and the console says
+  why. A failed build is not tried again until ComfyUI restarts.
+- Tested on Linux (WSL2) with ComfyUI 0.44.0, PyTorch 2.15 and CUDA 13.4.
+
+## RulZ Load Model, CLIP and VAE
+
+`RulZLoadModelClipVae`: **Load Diffusion Model**, **Load CLIP** and **Load VAE** in one node.
+
+| Input | Description |
+|---|---|
+| `unet_name` | The diffusion model. |
+| `weight_dtype` | As on Load Diffusion Model. Default `default`. |
+| `clip_name` | The text encoder. |
+| `type` | The kind of model the text encoder is for, as on Load CLIP. |
+| `device` | Where the text encoder runs, `default` or `cpu`. |
+| `vae_name` | The VAE. |
+
+**Outputs:** `MODEL`, `CLIP` and `VAE`.
+
+The lists are those of the three nodes, so a type that a later ComfyUI adds is here as well. The node hands its
+settings to the three nodes, and ComfyUI caches each part on its own: choosing another VAE does not load the model
+again.

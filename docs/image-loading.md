@@ -1,0 +1,127 @@
+# Image loading
+
+Detailed reference. For install and an overview, see the [README](../README.md).
+
+## RulZ Load Image (HEIC)
+
+<img alt="RulZ Load Image (HEIC) showing a .heic photo, with its filename output in a Preview as Text node" src="https://raw.githubusercontent.com/speedyrulz/ComfyUI-RulZnodes/main/assets/screenshots/load_image_heic.webp" width="520">
+
+`LoadImageWithFilenameHEIC`: a `LoadImage` replacement that also loads `.heic` / `.heif` files and outputs the filename.
+
+| Output | Description |
+|---|---|
+| `image` | The image. Files with several frames (animated GIF or WebP, multi-page TIFF) load as a batch; frames whose size differs from the first are skipped. |
+| `mask` | 1 − alpha, so transparent areas are white. Palette transparency and a PNG's transparent colour (tRNS) count too. All black when the image has no transparency. |
+| `filename` | The file's name without folder or extension, e.g. `IMG_0042`. |
+
+- Lists PNG, JPEG (`.jpg`, `.jpeg`, `.jfif`), WebP, BMP, GIF and TIFF files from the top level of ComfyUI's
+  `input` folder, plus HEIC / HEIF when `pillow-heif` is installed. Files in subfolders are not listed.
+- The upload button's file picker is widened to allow HEIC/HEIF, and HEIC files are accepted even when
+  Windows reports no MIME type for them (`web/heic_upload.js`).
+- Previews: browsers can't render HEIC, so `heic_preview.py` adds a middleware that serves `.heic` / `.heif`
+  files as JPEG from ComfyUI's `/view` endpoint. The conversion happens in memory; no extra files are created.
+- EXIF rotation is applied, so phone photos come out upright.
+- 16-bit greyscale PNG / TIFF files load at their full range (the stock conversion turns them almost white).
+- Multi-picture JPEGs (MPO, from many phones and cameras) load as the main photo only, not as a batch with
+  the hidden second view or depth map.
+
+## RulZ Load Image Batch (HEIC)
+
+<img alt="RulZ Load Image Batch (HEIC) with four images in its list" src="https://raw.githubusercontent.com/speedyrulz/ComfyUI-RulZnodes/main/assets/screenshots/load_image_batch_heic.webp" width="300">
+
+`LoadImageBatchHEIC`: the same loader and outputs as **RulZ Load Image (HEIC)**, but it holds a list of images.
+
+- Drag several images onto the node, or pick several with **choose images to upload**, to add them to the list.
+  They are uploaded to ComfyUI's input folder and added in natural filename order (`img2` before `img10`).
+  Dropping more adds them to the end. If an upload fails, an error message names the file and the reason.
+- The `queue` line shows how many images are available (*drop images here* when the list is empty), and the
+  preview shows the first one.
+- Each queued run uses the first image and then moves on: the count drops by 1 and the preview shows the next
+  image. On the last image it stays put and the count stays at 1. Images added after that replace it.
+- Picking a file from the `image` dropdown or pasting an image adds it to the list too. **clear list** empties
+  the list.
+- The list is saved with the workflow (in the node's properties), so it survives a reload.
+
+## RulZ Load Image (HEIC) - Reference
+
+`LoadImageReferenceHEIC`: loads several reference images with one node instead of a pile of Load Image nodes.
+Every slot loads the same way as **RulZ Load Image (HEIC)**.
+
+| Input | Description |
+|---|---|
+| `count` | How many slots to use, 1 to 16, default `1`. Only slots 1 to `count` are shown, checked, hashed and loaded. |
+| `image_1` to `image_16` | The file for each slot, picked from the same list as **RulZ Load Image (HEIC)** (PNG, JPEG, WebP, BMP, GIF, TIFF, and HEIC / HEIF when `pillow-heif` is installed). |
+
+**Outputs:** `image_1` to `image_16`, one `IMAGE` per slot. There are no mask or filename outputs. The node only
+has as many outputs as `count`.
+
+- Each slot has a dropdown and its own **Upload image N** button. Below them a grid of numbered thumbnails shows
+  the picture in every visible slot.
+- **Upload image N** takes several files at once. They are uploaded to ComfyUI's `input` folder and fill the
+  slots in natural filename order (`img2` before `img10`), starting at slot N. `count` grows to fit.
+- Drag images onto a thumbnail to fill from that slot on. Dropping on the node anywhere else fills from slot 1.
+  Files beyond slot 16 are ignored and a message says how many. If an upload fails, an error message names the
+  file and the reason.
+- Uploaded files can be picked in the other slots' dropdowns too.
+- Lowering `count` hides the slots above it and removes their outputs, which drops any links on them. The file
+  chosen in a hidden slot is kept, and a hidden slot with a missing file does not stop the run. Raising `count`
+  brings the slots and outputs back, but not the links.
+- A visible slot with a missing file stops the run with an error that names the slot, for example
+  *Image 3: invalid image file: x.png*. The node runs again when the file in any visible slot changes, and not
+  when a hidden slot's does.
+
+## RulZ Image Browser
+
+<img alt="RulZ Image Browser sidebar with three of six thumbnails selected, next to a RulZ Load Image Batch (HEIC) node holding three images" src="https://raw.githubusercontent.com/speedyrulz/ComfyUI-RulZnodes/main/assets/screenshots/image_browser.webp" width="362">
+
+A tab in ComfyUI's left sidebar (the **RulZ Images** button) rather than a node in the node menu. It fills
+**RulZ Load Image Batch (HEIC)** from a folder without dragging files in from a file manager. It needs a
+ComfyUI frontend with sidebar tabs; on an older one the console says the browser is unavailable.
+
+- Type or paste a folder path and press Enter, or move around with the folder list and **Up**. On Windows,
+  **Up** from a drive root lists the drives. **Refresh** reloads the folder and keeps the selection.
+- The first time it opens it shows the last folder used, or else your home folder.
+- Folders and images whose names start with `.` or `$` are not listed.
+- The folder's images are shown as one column of thumbnails, **By name** or **Newest first**. HEIC / HEIF files
+  are included when `pillow-heif` is installed.
+- Click a thumbnail to select or deselect it; Shift-click selects the range from the last clicked one.
+  **All** and **None** select or clear the whole folder. Opening another folder clears the selection. The
+  counter to the right of the thumbnails shows how many are selected; it and the **Load** button stay in view
+  while you scroll.
+- **Load** adds the selected images to the batch node's list in the order shown, the same as dropping them on
+  the node, and then clears the selection. Images from outside ComfyUI's input folder are copied into it. An
+  image that is already in the input folder (or a subfolder of it) is used where it is, and one with the same
+  name and content as a file there is not copied again. A different file with the same name is copied as
+  `name (1).jpg`.
+- The images go to the selected RulZ Load Image Batch (HEIC) node. With none selected they go to the first one
+  in the workflow (subgraphs included), and the message names its node number if there are several. If the
+  workflow has none, one is added.
+- The folder is read on the machine that runs ComfyUI, so with a remote ComfyUI it browses that machine. Any
+  browser that can reach your ComfyUI can use this tab's routes to list folders, view thumbnails of any image
+  on that machine and copy images into the input folder, where ComfyUI serves them at full size. Keep that in
+  mind if you start ComfyUI with `--listen`.
+
+## RulZ Simple Load Image Batch
+
+<img alt="RulZ Simple Load Image Batch after its first run, showing 1 / 5, feeding a Preview Image" src="https://raw.githubusercontent.com/speedyrulz/ComfyUI-RulZnodes/main/assets/screenshots/simple_load_image_batch.webp" width="640">
+
+`LoadImageBatchSimple`: walks through every image in a directory, one image per queued run.
+
+| Input | Description |
+|---|---|
+| `directory` | Folder to read. Empty (the default) reads ComfyUI's `input` folder. `~` and paths in quotes (Windows **Copy as path**) work. The image count is detected automatically. |
+| `reset` | Default off (**resume**): continue from where the last run stopped. On (**restart from first image**): start from the first image. While it is on, every run loads the first image, so turn it off again after one run. |
+| `loop` | Default on (**wrap around at end**): go back to the first image after the last one. Off (**stay on last image**): keep returning the last image. |
+
+**Outputs:** `image`, `filename` (with extension), `total_images`, `current_index` (0-based). There is no mask
+output. After each run the node shows `current / total — filename`.
+
+- Reads PNG, JPEG, WebP, BMP, GIF and TIFF files from the folder itself, not its subfolders. HEIC is not
+  supported here; use **RulZ Load Image Batch (HEIC)** for that.
+- Images are taken in natural filename order (`img2` before `img10`).
+- Progress is saved per directory in `ComfyUI/user/rulznodes/batch_state.json`, so queueing 5 runs and then 5
+  more covers all 10 images, even across a ComfyUI restart or an update of this pack. Files added to or removed
+  from the folder are picked up on the next run. A damaged progress file is moved aside as
+  `batch_state.json.corrupt-<date-time>` (with a message in the console) instead of being overwritten, and progress
+  starts again from the first image.
+- A folder that doesn't exist or has no images stops the run with an error naming it.

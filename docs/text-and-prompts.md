@@ -1,0 +1,322 @@
+# Text and prompts
+
+Detailed reference. For install and an overview, see the [README](../README.md).
+
+## RulZ Random Prompt Selector
+
+<img alt="RulZ Random Prompt Selector reading prompts.txt with seed 42, its output shown in a Preview as Text node" src="https://raw.githubusercontent.com/speedyrulz/ComfyUI-RulZnodes/main/assets/screenshots/random_prompt_selector.png" width="600">
+
+`RandomPromptSelector`: outputs one line from a text file of prompts, chosen by the seed.
+
+| Input | Description |
+|---|---|
+| `prompt_file` | The `.txt` file to read, one prompt per line. Lists the `.txt` files at the top level of ComfyUI's `input` folder. |
+| `seed` | Picks the line. The same seed and file always give the same prompt. Adding or removing lines changes which line a seed picks. |
+
+**Output:** `prompt`.
+
+- **browse for text file** uploads a file from your computer into ComfyUI's `input` folder and selects it.
+  Browsers can't give a node the path of a local file, so the node reads that copy: after editing the original,
+  browse for it again to replace the copy. A file with the same name in `input` is overwritten.
+- The file is read as UTF-8 (a byte order mark is fine). Blank lines and spaces around a line are ignored. A
+  file with no prompts stops the run with an error.
+- Set `control after generate` to `randomize` for a new prompt each run, or `fixed` to keep the same one. Editing
+  the file in `input` is picked up on the next run.
+
+## RulZ Generate Text
+
+`RulZGenerateText`: writes text with the language model inside a loaded CLIP, as ComfyUI's **Generate Text**
+does, and writes several answers in one pass.
+
+One decode step is spent reading the model's weights from VRAM, and that costs almost the same for many answers
+as for one. With Qwen3-VL 4B int8 on an RTX 4060 Ti, 200 tokens per answer:
+
+| Answers at once | Tokens per second, all answers together |
+|---|---|
+| 1 | about 45 |
+| 8 | about 320 |
+| 32 | about 1,050 |
+
+Three things make a batch:
+
+- **A list** wired into `prompt`, `image`, `video`, `audio`, `system_prompt` or `seed`: one answer per item. Lists
+  are paired up by position, and a shorter list repeats its last item. The other inputs use their first value.
+- **`image_mode` = `one answer per image`**: an image batch is asked the prompt once per image.
+- **`variations`**: several answers to the same prompt, variation *n* drawn with `seed + n`.
+
+They multiply: 4 prompts with 3 variations are 12 answers. Both outputs are lists with one entry per answer, in
+the order prompt, then image, then variation, so a node after this one runs once per answer.
+
+| Input | Description |
+|---|---|
+| `clip` | A CLIP holding a language model, such as `qwen3vl_4b` from **Load CLIP** with type `krea2`. |
+| `prompt` | What to ask. Wire a list to ask several things at once. |
+| `max_length` | The most tokens to write per answer. A token is about three quarters of a word. Default `512`. |
+| `sampling` | `on` draws each token at random within the limits below. `off` always takes the likeliest token. |
+| `temperature`, `top_k`, `top_p`, `min_p` | The sampling limits, as in Generate Text. Read only with `sampling` on. |
+| `repetition_penalty`, `presence_penalty` | Make tokens an answer already used less likely. Each answer counts its own tokens. `1.0` and `0` turn them off. |
+| `seed` | The same seed, settings and batch write the same text. A list of seeds asks the prompt once per seed. |
+| `variations` | Answers per prompt, 1 to 64. Needs `sampling` on: with it off every variation would be the same text, so one is written. |
+| `batch_size` | The most answers decoded at once, 1 to 64, default `8`. More answers than this are written in several passes. |
+| `image` (optional) | A picture to ask about, for a model that reads images. |
+| `image_mode` (optional) | What an image batch means: `all images in one prompt` (as Generate Text) or `one answer per image`. |
+| `video`, `audio` (optional) | Video frames as an image batch, or sound, for a model that takes them. |
+| `thinking` (optional) | Lets a model that reasons think before it answers. |
+| `use_default_template` (optional) | Wraps the prompt in the model's own chat template and system prompt. Default on. |
+| `mtp` (optional) | Multi-token prediction, for a checkpoint that carries those heads. |
+| `system_prompt` (optional) | Replaces the system prompt in the model's chat template. Read only with `use_default_template` on. |
+
+**Outputs:** `generated_text` and `thinking` (what a reasoning model thought before answering, empty otherwise).
+
+After a run the node shows a status line (answers, tokens, tokens per second and anything worth knowing) and
+the answers themselves.
+
+**How it decodes:**
+
+- The node switches the model onto ComfyUI's fixed-cache, graph-captured decode for the run, as
+  [WAS Node Suite](https://github.com/WASasquatch/was-node-suite-comfyui)'s Fast Generate Text does, and puts
+  the model back afterwards. ComfyUI already uses that decode for Qwen3-VL. For models it leaves on the plain
+  decode the difference is large: Qwen3 8B int8 on an RTX 4060 Ti wrote about 2.4 tokens/s with Generate Text and about
+  20 with this node.
+- Prompts of different lengths share a batch. Text-only prompts are padded and masked; prompts with images
+  share a batch when their images have the same size.
+- Each answer draws its random numbers from its own seed, whichever batch it lands in. A batch still changes
+  the rounding of the model's arithmetic a little, so an answer written in a batch can differ from the same
+  prompt and seed in another batch, usually after the first ten to fifty tokens. A run that writes a single
+  answer writes exactly what Generate Text writes for that seed on the same decode.
+- The key/value cache of a batch takes VRAM for every answer's `max_length`, whether or not the answers get that
+  long: about 150 KB per token and answer for a 4B model. The node cuts the batch to what fits in free VRAM, and
+  halves a batch that still runs out. Keep `max_length` near what you need when you write many answers at once.
+- A model that does not fit in VRAM writes very slowly, because the missing weights are read from RAM again for
+  every token: Qwen3-VL 8B int8 fell from 28 tokens/s to 0.6 when 5 GB of it had no room. Batching helps there
+  too, since every answer in the batch shares that cost.
+
+**Limits:**
+
+- Some models run one answer at a time, and the status line says so: Qwen 3.5 (Qwen Image 2.1 prompt enhancers,
+  with or without a multi-token-prediction head), which writes through its own decoder, and Gemma 4, whose
+  decoder takes inputs that cannot be stacked. Gemma 4 and Gemma 3 are untested.
+- If the CLIP was already loaded for encoding before this node first ran, ComfyUI has laid its weights out in a
+  way the graph decode cannot use (switching it on in place makes the model write garbage, so the node never
+  does that). The node then loads a second copy of the model for writing, which takes that much more RAM
+  while both are in use, and says so in the status line. Qwen3-VL is not affected.
+- Needs an NVIDIA GPU and ComfyUI's dynamic VRAM for the graph decode. Without them, or with
+  `--disable-cuda-graphs`, the node still batches where it can and the status line names the decode that ran.
+- Tested on Linux (WSL2) with ComfyUI 0.45.0 and PyTorch 2.15 on an RTX 4060 Ti, with Qwen3-VL 4B and 8B and
+  Qwen3 8B, all int8.
+
+## RulZ Claude Vision
+
+`RulZClaudeVision`: asks Claude about an image (or several) through the Anthropic API, using the official
+`anthropic` Python package. It sends an optional image or image batch, a system prompt and a prompt, and returns
+Claude's reply and a summary of its thinking. You pick the model and how hard it thinks. This node costs money:
+every run is billed to your Anthropic account.
+
+| Input | Description |
+|---|---|
+| `model` | Which Claude model answers. The list is fetched from your account once per ComfyUI run when a key is set at startup (environment variable or key file), otherwise a built-in list is shown. A workflow saved with a model that is not in the list still runs. Default `claude-opus-5-5`. |
+| `thinking` | `off`, `low`, `medium`, `high`, `xhigh` or `max`. Default `medium`. Sent the way each model accepts it; see below. |
+| `system_prompt` | Standing instructions for Claude. Can stay empty. |
+| `prompt` | What to ask. Wire a list to ask several things, one answer each. |
+| `max_tokens` | The most tokens Claude may write, thinking included. Default `16000`. |
+| `seed` | Not sent to Claude, which has no seed. It only lets you force the node to run again. |
+| `image` (optional) | A picture or an image batch to ask about. Up to 100 images per request. |
+| `image_mode` (optional) | `all images in one request`, or `one answer per image`, which asks the prompt once per image. |
+| `api_key` (optional) | Your API key. See the warning below. |
+
+**Outputs:** `text` and `thinking` (a summary of what Claude thought, empty when thinking is off). Both are lists
+with one entry per request, so a node after this one runs once per answer. The node status line shows the model
+that answered, the effort, the tokens used and any note.
+
+**API key.** The node looks in this order and uses the first it finds:
+
+1. the `api_key` input;
+2. the `ANTHROPIC_API_KEY` environment variable;
+3. the first line of `anthropic_api_key.txt` in the RulZnodes folder (the file is git-ignored);
+4. whatever the Anthropic SDK finds itself: `ANTHROPIC_AUTH_TOKEN`, or a profile from `ant auth login`.
+
+> **Warning:** a key typed into `api_key` is saved in the workflow file and in the metadata of every PNG that
+> ComfyUI saves, so anyone you share those with gets your key. Use the environment variable or the key file instead.
+
+**Thinking by model.** The API rejects some combinations, so the node adjusts the request and says so in the status line:
+
+| Model | `off` | Other levels |
+|---|---|---|
+| Opus 5.5, Fable 5.x, Mythos | Cannot be turned off: runs at `low` | Adaptive thinking at that effort |
+| Sonnet 5.5 | Thinking between tool calls only, at `low` | Adaptive thinking at that effort |
+| Haiku 5.5, Opus 5 | Thinking disabled | Adaptive thinking at that effort |
+| Opus 4.8 and 4.7, Sonnet 5 | Thinking disabled | Adaptive thinking at that effort |
+| Opus 4.6, Sonnet 4.6 | Thinking disabled | Adaptive; `xhigh` is lowered to `high` |
+| Haiku 4.5 and older | No thinking | A token budget instead of an effort: 2048, 8000, 16000, 32000 for `low`, `medium`, `high`, `xhigh` and `max` |
+| Any newer model | As Opus 5.5 | As Opus 5.5 |
+
+The thinking summary is requested with `display: summarized`, otherwise the API returns none. Temperature and
+the other sampling settings are not sent.
+
+**How it works:**
+
+- The request is streamed, so the **Cancel** button of ComfyUI stops the node while Claude is still writing.
+- Images are sent as PNG. An image over 8000 pixels on an edge is scaled down to fit, and one whose PNG is over
+  5 MB is sent as JPEG and, if still too big, shrunk until it fits. Alpha is dropped.
+- For Opus 5.5, Fable 5.x, Opus 5 and Sonnet 5.5 the node asks the API to re-run a refused request on a fallback
+  model. The status line names the model that answered when it was not the one you picked. A request that is still
+  refused raises an error with Claude's reason.
+- An empty prompt with no image is an error. A reply cut off at `max_tokens` is returned with a note.
+
+## RulZ OpenRouter Vision
+
+`RulZOpenRouterVision`: asks any model on [OpenRouter](https://openrouter.ai/models) about an image (or several).
+It is the sibling of **RulZ Claude Vision** for the hundreds of models OpenRouter offers: Claude, Gemini, GPT, Grok,
+Qwen, Gemma and more, through one key. It sends an optional image or image batch, a system prompt and a prompt, and
+returns the model's reply and, when the model shows it, a summary of its thinking. This node costs money: every run
+is billed to your OpenRouter account, except runs on free models (ids ending in `:free`).
+
+| Input | Description |
+|---|---|
+| `model` | Which model answers. The list holds the models that take images and answer in text; see below. A workflow saved with a model that is not in the list still runs. Default `~openai/gpt-mini-latest`. |
+| `thinking` | `off`, `low`, `medium`, `high`, `xhigh` or `max`. Default `medium`. Sent the way each model accepts it; see below. |
+| `system_prompt` | Standing instructions for the model. Can stay empty. |
+| `prompt` | What to ask. Wire a list to ask several things, one answer each. |
+| `max_tokens` | The most tokens the model may write, thinking included. Default `16000`. OpenRouter holds back credit for all of it, so lower it on a small balance. |
+| `temperature` | `-1` (the default) sends nothing and the model uses its own setting. Otherwise 0 to 2. |
+| `seed` | Sent to models that take a seed, lowered to 31 bits. It makes their answers repeatable, not guaranteed identical. It also lets you force the node to run again. |
+| `image` (optional) | A picture or an image batch to ask about. Up to 100 images per request. |
+| `image_mode` (optional) | `all images in one request`, or `one answer per image`, which asks the prompt once per image. |
+| `data_policy` (optional) | Which providers OpenRouter may use for your prompt and images; see below. Default `no training on data`. |
+| `api_key` (optional) | Your API key. See the warning below. |
+
+**Outputs:** `text` and `thinking` (what the model showed of its thinking, empty when it shows none). Both are lists
+with one entry per request, so a node after this one runs once per answer. The node status line shows the model that
+answered (and the one you asked for, when they differ), the provider, the thinking level in effect, the tokens used,
+the cost in dollars and any note.
+
+**API key.** The node looks in this order and uses the first it finds:
+
+1. the `api_key` input;
+2. the `OPENROUTER_API_KEY` environment variable;
+3. the first line of `openrouter_api_key.txt` in the RulZnodes folder (the file is git-ignored).
+
+Without a key the node stops with an error before anything is sent. Create a key at
+[openrouter.ai/keys](https://openrouter.ai/keys).
+
+> **Warning:** a key typed into `api_key` is saved in the workflow file and in the metadata of every PNG that
+> ComfyUI saves, so anyone you share those with gets your key. Use the environment variable or the key file instead.
+
+**Thinking.** OpenRouter reports for each model which thinking levels it accepts, and the node sends only those. When
+it has to bend a setting, the status line says so:
+
+- A model with no thinking gets no thinking setting, and a note when you asked for a level above `off`.
+- `off` is sent as such where the model allows it. Where thinking cannot be turned off, the node uses the lowest level
+  the model accepts and says so.
+- A level the model does not accept is replaced by the nearest one it does (the lower one when two are equally near).
+- A router such as `openrouter/auto` chooses the model that answers, and that model decides whether it thinks.
+- A model that is not in the list gets the level as you set it.
+
+**Data policy.** `any provider` sends nothing extra. `no training on data` asks OpenRouter to use only providers that
+do not train on your data, and `zero data retention` only providers that keep nothing. The stricter the setting, the
+fewer providers a model has, and some models then have none: the request fails with a "no provider" error that says
+to try `any provider`.
+
+**How it works:**
+
+- The model list is fetched from openrouter.ai, without a key and without any information about you, when ComfyUI
+  first loads the node list. The node waits at most a few seconds for it and shows a built-in list when it does not
+  arrive, then tries again at most every five minutes in the background, without making the node list wait again. The list is not refreshed during a ComfyUI run once it is in.
+  It leaves out batch-priced `:batch` entries and models that output images, audio or video. It also holds what each
+  model accepts (temperature, seed, thinking levels, the most tokens it writes), and the node leaves out what a model
+  does not accept and says so in the status line. A run still works when the list could not be fetched, only
+  without that knowledge. Sending an image to a model that OpenRouter lists as text-only is an error before anything
+  is sent. The full list is on [openrouter.ai/models](https://openrouter.ai/models).
+- The request is streamed, so the **Cancel** button of ComfyUI stops the node at once, also while it waits for the
+  model to start. Whether the provider then stops generating, and stops billing, depends on the provider.
+- A request is tried again, up to twice, only when OpenRouter answers 408, 429, 502 or 503 before any text arrives.
+  After a lost connection it is not tried again, because the request may already have been billed.
+- Images are sent as PNG. An image over 8000 pixels on an edge is scaled down to fit, and one whose PNG is over
+  5 MB is sent as JPEG and, if still too big, shrunk until it fits. Alpha is dropped.
+- An empty prompt with no image is an error. A reply cut off at `max_tokens` is returned with a note, and when
+  thinking used up all the tokens and no text is left, the note says so. A model that declines the request raises
+  an error with its reason.
+
+## RulZ LLM Suite Vision
+
+`RulZLLMSuiteVision`: asks the model that is already loaded in **RulZ LLM Suite** about an image (or several). It is
+the sibling of **RulZ Claude Vision** and **RulZ OpenRouter Vision** for a model that runs on your own PC, so it costs
+nothing per run. It sends an optional image or image batch, a system prompt and a prompt to LLM Suite's local API
+server and returns the model's reply and, when the model shows it, its thinking. The idea: keep a model loaded in LLM
+Suite on one GPU and ask it from ComfyUI while ComfyUI renders on the other, without the model being reloaded.
+
+**This node never loads a model.** LLM Suite loads a model when a request names none, or names one that is not
+loaded. So before each run the node reads the list of models from LLM Suite and names only a model that is listed as
+loaded, by its exact library path, which LLM Suite matches before anything else. When there is none to use, the node
+stops with an error and sends no request.
+
+| Input | Description |
+|---|---|
+| `model` | `loaded model` (the default) or the name of a model; see below. A workflow saved with a name that is not in the list still runs. |
+| `thinking` | `model default`, `off`, `on`, `low`, `medium` or `high`; see below. Default `model default`. |
+| `system_prompt` | Standing instructions for the model. Can stay empty. |
+| `prompt` | What to ask. Wire a list to ask several things, one answer each. |
+| `max_tokens` | The most tokens the model may write, thinking included. Default `16000`. |
+| `temperature` | `-1` (the default) sends nothing and the model uses its own setting. Otherwise 0 to 2. |
+| `seed` | Sent to the model, lowered to 31 bits. It makes answers repeatable, not guaranteed identical. It also lets you force the node to run again. |
+| `image` (optional) | A picture or an image batch to ask about. Up to 100 images per request. Needs a vision model; see below. |
+| `image_mode` (optional) | `all images in one request`, or `one answer per image`, which asks the prompt once per image. |
+| `server_url` (optional) | Where LLM Suite's API server listens. Default `http://127.0.0.1:1234`. Works with or without a trailing slash or `/v1`. |
+| `api_key` (optional) | The API key of LLM Suite's API server, only needed when you set one there. See the warning below. |
+
+**Outputs:** `text` and `thinking` (what the model showed of its thinking, empty when it shows none). Both are lists
+with one entry per request, so a node after this one runs once per answer. The node status line shows the model that
+answered, the thinking setting sent, the tokens in and out, the speed in tokens per second, where the model runs and
+any note.
+
+**Which model.** `loaded model` uses the one local model that is loaded in LLM Suite. It is an error when no model is
+loaded, and when more than one is: the message lists them, so pick one by name. A model that runs on a rented cloud
+computer is skipped by `loaded model`, but you can pick it by name. A name picks the model whose id (or library path)
+is exactly that, and only when it is loaded. The dropdown lists the local models LLM Suite knows when ComfyUI loads
+the node list, and is read again when it is older than about 10 seconds, so a model you load later shows up. When LLM
+Suite is not running, the list is just `loaded model`. ComfyUI never waits for an LLM Suite that was off at the last
+read: the list is fetched in the background and shows up the next time you refresh the node list (**R**) or reload
+the page. OpenRouter models that LLM Suite lists are never used: they cost money, and **RulZ OpenRouter Vision** is
+for them.
+
+**Images.** The model needs a vision projector: load a vision model in LLM Suite with its mmproj file. When LLM Suite
+says the loaded model has none, the node stops before sending anything and says so.
+
+**Thinking.** `model default` sends nothing. `off` and `on` turn the model's thinking switch off or on. `low`, `medium`
+and `high` turn it on and also set the effort. Not every model has thinking or effort levels: a chat template without
+the switch ignores the setting. The status line shows what was sent.
+
+**Which GPU.** The GPU a model runs on is set in LLM Suite, in the load settings under **GPUs**: choose the card
+ComfyUI does not render on. The node reads those settings and shows in the status line which card the model is on (or
+that it is on the CPU, on a rental, or split over several cards), and adds "same GPU as ComfyUI" when it is the card
+ComfyUI uses. This is a best-effort note: it never stops a run.
+
+**Server address.** ComfyUI in WSL with mirrored networking reaches LLM Suite on Windows at `127.0.0.1`, so the
+default works. Otherwise set LLM Suite's API server to listen on the network, put the PC's address in `server_url`,
+and set an API key in LLM Suite. To change the default for every new node, set the `RULZ_LLM_SUITE_URL` environment
+variable. The node ignores proxy settings: a call to your own PC never goes through a proxy.
+
+**API key.** Only needed when LLM Suite's API server has one. The node looks in this order and uses the first it finds:
+
+1. the `api_key` input;
+2. the `RULZ_LLM_SUITE_API_KEY` environment variable;
+3. the first line of `llm_suite_api_key.txt` in the RulZnodes folder (the file is git-ignored);
+4. none: no key is sent.
+
+> **Warning:** a key typed into `api_key` is saved in the workflow file and in the metadata of every PNG that
+> ComfyUI saves, so anyone you share those with gets your key. Use the environment variable or the key file instead.
+
+**How it works and its limits:**
+
+- The request is streamed, so the **Cancel** button of ComfyUI stops the node at once, and LLM Suite stops the
+  generation. A request is never tried again, because a retry could make LLM Suite load a model.
+- There is one small gap: when you unload the model between the node's check and its request, LLM Suite would load
+  it again. Nothing in LLM Suite's API can forbid that.
+- When **API server sampling override** is on for a model in LLM Suite, it replaces the `temperature` the node sends.
+- A model that LLM Suite's API server loaded itself is unloaded again after the server's idle timeout. This node never
+  loads one, and a model you loaded in LLM Suite stays loaded.
+- Images are sent as PNG. An image over 8000 pixels on an edge is scaled down to fit, and one whose PNG is over
+  5 MB is sent as JPEG and, if still too big, shrunk until it fits. Alpha is dropped. LLM Suite takes requests up to
+  64 MiB: with many large images, send fewer or use `one answer per image`.
+- An empty prompt with no image is an error. A reply cut off at `max_tokens` is returned with a note, and when
+  thinking used up all the tokens and no text is left, the note says so.
