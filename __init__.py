@@ -19,6 +19,7 @@ _MODULES = (
     "openrouter_vision",
     "llm_suite_vision",
     "load_model_clip_vae",
+    "oftlora_loader",
 )
 
 NODE_CLASS_MAPPINGS = {}
