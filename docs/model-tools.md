@@ -86,29 +86,38 @@ The lists are those of the three nodes, so a type that a later ComfyUI adds is h
 settings to the three nodes, and ComfyUI caches each part on its own: choosing another VAE does not load the model
 again.
 
-## RulZ OFT + LoRA Loader
+## RulZ OFT + LoRA + LoKr Loader
 
-`RulZOFTLoRALoader`: loads an OFT + LoRA file trained with RulZ AI Trainer.
+`RulZOFTLoRALoader` (called "RulZ OFT + LoRA Loader" up to 1.17.0; saved workflows keep working): loads a combined
+adapter file trained with RulZ AI Trainer. Four kinds exist: OFT + LoRA, OFT + LoKr, LoRA + LoKr and
+OFT + LoRA + LoKr.
 
-On every trained layer that adapter rotates the layer's own output in blocks (OFT) and adds a LoRA change on top,
-both trained together. The file holds the two halves as two plain adapters, told apart by the key prefixes
-`rz_oft.` and `rz_lora.`. ComfyUI's own LoRA loaders cannot apply it (a layer with both kinds of keys keeps only
-the OFT one), so they patch nothing and log `lora key not loaded` for every key. This node splits the file, reads
-each half with ComfyUI's own loader and adds the OFT patches first and the LoRA patches second, so the result per
-layer is `W' = W + strength_oft * (R - I)^T W + strength_lora * delta_lora`: the rotation acts on the base weight
-and the LoRA change is not rotated.
+On every trained layer such an adapter rotates the layer's own output in blocks (OFT) and adds a LoRA change and / or
+a LoKr change on top, trained together. The file holds the parts as plain adapters in one file, told apart by key
+prefixes: `rz_oft.` and `rz_lora.` for OFT + LoRA, `rz2_oft.`, `rz2_lora.` and `rz2_lokr.` for the three kinds that
+have a LoKr part. ComfyUI's own LoRA loaders cannot apply any of them (a layer with several kinds of keys keeps only
+one adapter), so they patch nothing and log `lora key not loaded` for every key. This node splits the file, reads
+each part with ComfyUI's own loader and adds the patches in the order OFT, LoRA, LoKr, so the result per layer is
+`W' = W + strength_oft * (R - I)^T W + strength_lora * delta_lora + strength_lokr * kron(w1, w2)`, with only the
+terms whose part the file holds: the rotation acts on the base weight, and the added changes are not rotated.
 
 | Input | Description |
 |---|---|
 | `model` | The diffusion model. |
-| `lora_name` | The OFT + LoRA file, from the `loras` folder. |
+| `lora_name` | The combined file, from the `loras` folder. |
 | `strength_oft` | How strongly to apply the rotation. Default `1.0`; can be negative. |
-| `strength_lora` | How strongly to apply the LoRA half. Default `1.0`; can be negative. |
+| `strength_lora` | How strongly to apply the LoRA part. Default `1.0`; can be negative. |
+| `strength_lokr` | Optional. How strongly to apply the LoKr part. Default `1.0`; can be negative. Workflows made for 1.17.0 have no such input and still run. |
 
 **Output:** `MODEL`. There is no CLIP input: the Trainer trains only the diffusion model.
 
-Put the node straight after the model loader, before any other LoRA: the OFT half rotates whatever patches came
-before it. A half with strength 0 is skipped; with both at 0 the model passes through. A file without either prefix
-is refused with a message to use a normal LoRA loader, and keys with neither prefix are ignored with a warning.
-The console reports how many layers each half patched and warns when a half patched none (a file for another model)
-or when the two halves patched different layers.
+Put the node straight after the model loader, before any other LoRA: an OFT part rotates whatever patches came
+before it. A strength for a part the file does not have is ignored; a part with strength 0 is skipped, and with all
+three at 0 the model passes through. A file with none of the prefixes is refused with a message to use a normal LoRA
+loader. A file with an unknown prefix or tensor name (from a newer RulZ AI Trainer), a mix of both prefix families, a layout
+number other than 1 and 2, or (in the `rz2_` family) an unprefixed key, an impossible set of parts, or parts that
+cover different layers is refused with a message saying what is wrong; so is an `rz2_` file whose applied parts patch
+different layers of the model. If the file's metadata names another kind than its keys hold, the keys decide and a
+warning says so. In an `rz_` file, keys with no prefix are
+ignored with a warning. The console reports how many layers each part patched and warns when a part patched none
+(a file for another model) or when the parts patched different layers.
