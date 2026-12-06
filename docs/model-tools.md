@@ -85,3 +85,30 @@ to 10.8 s on an RTX 4060 Ti at `tau` 0.8, with no visible change.
 The lists are those of the three nodes, so a type that a later ComfyUI adds is here as well. The node hands its
 settings to the three nodes, and ComfyUI caches each part on its own: choosing another VAE does not load the model
 again.
+
+## RulZ OFT + LoRA Loader
+
+`RulZOFTLoRALoader`: loads an OFT + LoRA file trained with RulZ AI Trainer.
+
+On every trained layer that adapter rotates the layer's own output in blocks (OFT) and adds a LoRA change on top,
+both trained together. The file holds the two halves as two plain adapters, told apart by the key prefixes
+`rz_oft.` and `rz_lora.`. ComfyUI's own LoRA loaders cannot apply it (a layer with both kinds of keys keeps only
+the OFT one), so they patch nothing and log `lora key not loaded` for every key. This node splits the file, reads
+each half with ComfyUI's own loader and adds the OFT patches first and the LoRA patches second, so the result per
+layer is `W' = W + strength_oft * (R - I)^T W + strength_lora * delta_lora`: the rotation acts on the base weight
+and the LoRA change is not rotated.
+
+| Input | Description |
+|---|---|
+| `model` | The diffusion model. |
+| `lora_name` | The OFT + LoRA file, from the `loras` folder. |
+| `strength_oft` | How strongly to apply the rotation. Default `1.0`; can be negative. |
+| `strength_lora` | How strongly to apply the LoRA half. Default `1.0`; can be negative. |
+
+**Output:** `MODEL`. There is no CLIP input: the Trainer trains only the diffusion model.
+
+Put the node straight after the model loader, before any other LoRA: the OFT half rotates whatever patches came
+before it. A half with strength 0 is skipped; with both at 0 the model passes through. A file without either prefix
+is refused with a message to use a normal LoRA loader, and keys with neither prefix are ignored with a warning.
+The console reports how many layers each half patched and warns when a half patched none (a file for another model)
+or when the two halves patched different layers.
