@@ -708,11 +708,13 @@ def _candidates(run, text, part, key):
         handle, device, dtype, _ = run.sam()
         frame = run.frame()
         embeddings, text_mask, _ = extract_text_prompts(_encode(handle, text), device, dtype)[part]
-        # SAM3 Detect passes orig_size, which makes the detector enlarge the masks
-        # of all 200 candidates to the image size: several GB of VRAM for a phone
-        # photo. Here only the kept masks are enlarged, the same way (_refined).
+        # No orig_size: in upstream ComfyUI it makes the detector enlarge the masks
+        # of all 200 candidates to the image size (several GB of VRAM for a phone
+        # photo), and newer ComfyUI versions no longer accept it at all. Without it
+        # the masks stay at detector size and only the kept ones are enlarged, the
+        # same way (_refined).
         # The detector ignores `threshold`; it is applied afterwards (kept).
-        out = handle["sam"](frame, text_embeddings=embeddings, text_mask=text_mask, boxes=None, threshold=0.0, orig_size=None)
+        out = handle["sam"](frame, text_embeddings=embeddings, text_mask=text_mask, boxes=None, threshold=0.0)
         found = _Candidates(out, run.cached.height, run.cached.width)
         del out
         dets[det_key] = found
@@ -983,12 +985,14 @@ class RulZPersonSelect:
         }
 
     CATEGORY = "RulZnodes"
-    RETURN_TYPES = ("IMAGE", "MASK", "MASK")
-    RETURN_NAMES = ("image", "mask", "others_mask")
+    # filename last, so links in workflows saved before it existed stay in place.
+    RETURN_TYPES = ("IMAGE", "MASK", "MASK", "STRING")
+    RETURN_NAMES = ("image", "mask", "others_mask", "filename")
     OUTPUT_TOOLTIPS = (
         "The loaded image.",
         "Mask of what you clicked.",
         "Mask of everything else that was detected, minus what you clicked.",
+        "The image's file name without folder or extension, e.g. 'beach_photo'.",
     )
     FUNCTION = "select"
     DESCRIPTION = (
@@ -1015,7 +1019,8 @@ class RulZPersonSelect:
             if i not in selected:
                 masks[i].paste(others)
         others &= ~chosen
-        return (result["image"](), chosen.float().unsqueeze(0), others.float().unsqueeze(0))
+        filename = os.path.splitext(os.path.basename(_image_path(image)))[0]
+        return (result["image"](), chosen.float().unsqueeze(0), others.float().unsqueeze(0), filename)
 
     @classmethod
     def IS_CHANGED(cls, image, **kwargs):
