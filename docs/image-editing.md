@@ -151,7 +151,8 @@ still appears, and the preview and runs stop with an error that asks you to upda
 | `device` | Where SAM 3 runs. `default` is ComfyUI's main GPU. Pick another GPU (listed by name) to click and queue images while a workflow is using the main GPU. |
 
 **Outputs:** `image` (the first frame, for files with several), `mask` (what you clicked), `others_mask`
-(everything else that was detected, minus what you clicked).
+(everything else that was detected, minus what you clicked), `filename` (the image's file name without folder or
+extension, e.g. `beach_photo`).
 
 - The selected person is tinted green, the others found blue, and the one under the pointer yellow.
 - **Click** a person to select only them. Clicking the only selected person again deselects them.
