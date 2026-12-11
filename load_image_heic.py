@@ -121,8 +121,72 @@ class LoadImageWithFilenameHEIC:
 
 class LoadImageBatchHEIC(LoadImageWithFilenameHEIC):
     """Same loader as RulZ Load Image (HEIC). The list of dropped images lives in the
-    frontend (web/heic_batch.js), which moves `image` on to the next one after each
-    queued run, so the backend only ever loads the current image."""
+    frontend (web/heic_batch.js). In the default mode the frontend moves `image` on to
+    the next one after each queued run, so the backend loads only the current image.
+    With `output_mode` on, the frontend sends the whole list in `image_list` (one file
+    name per line) and every image is loaded in the one run.
+
+    The outputs are lists (OUTPUT_IS_LIST), so images of different sizes can follow
+    each other; in the default mode they hold one item."""
+
+    OUTPUT_IS_LIST = (True, True, True)
+
+    @classmethod
+    def INPUT_TYPES(cls):
+        types = super().INPUT_TYPES()
+        types["optional"] = {
+            "output_mode": (
+                "BOOLEAN",
+                {
+                    "default": False,
+                    "label_off": "one image per run",
+                    "label_on": "all images as a list",
+                },
+            ),
+            # Filled in by the frontend at queue time; hidden there.
+            "image_list": ("STRING", {"default": "", "multiline": False}),
+        }
+        return types
+
+    @staticmethod
+    def _entries(image, output_mode, image_list):
+        """The files to load: the lines of `image_list` in list mode (or `image` when
+        there are none, as in an API-format run), else just `image`."""
+        if output_mode:
+            # Names are kept exactly (a file may start or end with a space); only
+            # blank lines are skipped.
+            lines = [ln for ln in str(image_list or "").splitlines() if ln.strip()]
+            if lines:
+                return lines
+        return [image]
+
+    def load_image(self, image, output_mode=False, image_list=""):
+        loader = super().load_image
+        images, masks, names = [], [], []
+        for entry in self._entries(image, output_mode, image_list):
+            img, mask, name = loader(entry)
+            images.append(img)
+            masks.append(mask)
+            names.append(name)
+        return (images, masks, names)
+
+    @classmethod
+    def IS_CHANGED(cls, image, output_mode=False, image_list=""):
+        if not output_mode:
+            return super().IS_CHANGED(image)
+        m = hashlib.sha256()
+        for entry in cls._entries(image, output_mode, image_list):
+            m.update(super().IS_CHANGED(entry).encode())
+        return m.digest().hex()
+
+    @classmethod
+    def VALIDATE_INPUTS(cls, image, output_mode=False, image_list=""):
+        # In list mode only the files that will be loaded are checked: `image` is
+        # unused when the list has entries.
+        for entry in cls._entries(image, output_mode, image_list):
+            if not folder_paths.exists_annotated_filepath(entry):
+                return f"Invalid image file: {entry}"
+        return True
 
 
 NODE_CLASS_MAPPINGS = {
