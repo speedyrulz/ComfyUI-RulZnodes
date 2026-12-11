@@ -41,6 +41,15 @@ Detailed reference. For install and an overview, see the [README](../README.md).
 - Picking a file from the `image` dropdown or pasting an image adds it to the list too. **clear list** empties
   the list.
 - The list is saved with the workflow (in the node's properties), so it survives a reload.
+- The **output_mode** toggle picks what a run sends. Off (**one image per run**, the default) works as described
+  above. On (**all images as a list**), one run loads every image in the list and the `queue` line reads, for
+  example, *3 images, sent as one list*.
+- In list mode `image`, `mask` and `filename` are lists with one entry per image, in list order. Each image keeps
+  its own size (nothing is resized) and has its own mask and its own name (without folder or extension), and the
+  nodes after it run once per image. After the run the list is spent: it stays shown, and images added next
+  replace it. A workflow run through the API without a list loads just the `image` file.
+- The three outputs are lists in both modes; in **one image per run** each holds one item, which downstream nodes
+  treat like a plain output.
 
 ## RulZ Load Image (HEIC) - Reference
 

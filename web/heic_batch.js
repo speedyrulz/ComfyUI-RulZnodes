@@ -4,7 +4,9 @@ import { api } from "../../scripts/api.js";
 // "RulZ Load Image Batch (HEIC)": keeps a list of images on the node. Dropping (or
 // picking) images adds them to the list, the `image` combo always shows the first
 // one, and every queued run moves on to the next image. The last image stays
-// selected (count 1) until more are added, which then replace it.
+// selected (count 1) until more are added, which then replace it. With the
+// `output_mode` toggle on, one run sends the whole list as an image list instead and
+// marks the list spent.
 export const NODE_NAME = "LoadImageBatchHEIC";
 const IMAGE_RE = /\.(png|jpe?g|webp|bmp|gif|tiff?|jfif|heic|heif)$/i;
 const ACCEPT = "image/*,.heic,.heif,image/heic,image/heif";
@@ -23,12 +25,45 @@ function comboWidget(node) {
   return node.widgets?.find((w) => w.name === "image");
 }
 
+function widgetByName(node, name) {
+  return node.widgets?.find((w) => w.name === name);
+}
+
+function listMode(node) {
+  return widgetByName(node, "output_mode")?.value === true;
+}
+
+// Newer frontends give widgets a `hidden` accessor. Mixing it with the legacy
+// type swap leaves the widget stuck hidden, so use one or the other.
+function hasNativeHidden(widget) {
+  for (let o = widget; o; o = Object.getPrototypeOf(o)) {
+    if (Object.getOwnPropertyDescriptor(o, "hidden")?.set) return true;
+  }
+  return false;
+}
+
+function setWidgetVisible(widget, visible) {
+  if (!widget) return;
+  if (hasNativeHidden(widget)) {
+    widget.hidden = !visible;
+    return;
+  }
+  if (widget._rulzOrigType === undefined) {
+    widget._rulzOrigType = widget.type;
+    widget._rulzOrigComputeSize = widget.computeSize;
+  }
+  widget.type = visible ? widget._rulzOrigType : "hidden";
+  widget.computeSize = visible ? widget._rulzOrigComputeSize : () => [0, -4];
+}
+
 function updateStatus(node) {
   const { rulz_queue: queue } = state(node);
-  const status = node.widgets?.find((w) => w.name === "queue");
+  const status = widgetByName(node, "queue");
   if (status) {
     const n = queue.length;
-    status.value = n ? `${n} image${n === 1 ? "" : "s"} available` : "drop images here";
+    const count = `${n} image${n === 1 ? "" : "s"}`;
+    if (!n) status.value = "drop images here";
+    else status.value = listMode(node) ? `${count}, sent as one list` : `${count} available`;
   }
   app.graph.setDirtyCanvas(true, true);
 }
@@ -126,6 +161,23 @@ app.registerExtension({
       const status = this.addWidget("text", "queue", "", () => {}, { serialize: false, read_only: true });
       status.onClick = () => {};
 
+      // The backend gets the list through this hidden text widget. Its stored value
+      // is never trusted: it is computed from the node's list at queue time.
+      const listWidget = widgetByName(this, "image_list");
+      if (listWidget) {
+        listWidget.serializeValue = () => (listMode(this) ? state(this).rulz_queue.join("\n") : "");
+        setWidgetVisible(listWidget, false);
+      }
+      const modeWidget = widgetByName(this, "output_mode");
+      if (modeWidget) {
+        const modeCallback = modeWidget.callback;
+        modeWidget.callback = (...args) => {
+          const cr = modeCallback?.apply(modeWidget, args);
+          updateStatus(this);
+          return cr;
+        };
+      }
+
       const combo = comboWidget(this);
       if (combo) {
         // Uploads via the stock button, pastes and dropdown picks all land here.
@@ -140,7 +192,14 @@ app.registerExtension({
         combo.afterQueued = (...args) => {
           afterQueued?.apply(combo, args);
           const s = state(this);
-          if (s.rulz_queue.length > 1) {
+          if (listMode(this)) {
+            // The whole list went out in this run: keep it shown, and let the next
+            // images replace it.
+            if (s.rulz_queue.length) s.rulz_spent = true;
+          } else if (s.rulz_queue.length > 1) {
+            // Images are still waiting, so the list is not spent (it may have been
+            // marked spent by a list-mode run before the toggle was switched off).
+            s.rulz_spent = false;
             s.rulz_queue.shift();
             showHead(this);
           } else if (s.rulz_queue.length === 1) {
@@ -177,6 +236,11 @@ app.registerExtension({
     const onConfigure = nodeType.prototype.onConfigure;
     nodeType.prototype.onConfigure = function () {
       const r = onConfigure?.apply(this, arguments);
+      // A saved workflow from before the toggle existed can load another widget's
+      // value (such as the old status text) into it by position; only a real
+      // boolean counts.
+      const modeWidget = widgetByName(this, "output_mode");
+      if (modeWidget && typeof modeWidget.value !== "boolean") modeWidget.value = false;
       showHead(this);
       return r;
     };
