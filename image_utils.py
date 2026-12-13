@@ -1,6 +1,33 @@
-"""Shared PIL -> float conversion for the RulZ image loaders."""
+"""Shared decoding for the RulZ image loaders: the file types, HEIC/HEIF support and the
+PIL -> tensor conversion."""
 import numpy as np
-from PIL import Image
+import torch
+from PIL import Image, ImageOps, ImageSequence
+
+import node_helpers
+
+try:
+    from pillow_heif import register_heif_opener
+
+    register_heif_opener()
+    HEIF_AVAILABLE = True
+except ImportError:
+    HEIF_AVAILABLE = False
+    print(
+        "[ImageLoadFilenameHEIC] pillow-heif is not installed; HEIC/HEIF files "
+        "cannot be loaded. Run: pip install pillow-heif"
+    )
+
+IMAGE_EXTENSIONS = {
+    ".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif", ".tif", ".tiff", ".jfif",
+}
+HEIF_EXTENSIONS = {".heic", ".heif"}
+
+
+def image_extensions():
+    """The extensions the loaders list: HEIC/HEIF only when pillow-heif is installed."""
+    return IMAGE_EXTENSIONS | (HEIF_EXTENSIONS if HEIF_AVAILABLE else set())
+
 
 # Greyscale modes Pillow uses for 16-bit PNG / TIFF files ("I" in older Pillow).
 _HIGH_BIT_GREY_MODES = {"I", "I;16", "I;16B", "I;16L", "I;16N"}
@@ -20,3 +47,51 @@ def to_float_rgb(img: Image.Image) -> np.ndarray:
         grey = np.clip(np.asarray(img, dtype=np.float32), 0.0, 1.0)
         return np.repeat(grey[..., None], 3, axis=-1)
     return np.divide(np.asarray(img.convert("RGB")), np.float32(255), dtype=np.float32)
+
+
+def _mask_of(frame, w, h):
+    """1 - alpha, so transparent areas are white; all black without transparency."""
+    if "A" in frame.getbands():
+        alpha = np.array(frame.getchannel("A")).astype(np.float32) / 255.0
+        return 1.0 - torch.from_numpy(alpha)
+    if frame.mode in ("P", "L", "RGB") and "transparency" in frame.info:
+        alpha = np.array(frame.convert("RGBA").getchannel("A")).astype(np.float32) / 255.0
+        return 1.0 - torch.from_numpy(alpha)
+    return torch.zeros((h, w), dtype=torch.float32)
+
+
+def decode_image_file(path, first_frame_only=False):
+    """Image file -> (image [B, H, W, 3], mask [B, H, W]).
+
+    EXIF rotation is applied. Files with several frames (animated GIF or WebP, multi-page
+    TIFF) give a batch; frames whose size differs from the first are skipped. A multi-picture
+    JPEG (MPO) gives only its main photo.
+    """
+    img = node_helpers.pillow(Image.open, path)
+    try:
+        output_images = []
+        output_masks = []
+        w, h = None, None
+
+        # Multi-picture JPEGs (MPO, from many phones and cameras) store extras such
+        # as a second stereo view or a depth map as further frames; only the first
+        # one is the photo.
+        frames = (img,) if img.format == "MPO" else ImageSequence.Iterator(img)
+        for frame in frames:
+            frame = node_helpers.pillow(ImageOps.exif_transpose, frame)
+
+            if not output_images:
+                w, h = frame.size
+            if frame.size != (w, h):
+                continue
+
+            output_images.append(torch.from_numpy(to_float_rgb(frame))[None,])
+            output_masks.append(_mask_of(frame, w, h).unsqueeze(0))
+            if first_frame_only:
+                break  # later frames of an animation are never decoded
+    finally:
+        img.close()
+
+    if len(output_images) > 1:
+        return torch.cat(output_images, dim=0), torch.cat(output_masks, dim=0)
+    return output_images[0], output_masks[0]

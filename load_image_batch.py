@@ -5,14 +5,15 @@ import os
 import re
 import threading
 
-import torch
-from PIL import Image, ImageOps
+from PIL import Image
 
 import folder_paths
 
-from .image_utils import to_float_rgb
+from .image_utils import decode_image_file, image_extensions
 
-IMAGE_EXTS = (".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif", ".tiff", ".tif")
+# Folders whose names start with these are not walked in recursive mode (hidden and
+# Windows system folders such as $RECYCLE.BIN), as in the Image Browser.
+_SKIP_PREFIXES = (".", "$")
 
 # Progress is persisted per-directory so a batch resumes from where it left off,
 # even across ComfyUI restarts. It lives in ComfyUI's user folder, which survives
@@ -83,21 +84,43 @@ def _natural_key(name):
     return [int(part) if part.isdecimal() else part.lower() for part in re.split(r"(\d+)", name)]
 
 
-def _list_images(directory):
+def _path_key(relpath):
+    # Natural order per folder level, so "a/img2" sorts before "a/img10".
+    return [_natural_key(part) for part in relpath.split("/")]
+
+
+def _list_images(directory, recursive=False):
+    """Image files in `directory` as paths relative to it (with "/" between folders), in
+    natural order. Only the folder itself unless `recursive`."""
     if not os.path.isdir(directory):
         return []
-    # scandir: whether an entry is a file comes with the listing (no stat per file
-    # on Windows), which matters for big folders on a network share.
-    with os.scandir(directory) as entries:
-        files = [e.name for e in entries if e.name.lower().endswith(IMAGE_EXTS) and e.is_file()]
-    files.sort(key=_natural_key)
+    exts = tuple(image_extensions())
+    if not recursive:
+        # scandir: whether an entry is a file comes with the listing (no stat per file
+        # on Windows), which matters for big folders on a network share.
+        with os.scandir(directory) as entries:
+            files = [e.name for e in entries if e.name.lower().endswith(exts) and e.is_file()]
+        files.sort(key=_natural_key)
+        return files
+    files = []
+    for folder, subdirs, names in os.walk(directory):
+        subdirs[:] = [d for d in subdirs if not d.startswith(_SKIP_PREFIXES)]
+        rel = os.path.relpath(folder, directory)
+        prefix = "" if rel == "." else rel.replace(os.sep, "/") + "/"
+        files.extend(prefix + n for n in names if n.lower().endswith(exts))
+    files.sort(key=_path_key)
     return files
 
 
+def _state_key(directory, recursive):
+    # The plain folder for the folder alone, as older versions saved it, so their
+    # progress carries over. Recursive mode keeps its own place in the same folder.
+    return directory + "|recursive" if recursive else directory
+
+
 def _load_image(path):
-    with Image.open(path) as img:
-        img = ImageOps.exif_transpose(img)
-        return torch.from_numpy(to_float_rgb(img))[None,]
+    """(image [1, H, W, 3], mask [1, H, W]): the first frame, decoded like the HEIC loaders."""
+    return decode_image_file(path, first_frame_only=True)
 
 
 class LoadImageBatchSimple:
@@ -113,31 +136,49 @@ class LoadImageBatchSimple:
                 "directory": ("STRING", {"default": "", "tooltip": "Folder to read. Empty = ComfyUI's input folder. ~ and quoted paths work."}),
                 "reset": ("BOOLEAN", {"default": False, "label_on": "restart from first image", "label_off": "resume"}),
                 "loop": ("BOOLEAN", {"default": True, "label_on": "wrap around at end", "label_off": "stay on last image"}),
-            }
+            },
+            # Optional and last, so workflows saved before it existed load unchanged.
+            "optional": {
+                "recursive": ("BOOLEAN", {
+                    "default": False, "label_on": "include subfolders", "label_off": "this folder only",
+                    "tooltip": "Also read images in subfolders, in natural path order. Hidden folders and "
+                               "folders starting with $ are skipped.",
+                }),
+            },
         }
 
-    RETURN_TYPES = ("IMAGE", "STRING", "INT", "INT")
-    RETURN_NAMES = ("image", "filename", "total_images", "current_index")
+    # mask and name last, so links in workflows saved before they existed stay in place.
+    RETURN_TYPES = ("IMAGE", "STRING", "INT", "INT", "MASK", "STRING")
+    RETURN_NAMES = ("image", "filename", "total_images", "current_index", "mask", "name")
+    OUTPUT_TOOLTIPS = (
+        "The image (the first frame for animated files).",
+        "The file name with extension. With subfolders included, the path below the folder, e.g. 'trip/IMG_0042.heic'.",
+        "How many images the folder has.",
+        "The position of this image, from 0.",
+        "1 - alpha, so transparent areas are white. All black when the image has no transparency.",
+        "The file name without folder or extension, e.g. 'IMG_0042'.",
+    )
     FUNCTION = "load"
     CATEGORY = "RulZnodes"
 
     @classmethod
-    def IS_CHANGED(cls, directory, reset, loop):
+    def IS_CHANGED(cls, directory, reset, loop, recursive=False):
         # Always re-run so each queued prompt advances to the next image.
         return float("nan")
 
     @classmethod
-    def VALIDATE_INPUTS(cls, directory, reset, loop):
+    def VALIDATE_INPUTS(cls, directory, reset, loop, recursive=False):
         directory = _resolve_dir(directory)
         if not os.path.isdir(directory):
             return f"Directory not found: {directory}"
-        if not _list_images(directory):
+        if not _list_images(directory, recursive):
             return f"No images found in: {directory}"
         return True
 
-    def load(self, directory, reset, loop):
+    def load(self, directory, reset, loop, recursive=False):
         directory = _resolve_dir(directory)
-        files = _list_images(directory)
+        files = _list_images(directory, recursive)
+        key = _state_key(directory, recursive)
         total = len(files)
         if total == 0:
             raise FileNotFoundError(f"No images found in {directory}")
@@ -148,7 +189,7 @@ class LoadImageBatchSimple:
             if state is None:
                 state = {}
             try:
-                index = 0 if reset else max(0, int(state.get(directory, 0)))
+                index = 0 if reset else max(0, int(state.get(key, 0)))
             except (TypeError, ValueError):  # a hand-edited or damaged entry: start from the first image
                 index = 0
 
@@ -161,7 +202,7 @@ class LoadImageBatchSimple:
             filename = files[index]
             load_error = None
             try:
-                image = _load_image(os.path.join(directory, filename))
+                image, mask = _load_image(os.path.join(directory, *filename.split("/")))
             # A file that cannot be decoded must not block the batch forever. Other errors (out of
             # memory and the like) are raised as they are, without moving on past this image.
             except (OSError, ValueError, SyntaxError, Image.DecompressionBombError) as e:
@@ -171,7 +212,7 @@ class LoadImageBatchSimple:
             next_index = index + 1
             if next_index >= total and loop:
                 next_index = 0
-            state[directory] = next_index
+            state[key] = next_index
             if save_progress:
                 _save_state(state)
 
@@ -184,11 +225,12 @@ class LoadImageBatchSimple:
                        else "Remove or replace that file to go on.")
                 ) from load_error
 
+        name = os.path.splitext(filename.rsplit("/", 1)[-1])[0]
         print(f"[LoadImageBatchSimple] {index + 1}/{total}: {filename}")
 
         return {
             "ui": {"text": [f"{index + 1} / {total}  —  {filename}"]},
-            "result": (image, filename, total, index),
+            "result": (image, filename, total, index, mask, name),
         }
 
 

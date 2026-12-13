@@ -115,8 +115,9 @@ def test_first_frame_only_matches_frame_zero_and_skips_the_rest(dirs, monkeypatc
     assert all_img.shape[0] == 6
 
     converted = []
-    real = mod.to_float_rgb
-    monkeypatch.setattr(mod, "to_float_rgb", lambda f: converted.append(1) or real(f))
+    iu = load("image_utils")  # the decoder converts frames through image_utils
+    real = iu.to_float_rgb
+    monkeypatch.setattr(iu, "to_float_rgb", lambda f: converted.append(1) or real(f))
     img, mask, _ = loader.load_image("anim.gif", first_frame_only=True)
     assert len(converted) == 1, "other frames were decoded"
     assert img.shape[0] == 1 and mask.shape[0] == 1
@@ -138,10 +139,10 @@ def person_select(monkeypatch):
 
 def test_person_select_decodes_only_the_first_frame(dirs, person_select, monkeypatch):
     _animated_gif(os.path.join(dirs["input"], "anim.gif"), 6)
-    heic = load("load_image_heic")
+    iu = load("image_utils")  # the decoder converts frames through image_utils
     converted = []
-    real = heic.to_float_rgb
-    monkeypatch.setattr(heic, "to_float_rgb", lambda f: converted.append(1) or real(f))
+    real = iu.to_float_rgb
+    monkeypatch.setattr(iu, "to_float_rgb", lambda f: converted.append(1) or real(f))
     person_select._images.clear()
     path = os.path.join(dirs["input"], "anim.gif")
     cached, loaded = person_select._cached_image(path, "anim.gif")
