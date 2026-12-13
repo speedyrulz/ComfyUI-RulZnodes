@@ -2,6 +2,7 @@ name: Publish to Comfy Registry
 
 # Publishes a new version to registry.comfy.org (and so ComfyUI-Manager)
 # whenever pyproject.toml changes on main. Bump `version` to release.
+# The tests (tests.yml) run first; a failing test stops the publish.
 on:
   workflow_dispatch:
   push:
@@ -14,8 +15,16 @@ permissions:
   issues: write
 
 jobs:
+  tests:
+    name: Tests
+    if: ${{ github.repository_owner == 'speedyrulz' }}
+    uses: ./.github/workflows/tests.yml
+    permissions:
+      contents: read
+
   publish-node:
     name: Publish custom node to registry
+    needs: tests
     runs-on: ubuntu-latest
     if: ${{ github.repository_owner == 'speedyrulz' }}
     steps:
