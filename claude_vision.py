@@ -27,6 +27,8 @@ from PIL import Image
 
 import comfy.model_management
 
+from . import llm_cache
+
 logger = logging.getLogger("RulZnodes.claude_vision")
 
 MAX_SEED = 0xFFFFFFFFFFFFFFFF
@@ -358,6 +360,8 @@ class RulZClaudeVision:
                                                   "metadata of every PNG ComfyUI saves, so anyone you share them with gets the key. Safer: set "
                                                   "the ANTHROPIC_API_KEY environment variable, or put the key on the first line of "
                                                   "anthropic_api_key.txt in the RulZnodes folder, and leave this empty."}),
+                # Last, so workflows saved before it existed keep their values in place.
+                "cache": (llm_cache.CACHE_MODES, {"default": "off", "tooltip": llm_cache.CACHE_TOOLTIP}),
             },
         }
 
@@ -381,7 +385,8 @@ class RulZClaudeVision:
     DESCRIPTION = ("Send an image (or several), a system prompt and a prompt to Claude through the Anthropic API and get "
                    "its answer and a summary of its thinking. Needs an Anthropic API key and the anthropic Python package.")
 
-    def ask(self, model, thinking, system_prompt, prompt, max_tokens, seed, image=None, image_mode=None, api_key=None):
+    def ask(self, model, thinking, system_prompt, prompt, max_tokens, seed, image=None, image_mode=None, api_key=None,
+            cache=None):
         model_id = str(_at(model, 0, DEFAULT_MODEL) or "").strip()
         if not model_id.startswith("claude-"):
             raise ValueError("RulZ Claude Vision needs a model id that starts with claude-.")
@@ -389,6 +394,7 @@ class RulZClaudeVision:
         per_image = _at(image_mode, 0, IMAGE_MODES[0]) == IMAGE_MODES[1]
         tokens = int(_at(max_tokens, 0, 16000))
         widget_key = str(_at(api_key, 0, "") or "")
+        cache_mode = _at(cache, 0, "off")
 
         # One job per item of the list inputs, paired by position (a shorter list repeats its last item),
         # and per image when asked.
@@ -398,23 +404,37 @@ class RulZClaudeVision:
             text = str(_at(prompt, i, "") or "").strip()
             system = str(_at(system_prompt, i, "") or "").strip()
             picture = _at(image, i)
+            number = int(_at(seed, i, 0) or 0)
             frames = [] if picture is None else [picture[j] for j in range(picture.shape[0])]
             if frames and per_image:
-                jobs += [(text, system, [frame]) for frame in frames]
+                jobs += [(text, system, [frame], number) for frame in frames]
             else:
                 if len(frames) > MAX_IMAGES:
                     raise ValueError(f"Claude takes at most {MAX_IMAGES} images in one request and {len(frames)} were given. "
                                      f"Use image_mode 'one answer per image' or send fewer.")
-                jobs.append((text, system, frames))
-        for text, _system, frames in jobs:
+                jobs.append((text, system, frames, number))
+        for text, _system, frames, _number in jobs:
             if not text and not frames:
                 raise ValueError("RulZ Claude Vision needs a prompt or an image: both are empty.")
 
-        client = _make_client(widget_key)
+        clients = []
+
+        def client():
+            # Made on the first request actually sent, so a run answered from the cache needs no key.
+            if not clients:
+                clients.append(_make_client(widget_key))
+            return clients[0]
+
         answers, thoughts, statuses = [], [], []
-        for text, system, frames in jobs:
-            blocks = [encode_image(frame) for frame in frames]
-            answer, thought, status = ask_claude(client, model_id, level, system, text, blocks, tokens)
+        for text, system, frames, number in jobs:
+            def send(text=text, system=system, frames=frames):
+                blocks = [encode_image(frame) for frame in frames]
+                return ask_claude(client(), model_id, level, system, text, blocks, tokens)
+
+            answer, thought, status = llm_cache.cached_call(
+                cache_mode, "claude", frames,
+                dict(model=model_id, thinking=level, system=system, prompt=text, max_tokens=tokens, seed=number),
+                send)
             answers.append(answer)
             thoughts.append(thought)
             statuses.append(status)
