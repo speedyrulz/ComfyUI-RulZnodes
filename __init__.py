@@ -8,6 +8,7 @@ _MODULES = (
     "load_image_reference",
     "load_image_batch",
     "mask_intelligent_crop",
+    "mask_stitch",
     "resize_image_advanced",
     "deskin_texture",
     "disable_comfy_compiler",

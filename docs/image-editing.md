@@ -30,6 +30,7 @@ In the screenshot the mask is the man in the middle. A standing person is taller
 |---|---|
 | `image` | Cropped image. `None` if no image was connected. |
 | `mask` | Cropped mask, in image coordinates. |
+| `crop_box` | Where the crop came from. Connect it to [**RulZ Mask Stitch**](#rulz-mask-stitch) to paste an edited crop back into the full image. With no mask or an empty mask it covers the whole image. |
 
 - **image + mask**: both are cropped to the same box.
 - **mask only**: the mask is cropped, the image output is `None`.
@@ -41,6 +42,35 @@ In the screenshot the mask is the man in the middle. A standing person is taller
 - The border shares hold for the padded box. Clamping to the image, `aspect_limit` and `divisible_by` can
   change them afterwards.
 - Workflows saved before the per-edge fields existed load with their `padding_percent` in uniform mode.
+
+## RulZ Mask Stitch
+
+`RulZMaskStitch`: pastes an edited crop back into the image it was cut from by **RulZ Mask Intelligent Crop**.
+Together they let you edit a person (or anything masked) at full resolution and put the result back:
+**Person Select → Mask Intelligent Crop → your edit → Mask Stitch**.
+
+| Input | Description |
+|---|---|
+| `original` | The image that went into the crop node. |
+| `edited` | The crop after editing. It can be any size (an upscale, a resize to a multiple of 64): it is resized back to the crop box. |
+| `crop_box` | The `crop_box` output of the crop node. A box from a different-sized image stops the run with an error. |
+| `blend` | `mask` (default): paste only where `mask` is, so the background of the crop stays as it was. Without a mask connected, the whole crop is pasted. `whole crop`: paste the whole crop. |
+| `feather_px` | Width of the soft edge, in pixels of the original. 0 to 256, default `16`. `0` is a hard edge. The sides of the crop box that are inside the image also fade out over this width, so no seam shows where the crop ends; sides on the image border don't fade. |
+| `grow_px` | Grows the mask by this many pixels before feathering, or shrinks it when negative. -128 to 128, default `0`. |
+| `resize_method` | How `edited` is resized back to the box when its size changed: `lanczos` (default), `bicubic`, `bilinear`, `area` or `nearest-exact`. |
+| `mask` (optional) | The cropped mask: the `mask` output of the crop node, or an edited version of it. Any size; it is resized to the box. |
+
+| Output | Description |
+|---|---|
+| `image` | The original with the edit pasted in. Outside the crop box nothing changes. |
+| `blend_mask` | Where and how strongly the edit was pasted (1 = fully), in the original's coordinates. Useful to check the feathering. |
+
+- With `feather_px` at `0`, stitching an unedited crop gives back the original exactly.
+- **Batches:** an edit with one frame is pasted into every frame of the original, and a single original takes
+  every frame of an edit. Other mismatched frame counts stop the run with an error.
+- **Lists:** with a list of masks (one person each, for example), the crop and stitch run once per item and
+  give one image per item, each with only that item's edit.
+- RGBA originals keep their alpha; an RGB edit is pasted into the colour channels only.
 
 ## RulZ Resize Image Advanced
 

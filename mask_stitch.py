@@ -1,0 +1,200 @@
+"""
+RulZ Mask Stitch
+
+Pastes an edited crop back into the image it was cut from by RulZ Mask Intelligent
+Crop. The crop node's `crop_box` output says where; the edit may have changed the
+crop's size (an upscale, a resize to a multiple of 64), so it is resized back to the
+box first.
+
+  * blend         - mask: only where the (cropped) mask is, feathered.
+                    whole crop: the whole box, its inner edges feathered.
+  * grow_px       - grows (or, negative, shrinks) the mask before feathering.
+  * feather_px    - width of the soft edge. The sides of the box that are inside the
+                    image also fade out over this width, so no seam shows where the
+                    crop ends. Sides on the image border do not fade.
+  * batches       - an edit with one frame is pasted into every frame of the
+                    original, and one original takes every frame of an edit.
+"""
+
+import torch
+import torch.nn.functional as F
+
+import comfy.utils
+
+from .mask_intelligent_crop import CROP_BOX, _normalize_mask
+
+BLEND_MODES = ["mask", "whole crop"]
+RESIZE_METHODS = ["lanczos", "bicubic", "bilinear", "area", "nearest-exact"]
+
+
+def _check_box(box, height, width):
+    try:
+        x0, y0, x1, y1 = (int(box[k]) for k in ("x0", "y0", "x1", "y1"))
+        frame = (int(box["height"]), int(box["width"]))
+    except (TypeError, KeyError, ValueError):
+        raise ValueError("Mask Stitch: crop_box must come from RulZ Mask Intelligent Crop.")
+    if frame != (height, width):
+        raise ValueError(
+            f"Mask Stitch: crop_box is from a {frame[1]}x{frame[0]} image, but the original is "
+            f"{width}x{height}. Connect the image that went into the crop node."
+        )
+    if not (0 <= x0 < x1 <= width and 0 <= y0 < y1 <= height):
+        raise ValueError(f"Mask Stitch: crop_box ({x0}, {y0})-({x1}, {y1}) is outside the {width}x{height} image.")
+    return x0, y0, x1, y1
+
+
+def _match_batch(a, b, what_a, what_b):
+    """Repeat a single frame so both batches have the same length."""
+    if a.shape[0] == b.shape[0]:
+        return a, b
+    if a.shape[0] == 1:
+        return a.expand(b.shape[0], *a.shape[1:]), b
+    if b.shape[0] == 1:
+        return a, b.expand(a.shape[0], *b.shape[1:])
+    raise ValueError(
+        f"Mask Stitch: {what_a} has {a.shape[0]} frames and {what_b} has {b.shape[0]}. "
+        "They must match, or one of them must be a single frame."
+    )
+
+
+def _resize_image(image, height, width, method):
+    if image.shape[1] == height and image.shape[2] == width:
+        return image
+    out = comfy.utils.common_upscale(image.movedim(-1, 1), width, height, method, "disabled")
+    return out.movedim(1, -1).clamp(0.0, 1.0)
+
+
+def _resize_mask(mask, height, width):
+    if mask.shape[1] == height and mask.shape[2] == width:
+        return mask
+    return F.interpolate(mask.unsqueeze(1), size=(height, width), mode="bilinear", align_corners=False)[:, 0]
+
+
+def _grow(mask, px):
+    """Dilate (px > 0) or erode (px < 0) a [B, H, W] mask by px pixels."""
+    if px == 0:
+        return mask
+    k = 2 * abs(px) + 1
+    m = mask.unsqueeze(1)
+    if px > 0:
+        m = F.max_pool2d(m, k, stride=1, padding=abs(px))
+    else:
+        # Outside the crop counts as unmasked only where the crop is inside the image;
+        # replicate padding keeps a mask that touches the crop edge from shrinking there.
+        m = -F.max_pool2d(-F.pad(m, (abs(px),) * 4, mode="replicate"), k, stride=1)
+    return m[:, 0]
+
+
+def _blur(mask, px):
+    """Gaussian blur whose soft edge is about `px` pixels wide."""
+    if px <= 0:
+        return mask
+    sigma = max(px / 3.0, 0.5)
+    radius = max(1, int(round(sigma * 3)))
+    x = torch.arange(-radius, radius + 1, dtype=mask.dtype, device=mask.device)
+    kernel = torch.exp(-(x ** 2) / (2 * sigma ** 2))
+    kernel = kernel / kernel.sum()
+    m = mask.unsqueeze(1)
+    m = F.pad(m, (radius, radius, 0, 0), mode="replicate")
+    m = F.conv2d(m, kernel.view(1, 1, 1, -1))
+    m = F.pad(m, (0, 0, radius, radius), mode="replicate")
+    m = F.conv2d(m, kernel.view(1, 1, -1, 1))
+    return m[:, 0]
+
+
+def _edge_fade(height, width, px, fade_sides, device, dtype):
+    """[H, W] ramp from 0 at the box sides that are inside the image to 1 `px` pixels in."""
+    if px <= 0:
+        return torch.ones((height, width), device=device, dtype=dtype)
+    left, top, right, bottom = fade_sides
+    inf = float("inf")
+    xs = torch.arange(width, device=device, dtype=dtype) + 0.5
+    ys = torch.arange(height, device=device, dtype=dtype) + 0.5
+    dx = torch.minimum(xs if left else torch.full_like(xs, inf), (width - xs) if right else torch.full_like(xs, inf))
+    dy = torch.minimum(ys if top else torch.full_like(ys, inf), (height - ys) if bottom else torch.full_like(ys, inf))
+    ramp_x = (dx / px).clamp(0.0, 1.0)
+    ramp_y = (dy / px).clamp(0.0, 1.0)
+    return ramp_y[:, None] * ramp_x[None, :]
+
+
+class RulZMaskStitch:
+    @classmethod
+    def INPUT_TYPES(cls):
+        return {
+            "required": {
+                "original": ("IMAGE", {"tooltip": "The image that went into RulZ Mask Intelligent Crop."}),
+                "edited": ("IMAGE", {"tooltip": "The crop after editing. Any size: it is resized back to the crop box."}),
+                "crop_box": (CROP_BOX, {"tooltip": "The crop_box output of RulZ Mask Intelligent Crop."}),
+                "blend": (BLEND_MODES, {
+                    "default": "mask",
+                    "tooltip": "mask: paste only where the mask is (the whole crop when no mask is connected). "
+                               "whole crop: paste the whole crop.",
+                }),
+                "feather_px": ("INT", {
+                    "default": 16, "min": 0, "max": 256,
+                    "tooltip": "Width of the soft edge, in pixels of the original. Box sides inside the image "
+                               "also fade over this width so no seam shows. 0 = hard edge.",
+                }),
+                "grow_px": ("INT", {
+                    "default": 0, "min": -128, "max": 128,
+                    "tooltip": "Grow the mask by this many pixels before feathering (negative shrinks it).",
+                }),
+                "resize_method": (RESIZE_METHODS, {
+                    "default": "lanczos",
+                    "tooltip": "How the edit is resized back to the crop box when its size changed.",
+                }),
+            },
+            "optional": {
+                "mask": ("MASK", {"tooltip": "The cropped mask (the mask output of the crop node). Used with blend = mask."}),
+            },
+        }
+
+    RETURN_TYPES = ("IMAGE", "MASK")
+    RETURN_NAMES = ("image", "blend_mask")
+    OUTPUT_TOOLTIPS = (
+        "The original with the edit pasted in.",
+        "Where and how strongly the edit was pasted, in the original's coordinates.",
+    )
+    FUNCTION = "stitch"
+    CATEGORY = "RulZnodes"
+    DESCRIPTION = (
+        "Paste an edited crop from RulZ Mask Intelligent Crop back into the original image, "
+        "resized to the crop box and blended through a feathered mask."
+    )
+
+    def stitch(self, original, edited, crop_box, blend="mask", feather_px=16, grow_px=0,
+               resize_method="lanczos", mask=None):
+        _, height, width, channels = original.shape
+        x0, y0, x1, y1 = _check_box(crop_box, height, width)
+        bh, bw = y1 - y0, x1 - x0
+
+        edited = _resize_image(edited.to(original.device, original.dtype), bh, bw, resize_method)
+        # Channels: keep the original's alpha when the edit has none; drop the edit's extra ones.
+        if edited.shape[-1] < channels:
+            region = original[:, y0:y1, x0:x1, edited.shape[-1]:]
+            region, edited = _match_batch(region, edited, "original", "edited")
+            edited = torch.cat([edited, region], dim=-1)
+        edited = edited[..., :channels]
+        original, edited = _match_batch(original, edited, "original", "edited")
+
+        if blend == "mask" and mask is not None:
+            m = _resize_mask(_normalize_mask(mask).to(original.device, original.dtype), bh, bw)
+            m = _grow(m.clamp(0.0, 1.0), grow_px)
+        else:
+            m = torch.ones((1, bh, bw), device=original.device, dtype=original.dtype)
+        m = _blur(m, feather_px)
+        fade_sides = (x0 > 0, y0 > 0, x1 < width, y1 < height)
+        m = (m * _edge_fade(bh, bw, feather_px, fade_sides, m.device, m.dtype)).clamp(0.0, 1.0)
+        m, _ = _match_batch(m, original, "mask", "original")
+
+        out = original.clone()
+        region = out[:, y0:y1, x0:x1, :]
+        out[:, y0:y1, x0:x1, :] = edited * m[..., None] + region * (1.0 - m[..., None])
+
+        blend_mask = torch.zeros((out.shape[0], height, width), device=out.device, dtype=out.dtype)
+        blend_mask[:, y0:y1, x0:x1] = m
+        return (out, blend_mask)
+
+
+NODE_CLASS_MAPPINGS = {"RulZMaskStitch": RulZMaskStitch}
+NODE_DISPLAY_NAME_MAPPINGS = {"RulZMaskStitch": "RulZ Mask Stitch"}
