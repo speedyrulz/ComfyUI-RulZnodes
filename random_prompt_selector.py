@@ -1,6 +1,7 @@
 import hashlib
 import os
 import random
+import re
 
 import folder_paths
 
@@ -32,6 +33,86 @@ def _read_prompts(path):
     return [line for line in lines if line]
 
 
+MODES = ["random", "sequential"]
+# {a|b|c}: the innermost braces that hold a "|" (braces without one are left alone).
+_CHOICE = re.compile(r"\{([^{}]*\|[^{}]*)\}")
+# __name__: a line from name.txt; letters, digits, spaces, - . and / (for a subfolder).
+_WILDCARD = re.compile(r"__([\w\-./](?:[\w\-. /]*?[\w\-./])?)__")
+MAX_DEPTH = 10
+
+
+def _wildcard_dirs():
+    """Where __name__ looks, in order: input/wildcards, then input."""
+    input_dir = folder_paths.get_input_directory()
+    return (os.path.join(input_dir, "wildcards"), input_dir)
+
+
+def _wildcard_file(name):
+    for base in _wildcard_dirs():
+        base = os.path.realpath(base)
+        path = os.path.realpath(os.path.join(base, name.strip() + ".txt"))
+        # Stay inside the folder: no "..", no absolute paths.
+        if os.path.commonpath([base, path]) == base and os.path.isfile(path):
+            return path
+    return None
+
+
+def expand(text, rng):
+    """Expands {a|b} choices and __name__ wildcards, left to right, with `rng`. What a
+    wildcard brings in is expanded too, up to MAX_DEPTH levels."""
+    cache = {}
+
+    def choice(match):
+        return rng.choice(match.group(1).split("|"))
+
+    def wildcard(match):
+        name = match.group(1)
+        if name not in cache:
+            path = _wildcard_file(name)
+            if path is None:
+                raise ValueError(
+                    f"Wildcard __{name}__: no {name.strip()}.txt in input/wildcards or input."
+                )
+            cache[name] = _read_prompts(path)
+            if not cache[name]:
+                raise ValueError(f"Wildcard __{name}__: {name.strip()}.txt has no lines.")
+        return rng.choice(cache[name])
+
+    for _ in range(MAX_DEPTH):
+        before = text
+        # Choices from the inside out, then one pass of wildcards; repeat for what they added.
+        while True:
+            new = _CHOICE.sub(choice, text, count=1)
+            if new == text:
+                break
+            text = new
+        text = _WILDCARD.sub(wildcard, text)
+        if text == before:
+            return text
+    if _CHOICE.search(text) or _WILDCARD.search(text):
+        raise ValueError(
+            f"Wildcards still left after {MAX_DEPTH} levels (does a wildcard file name itself?): {text[:200]}"
+        )
+    return text
+
+
+def _hash_wildcard_files(m):
+    """Adds every file a wildcard could read: input/wildcards (with subfolders) and the
+    .txt files at the top of input. They can be edited between runs."""
+    wild_dir, input_dir = _wildcard_dirs()
+    paths = []
+    if os.path.isdir(wild_dir):
+        for folder, dirs, files in os.walk(wild_dir):
+            dirs.sort()
+            paths += [os.path.join(folder, n) for n in sorted(files) if n.lower().endswith(".txt")]
+    if os.path.isdir(input_dir):
+        paths += [os.path.join(input_dir, n) for n in _list_text_files()]
+    for path in paths:
+        m.update(path.encode("utf-8", "replace"))
+        with open(path, "rb") as f:
+            m.update(hashlib.sha256(f.read()).digest())
+
+
 class RandomPromptSelector:
     """
     Outputs one line of a text file, chosen by the seed. The file is uploaded into
@@ -44,27 +125,65 @@ class RandomPromptSelector:
             "required": {
                 "prompt_file": (_list_text_files(),),
                 "seed": ("INT", {"default": 0, "min": 0, "max": 0xffffffffffffffff, "control_after_generate": True}),
-            }
+            },
+            # Optional and last, so workflows saved before they existed load unchanged.
+            "optional": {
+                "mode": (MODES, {
+                    "default": "random",
+                    "tooltip": "random: the seed picks a line at random. sequential: line number seed (from 0, "
+                               "wrapping at the end); set the seed's control after generate to increment to "
+                               "take the next line each run.",
+                }),
+                "wildcards": ("BOOLEAN", {
+                    "default": False, "label_on": "expand", "label_off": "off",
+                    "tooltip": "Expand {a|b|c} to one of the options and __name__ to a line of name.txt "
+                               "(from input/wildcards, else input), chosen by the seed.",
+                }),
+            },
         }
 
-    RETURN_TYPES = ("STRING",)
-    RETURN_NAMES = ("prompt",)
+    # index and total last, so links in workflows saved before they existed stay in place.
+    RETURN_TYPES = ("STRING", "INT", "INT")
+    RETURN_NAMES = ("prompt", "index", "total")
+    OUTPUT_TOOLTIPS = (
+        "The chosen line (with wildcards expanded when that is on).",
+        "Which line it was, from 0.",
+        "How many prompts the file has.",
+    )
     FUNCTION = "select"
     CATEGORY = "RulZnodes"
 
     @classmethod
-    def IS_CHANGED(cls, prompt_file, seed):
+    def IS_CHANGED(cls, prompt_file, seed, mode="random", wildcards=False):
         # The seed is already part of the cache key; this catches edits to the file.
+        m = hashlib.sha256()
         with open(_file_path(prompt_file), "rb") as f:
-            return hashlib.sha256(f.read()).hexdigest()
+            m.update(f.read())
+        if wildcards:
+            _hash_wildcard_files(m)
+        return m.hexdigest()
 
-    def select(self, prompt_file, seed):
+    def select(self, prompt_file, seed, mode="random", wildcards=False):
         prompts = _read_prompts(_file_path(prompt_file))
         if not prompts:
             raise ValueError(f"No prompts found in {prompt_file}")
+        total = len(prompts)
         # A private generator, so the same seed and file always give the same line
         # and the global random state other nodes use is left alone.
-        return (random.Random(seed).choice(prompts),)
+        rng = random.Random(seed)
+        if mode == "sequential":
+            index = seed % total
+        else:
+            # randrange(n) draws exactly as choice() did in earlier versions, so a seed
+            # still picks the same line.
+            index = rng.randrange(total)
+        prompt = prompts[index]
+        if wildcards:
+            prompt = expand(prompt, rng)
+        return {
+            "ui": {"text": [f"line {index + 1} / {total}"]},
+            "result": (prompt, index, total),
+        }
 
 
 NODE_CLASS_MAPPINGS = {"RandomPromptSelector": RandomPromptSelector}
