@@ -13,7 +13,7 @@
     "mode": "pr",
     "base": "main",
     "mergeMethod": "squash",
-    "ci": "none",
+    "ci": "github-actions",
     "prTitle": "Add X and bump to N.N.N (or 'Fix X and bump to N.N.N', 'Make X faster and bump to N.N.N')"
   },
   "version": {
@@ -36,5 +36,5 @@
     "note": "Pulling does not restart the running WSL ComfyUI instances, and never stop them yourself: tell the user to restart them, since their Python keeps the old code while browsers load the new web/*.js on refresh."
   },
   "extraSteps": [],
-  "notes": "publish.yml publishes to the Comfy Registry (and so ComfyUI-Manager) whenever pyproject.toml changes on main, so the version bump in the PR is the release. No tags, no GitHub releases, no PR CI. Before pulling, each copy must be clean, on main and able to fast-forward; otherwise stop and ask. The WSL copy is listed in .claude/ship.local.json. Testing in the WSL ComfyUI is allowed for this pack (see the comfyui-dev skill); run only light extra instances there after checking free -g."
+  "notes": "publish.yml publishes to the Comfy Registry (and so ComfyUI-Manager) whenever pyproject.toml changes on main, so the version bump in the PR is the release. No tags, no GitHub releases. tests.yml runs the tests (CPU, no ComfyUI) on every PR and push to main, and publish.yml waits for them, so a failing test blocks the release. Before pulling, each copy must be clean, on main and able to fast-forward; otherwise stop and ask. The WSL copy is listed in .claude/ship.local.json. Testing in the WSL ComfyUI is allowed for this pack (see the comfyui-dev skill); run only light extra instances there after checking free -g."
 }
