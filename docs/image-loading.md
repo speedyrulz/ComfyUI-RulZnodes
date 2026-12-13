@@ -147,3 +147,37 @@ After each run the node shows `current / total — filename`.
 - A folder that doesn't exist or has no images stops the run with an error naming it.
 - `mask`, `name` and `recursive` were added in 1.21.0 after the existing outputs and inputs, so older workflows
   load with their links and settings unchanged.
+
+## RulZ Save Image
+
+`RulZSaveImage`: saves images under a name you choose instead of ComfyUI's running counter, as PNG, JPEG or
+WebP, and can write a caption file next to each image. Connect a loader's `filename` (or `name`) output to keep
+the original names, and a vision node's text to `caption` to build a training dataset in one queue.
+
+| Input | Description |
+|---|---|
+| `images` | The images to save. |
+| `filename` | The name without extension. Default `ComfyUI`. Characters Windows does not allow in names become `_`. |
+| `suffix` | Added after the name, e.g. `_edit` gives `IMG_0042_edit.png`. |
+| `subfolder` | A folder inside ComfyUI's `output` folder, e.g. `dataset/v1`. Created when missing. A path that leads outside `output` (`..`, a drive or an absolute path) stops the run with an error. |
+| `format` | `png` (default), `jpeg` or `webp`. |
+| `quality` | JPEG and WebP quality, 1 to 100, default `95`. WebP at `100` is lossless. PNG ignores it. |
+| `embed_workflow` | Default on: the workflow is stored in the file, as ComfyUI's **Save Image** does, so dropping a PNG on ComfyUI loads it again. It includes any API key typed into a node, so turn it off for files you share. ComfyUI's `--disable-metadata` flag turns it off too. |
+| `on_exists` | `add number` (default): an existing file is kept and the new one is saved as `name (1).png`, `name (2).png`, and so on. `overwrite`: the file (and its caption) is replaced. |
+| `caption` (optional) | Text written to a file with the image's name, e.g. `IMG_0042.txt`, in UTF-8. |
+| `caption_prefix` (optional) | Put before the caption, e.g. a trigger word. `ohwx` and `a red fox` give `ohwx, a red fox`; a prefix that ends in a space or punctuation is used as it is. With no caption, the prefix alone is the caption. |
+| `caption_extension` (optional) | `.txt` (default) or `.caption`. |
+
+**Output:** `paths`, the saved files relative to the output folder, one per line. The node shows the saved
+images like **Save Image** does.
+
+- A batch is saved as `name_01`, `name_02`, ... Each image gets the same caption.
+- With lists (for example **RulZ Load Image Batch (HEIC)** in **all images as a list** mode), the node runs once
+  per image, so each one keeps its own name and gets its own caption.
+- With `add number`, a name counts as taken when the image or, with a caption, its caption file exists.
+- RGBA images keep their alpha in PNG and WebP; JPEG has no alpha and drops it.
+- JPEG and WebP store the workflow in EXIF, the way ComfyUI's own WebP saver does. A JPEG's EXIF block holds at
+  most 64 KB, so a very large workflow is left out of a JPEG and the console says so. Loading the workflow by
+  dropping the file on ComfyUI is certain for PNG; how well it works for WebP and JPEG depends on your ComfyUI
+  frontend.
+
