@@ -54,6 +54,16 @@ def _normalize_mask(mask: torch.Tensor) -> torch.Tensor:
     return mask.float()
 
 
+CROP_BOX = "RULZ_CROP_BOX"
+
+
+def make_crop_box(x0, y0, x1, y1, width, height):
+    """Where a crop came from, for RulZ Mask Stitch: the box in pixels (x1/y1 exclusive)
+    and the size of the frame it was cut from."""
+    return {"x0": int(x0), "y0": int(y0), "x1": int(x1), "y1": int(y1),
+            "width": int(width), "height": int(height)}
+
+
 def _resize_mask(mask: torch.Tensor, height: int, width: int) -> torch.Tensor:
     """Resample a [B, H, W] mask to [B, height, width]."""
     if mask.shape[1] == height and mask.shape[2] == width:
@@ -275,8 +285,14 @@ class MaskIntelligentCrop:
             },
         }
 
-    RETURN_TYPES = ("IMAGE", "MASK")
-    RETURN_NAMES = ("image", "mask")
+    # crop_box last, so links in workflows saved before it existed stay in place.
+    RETURN_TYPES = ("IMAGE", "MASK", CROP_BOX)
+    RETURN_NAMES = ("image", "mask", "crop_box")
+    OUTPUT_TOOLTIPS = (
+        "Cropped image.",
+        "Cropped mask, in image coordinates.",
+        "Where the crop came from. Connect it to RulZ Mask Stitch to paste an edited crop back.",
+    )
     FUNCTION = "crop"
     CATEGORY = "RulZnodes"
     DESCRIPTION = (
@@ -295,7 +311,7 @@ class MaskIntelligentCrop:
         if mask is None:
             batch, height, width, _ = image.shape
             blank = torch.zeros((batch, height, width), dtype=torch.float32, device=image.device)
-            return (image, blank)
+            return (image, blank, make_crop_box(0, 0, width, height, width, height))
 
         mask = _normalize_mask(mask)
 
@@ -313,12 +329,12 @@ class MaskIntelligentCrop:
         mask = _resize_mask(mask, height, width)
         if box is None:
             # Empty mask: return the inputs at full size.
-            return (image, mask)
+            return (image, mask, make_crop_box(0, 0, width, height, width, height))
 
         x0, y0, x1, y1 = box
         cropped_mask = mask[:, y0:y1, x0:x1]
         cropped_image = image[:, y0:y1, x0:x1, :] if image is not None else None
-        return (cropped_image, cropped_mask)
+        return (cropped_image, cropped_mask, make_crop_box(x0, y0, x1, y1, width, height))
 
 
 NODE_CLASS_MAPPINGS = {

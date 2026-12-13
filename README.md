@@ -44,6 +44,7 @@ Click a node for its full reference.
 | [**RulZ Simple Load Image Batch**](docs/image-loading.md#rulz-simple-load-image-batch) | Steps through a folder (HEIC too, subfolders optional) one image per run and resumes where it stopped. |
 | [**RulZ Save Image**](docs/image-loading.md#rulz-save-image) | Saves under the loader's file name as PNG, JPEG or WebP, with an optional caption `.txt` for datasets. |
 | [**RulZ Mask Intelligent Crop**](docs/image-editing.md#rulz-mask-intelligent-crop) | Crops to a mask with padding, an aspect limit and divisible-by snapping. |
+| [**RulZ Mask Stitch**](docs/image-editing.md#rulz-mask-stitch) | Pastes an edited crop back into the original, resized and feathered. |
 | [**RulZ Resize Image Advanced**](docs/image-editing.md#rulz-resize-image-advanced) | Resize Image v2 with megapixel, scale-factor and input-size targets. |
 | [**RulZ DeskinTexture**](docs/image-editing.md#rulz-deskintexture) | Removes honeycomb skin texture and restores natural grain. |
 | [**RulZ Person Select (SAM3)**](docs/image-editing.md#rulz-person-select-sam3) | Click a person in the preview to get a mask of them and a mask of everyone else. |

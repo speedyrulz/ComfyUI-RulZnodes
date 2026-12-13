@@ -1,6 +1,6 @@
 [project]
 name = "comfyui-rulznodes"
-description = "RulZ nodes for ComfyUI: HEIC/HEIF image loaders (single, batch, folder and 16-slot reference) with filename outputs, a Save Image that keeps those names and writes caption files, an Image Browser sidebar, Mask Intelligent Crop, Resize Image Advanced, DeskinTexture skin cleanup, a SAM 3 click-to-mask Person Select, a Random Prompt Selector with wildcards, block-sparse SageAttention for Qwen Image 2.1, Disable Comfy Compiler, a combined model/CLIP/VAE loader, an OFT + LoRA + LoKr loader, batched Generate Text, and image-to-text nodes for Claude, OpenRouter and RulZ LLM Suite."
+description = "RulZ nodes for ComfyUI: HEIC/HEIF image loaders (single, batch, folder and 16-slot reference) with filename outputs, a Save Image that keeps those names and writes caption files, an Image Browser sidebar, Mask Intelligent Crop and Stitch, Resize Image Advanced, DeskinTexture skin cleanup, a SAM 3 click-to-mask Person Select, a Random Prompt Selector with wildcards, block-sparse SageAttention for Qwen Image 2.1, Disable Comfy Compiler, a combined model/CLIP/VAE loader, an OFT + LoRA + LoKr loader, batched Generate Text, and image-to-text nodes for Claude, OpenRouter and RulZ LLM Suite."
 version = "1.24.0"
 license = { file = "LICENSE" }
 classifiers = ["License :: OSI Approved :: GNU General Public License v3 (GPLv3)"]
