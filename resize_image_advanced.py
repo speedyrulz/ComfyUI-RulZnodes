@@ -305,6 +305,12 @@ The resulting output resolution is shown on the node.
                device="cpu", image_2=None, mask=None, scale_direction="both", per_batch=64):
         image = image_1
         B, H, W, C = image.shape
+        if mask is not None:
+            if mask.dim() == 2:
+                mask = mask[None]
+            if 1 < mask.shape[0] < B:
+                # ComfyUI's convention: a shorter mask batch cycles over the images.
+                mask = mask[torch.arange(B) % mask.shape[0]]
         H2, W2 = (image_2.shape[1], image_2.shape[2]) if image_2 is not None else (None, None)
 
         width, height = self.compute_target_size(

@@ -36,7 +36,9 @@ const CSS = `
 .rulz-ib-dir:hover { background: var(--comfy-input-bg, #333); }
 .rulz-ib-info { color: var(--descrip-text, #999); font-size: 12px; flex: 1; min-width: 0;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.rulz-ib-error { color: #ff6b6b; white-space: normal; }
+.rulz-ib-error { color: var(--error-text, #ff8a8e); white-space: normal; }
+.rulz-ib-item:focus-visible, .rulz-ib-dir:focus-visible { outline: 2px solid var(--p-primary-color, #4a90e2);
+  outline-offset: -2px; }
 .rulz-ib-body { flex: 1; min-height: 0; display: flex; align-items: stretch; }
 .rulz-ib-list { flex: 1; min-width: 0; min-height: 0; overflow-y: auto; padding: 8px; display: flex;
   flex-direction: column; gap: 8px; }
@@ -121,7 +123,7 @@ const sortSelect = h(
 );
 const allButton = h("button", {}, "All");
 const noneButton = h("button", {}, "None");
-const list = h("div", { className: "rulz-ib-list" });
+const list = h("div", { className: "rulz-ib-list", role: "listbox", ariaMultiSelectable: "true" });
 const count = h("div", { className: "rulz-ib-count" });
 const loadButton = h("button", { className: "rulz-ib-load" });
 const root = h(
@@ -144,8 +146,8 @@ function updateCount() {
   const label = `${n} image${n === 1 ? "" : "s"} selected`;
   count.replaceChildren(h("b", {}, String(n)), "selected");
   count.title = label;
-  loadButton.textContent = busy ? "Loading..." : "Load";
-  loadButton.title = n ? `Load the ${label} into RulZ Load Image Batch (HEIC)` : "Select images first";
+  loadButton.textContent = busy ? "Loading..." : "Add to batch";
+  loadButton.title = n ? `Add the ${label} to the list of RulZ Load Image Batch (HEIC)` : "Select images first";
   loadButton.disabled = busy || n === 0;
   noneButton.disabled = n === 0;
   allButton.disabled = images.length === 0 || n === images.length;
@@ -175,13 +177,14 @@ function renderImages() {
       img.src = api.apiURL(`${ROUTE}/thumb?path=${encodeURIComponent(image.path)}&t=${image.mtime}`);
       const item = h(
         "div",
-        { className: "rulz-ib-item", title: image.name },
+        { className: "rulz-ib-item", title: image.name, tabIndex: 0, role: "option" },
         img,
         h("div", { className: "rulz-ib-check" }, "\u2713"),
         h("div", { className: "rulz-ib-name" }, image.name)
       );
       item.dataset.index = index;
       item.classList.toggle("selected", selected.has(image.path));
+      item.setAttribute("aria-selected", selected.has(image.path) ? "true" : "false");
       return item;
     })
   );
@@ -192,8 +195,13 @@ function renderImages() {
 function renderDirs(dirs) {
   dirList.replaceChildren(
     ...dirs.map((d) => {
-      const el = h("div", { className: "rulz-ib-dir", title: d.path }, `\u{1F4C1} ${d.name}`);
+      const el = h("div", { className: "rulz-ib-dir", title: d.path, tabIndex: 0, role: "button" }, `${d.name}/`);
       el.onclick = () => open(d.path);
+      el.onkeydown = (e) => {
+        if (e.key !== "Enter" && e.key !== " ") return;
+        e.preventDefault();
+        open(d.path);
+      };
       return el;
     })
   );
@@ -202,7 +210,9 @@ function renderDirs(dirs) {
 
 function applySelection() {
   for (const item of list.children) {
-    item.classList.toggle("selected", selected.has(images[item.dataset.index].path));
+    const on = selected.has(images[item.dataset.index].path);
+    item.classList.toggle("selected", on);
+    item.setAttribute("aria-selected", on ? "true" : "false");
   }
   updateCount();
 }
@@ -321,11 +331,9 @@ async function loadSelected() {
 }
 
 // ---- events ----------------------------------------------------------------
-list.addEventListener("click", (e) => {
-  const item = e.target.closest?.(".rulz-ib-item");
-  if (!item) return;
+function toggleItem(item, shiftKey) {
   const index = Number(item.dataset.index);
-  if (e.shiftKey && anchor >= 0 && anchor < images.length) {
+  if (shiftKey && anchor >= 0 && anchor < images.length) {
     // Shift-click: select everything between the last clicked image and this one.
     const [from, to] = anchor < index ? [anchor, index] : [index, anchor];
     for (let i = from; i <= to; i++) selected.add(images[i].path);
@@ -335,6 +343,18 @@ list.addEventListener("click", (e) => {
   }
   anchor = index;
   applySelection();
+}
+list.addEventListener("click", (e) => {
+  const item = e.target.closest?.(".rulz-ib-item");
+  if (item) toggleItem(item, e.shiftKey);
+});
+// Keyboard: Enter or Space does what a click does (Shift for a range).
+list.addEventListener("keydown", (e) => {
+  if (e.key !== "Enter" && e.key !== " ") return;
+  const item = e.target.closest?.(".rulz-ib-item");
+  if (!item) return;
+  e.preventDefault();
+  toggleItem(item, e.shiftKey);
 });
 // Shift-click would otherwise select the text in between.
 list.addEventListener("mousedown", (e) => e.shiftKey && e.preventDefault());
@@ -381,7 +401,7 @@ app.registerExtension({
     app.extensionManager.registerSidebarTab({
       id: TAB_ID,
       icon: "pi pi-images",
-      title: "RulZ Images",
+      title: "RulZ Image Browser",
       tooltip: "RulZ Image Browser",
       type: "custom",
       // Called every time the tab is opened; the pane itself is built once and kept.

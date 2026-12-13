@@ -20,10 +20,16 @@ def _file_path(prompt_file):
 
 
 def _read_prompts(path):
-    # utf-8-sig drops the BOM Windows Notepad can add to the start of a file.
-    with open(path, "r", encoding="utf-8-sig", errors="replace") as f:
-        lines = (line.strip() for line in f)
-        return [line for line in lines if line]
+    with open(path, "rb") as f:
+        data = f.read()
+    # Windows Notepad can save a BOM: UTF-8 (dropped by utf-8-sig) or UTF-16 ("Unicode"). Without one, UTF-8.
+    if data.startswith((b"\xff\xfe", b"\xfe\xff")):
+        text = data.decode("utf-16", errors="replace")
+    else:
+        text = data.decode("utf-8-sig", errors="replace")
+    # split on \n, \r\n and \r only, as reading a text file does, so an ordinary file keeps its line numbers
+    lines = (line.strip() for line in text.replace("\r\n", "\n").replace("\r", "\n").split("\n"))
+    return [line for line in lines if line]
 
 
 class RandomPromptSelector:

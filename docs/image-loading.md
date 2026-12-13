@@ -83,7 +83,7 @@ has as many outputs as `count`.
 
 <img alt="RulZ Image Browser sidebar with three of six thumbnails selected, next to a RulZ Load Image Batch (HEIC) node holding three images" src="https://raw.githubusercontent.com/speedyrulz/ComfyUI-RulZnodes/main/assets/screenshots/image_browser.webp" width="362">
 
-A tab in ComfyUI's left sidebar (the **RulZ Images** button) rather than a node in the node menu. It fills
+A tab in ComfyUI's left sidebar (the **RulZ Image Browser** button) rather than a node in the node menu. It fills
 **RulZ Load Image Batch (HEIC)** from a folder without dragging files in from a file manager. It needs a
 ComfyUI frontend with sidebar tabs; on an older one the console says the browser is unavailable.
 
@@ -95,9 +95,9 @@ ComfyUI frontend with sidebar tabs; on an older one the console says the browser
   are included when `pillow-heif` is installed.
 - Click a thumbnail to select or deselect it; Shift-click selects the range from the last clicked one.
   **All** and **None** select or clear the whole folder. Opening another folder clears the selection. The
-  counter to the right of the thumbnails shows how many are selected; it and the **Load** button stay in view
+  counter to the right of the thumbnails shows how many are selected; it and the **Add to batch** button stay in view
   while you scroll.
-- **Load** adds the selected images to the batch node's list in the order shown, the same as dropping them on
+- **Add to batch** adds the selected images to the batch node's list in the order shown, the same as dropping them on
   the node, and then clears the selection. Images from outside ComfyUI's input folder are copied into it. An
   image that is already in the input folder (or a subfolder of it) is used where it is, and one with the same
   name and content as a file there is not copied again. A different file with the same name is copied as

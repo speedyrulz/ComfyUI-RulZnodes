@@ -56,6 +56,7 @@ def _save_state(state):
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             json.dump(state, f, indent=2)
             f.flush()
+            os.fsync(f.fileno())
         os.replace(tmp, STATE_FILE)
     except OSError as e:
         # Losing the bookmark is better than failing the run.
@@ -158,15 +159,30 @@ class LoadImageBatchSimple:
                     index = total - 1
 
             filename = files[index]
-            image = _load_image(os.path.join(directory, filename))
+            load_error = None
+            try:
+                image = _load_image(os.path.join(directory, filename))
+            # A file that cannot be decoded must not block the batch forever. Other errors (out of
+            # memory and the like) are raised as they are, without moving on past this image.
+            except (OSError, ValueError, SyntaxError, Image.DecompressionBombError) as e:
+                load_error = e
 
-            # Store the position for the *next* run.
+            # Store the position for the *next* run, also when this image failed.
             next_index = index + 1
             if next_index >= total and loop:
                 next_index = 0
             state[directory] = next_index
             if save_progress:
                 _save_state(state)
+
+            if load_error is not None:
+                # the index the next run will really use (without loop it stays on the last image)
+                moves_on = save_progress and not reset and min(next_index, total - 1) != index
+                raise RuntimeError(
+                    f"Could not load image {index + 1}/{total} '{filename}': {load_error}. "
+                    + ("The next run moves on to the next image." if moves_on
+                       else "Remove or replace that file to go on.")
+                ) from load_error
 
         print(f"[LoadImageBatchSimple] {index + 1}/{total}: {filename}")
 

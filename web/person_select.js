@@ -112,7 +112,11 @@ function setup(node) {
   uploadBtn.textContent = "Upload image";
   const clearBtn = document.createElement("button");
   clearBtn.textContent = "Clear";
-  for (const b of [uploadBtn, clearBtn]) b.style.cssText = "cursor:pointer;padding:2px 8px;flex:none;";
+  for (const b of [uploadBtn, clearBtn]) {
+    b.style.cssText =
+      "cursor:pointer;padding:4px 8px;flex:none;font-size:12px;white-space:nowrap;border-radius:4px;" +
+      "border:1px solid var(--border-color, #444);background:var(--comfy-input-bg, #222);color:var(--input-text, #ddd);";
+  }
   const status = document.createElement("span");
   status.style.cssText = "flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;opacity:0.85;";
   bar.append(uploadBtn, clearBtn, status);
@@ -139,7 +143,7 @@ function setup(node) {
   const setStatus = (text, isError = false) => {
     status.textContent = text;
     status.title = text;
-    status.style.color = isError ? "#ff6b6b" : "";
+    status.style.color = isError ? "var(--error-text, #ff8a8e)" : "";
   };
 
   const getPoints = () => {
@@ -195,7 +199,9 @@ function setup(node) {
       if (state.pointLabels[i] === undefined) return;
       ctx.beginPath();
       ctx.arc(x * map.width, y * map.height, r, 0, Math.PI * 2);
-      ctx.fillStyle = state.pointLabels[i] >= 0 ? "#fff" : "#ff6b6b";
+      // Canvas cannot use var(); read the theme's error colour from the page.
+      const errorColor = getComputedStyle(root).getPropertyValue("--error-text").trim() || "#ff8a8e";
+      ctx.fillStyle = state.pointLabels[i] >= 0 ? "#fff" : errorColor;
       ctx.fill();
       ctx.lineWidth = r / 2;
       ctx.strokeStyle = "#000";
