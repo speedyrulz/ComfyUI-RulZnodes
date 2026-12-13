@@ -50,7 +50,7 @@ Click a node for its full reference.
 | [**RulZ Qwen Sparse Sage Attention**](docs/model-tools.md#rulz-qwen-sparse-sage-attention) | Block-sparse SageAttention for Qwen Image 2.1, about 23% faster steps at 4 MP. |
 | [**RulZ Load Model, CLIP and VAE**](docs/model-tools.md#rulz-load-model-clip-and-vae) | Load Diffusion Model, Load CLIP and Load VAE in one node. |
 | [**RulZ OFT + LoRA + LoKr Loader**](docs/model-tools.md#rulz-oft--lora--lokr-loader) | Loads a RulZ AI Trainer combined file (OFT + LoRA, OFT + LoKr, LoRA + LoKr or all three): rotation first, the rest on top, a strength for each. |
-| [**RulZ Random Prompt Selector**](docs/text-and-prompts.md#rulz-random-prompt-selector) | A random line from a text file of prompts, chosen by the seed. |
+| [**RulZ Random Prompt Selector**](docs/text-and-prompts.md#rulz-random-prompt-selector) | A line from a text file of prompts, at random or in order, with `{a\|b}` and `__file__` wildcards. |
 | [**RulZ Generate Text**](docs/text-and-prompts.md#rulz-generate-text) | Writes several answers in one pass; eight take about as long as one. |
 | [**RulZ Claude Vision**](docs/text-and-prompts.md#rulz-claude-vision) | Asks Claude about images through the Anthropic API (paid). |
 | [**RulZ OpenRouter Vision**](docs/text-and-prompts.md#rulz-openrouter-vision) | Asks any OpenRouter model about images (paid, except `:free` models). |

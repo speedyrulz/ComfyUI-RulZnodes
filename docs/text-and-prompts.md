@@ -6,22 +6,44 @@ Detailed reference. For install and an overview, see the [README](../README.md).
 
 <img alt="RulZ Random Prompt Selector reading prompts.txt with seed 42, its output shown in a Preview as Text node" src="https://raw.githubusercontent.com/speedyrulz/ComfyUI-RulZnodes/main/assets/screenshots/random_prompt_selector.png" width="600">
 
-`RandomPromptSelector`: outputs one line from a text file of prompts, chosen by the seed.
+`RandomPromptSelector`: outputs one line from a text file of prompts, chosen by the seed, either at random or in
+order, and can fill in wildcards.
 
 | Input | Description |
 |---|---|
 | `prompt_file` | The `.txt` file to read, one prompt per line. Lists the `.txt` files at the top level of ComfyUI's `input` folder. |
 | `seed` | Picks the line. The same seed and file always give the same prompt. Adding or removing lines changes which line a seed picks. |
+| `mode` | `random` (default): the seed picks a line at random. `sequential`: the seed is the line number, from 0, wrapping at the end (seed 13 in a 10-line file is line 4). |
+| `wildcards` | Default off. On (**expand**): fills in `{a\|b\|c}` and `__name__` in the chosen line; see below. |
 
-**Output:** `prompt`.
+**Outputs:** `prompt`, `index` (which line, from 0) and `total` (how many prompts the file has). After a run the
+node shows `line n / total`.
 
 - **browse for text file** uploads a file from your computer into ComfyUI's `input` folder and selects it.
   Browsers can't give a node the path of a local file, so the node reads that copy: after editing the original,
   browse for it again to replace the copy. A file with the same name in `input` is overwritten.
 - The file is read as UTF-8, or as UTF-16 when it starts with a byte order mark (Notepad's "Unicode"). Blank lines and spaces around a line are ignored. A
   file with no prompts stops the run with an error.
-- Set `control after generate` to `randomize` for a new prompt each run, or `fixed` to keep the same one. Editing
-  the file in `input` is picked up on the next run.
+- In `random` mode, set `control after generate` to `randomize` for a new prompt each run, or `fixed` to keep the same one.
+- **To go through the file in order**, set `mode` to `sequential` and `control after generate` to `increment`:
+  each run takes the next line. Set the seed to `0` to start again from the first line. A saved workflow or
+  image keeps its seed, so it reproduces the same line.
+- Editing the file in `input` is picked up on the next run.
+- Workflows saved before 1.22.0 load in `random` mode with wildcards off, and every seed picks the same line as
+  before.
+
+**Wildcards** (with `wildcards` on):
+
+- `{red|blue|green}` becomes one of the options. Options can be empty (`{|shiny }car`) and braces can be nested
+  (`{red|{dark|light} blue}`). Braces without a `|` are left as they are.
+- `__colour__` becomes a random line of `colour.txt`, looked for in `input/wildcards` first and then in `input`.
+  `__animals/pets__` reads `input/wildcards/animals/pets.txt`. A name can't reach outside those folders. A
+  missing or empty file stops the run with an error that names it.
+- A line from a wildcard file can contain choices and wildcards too; they are filled in up to 10 levels deep.
+  A file that names itself stops the run with an error instead of looping.
+- The choices come from the seed after the line is picked, so the same seed gives the same text, and a
+  different seed gives a different mix.
+- Editing a wildcard file is picked up on the next run.
 
 ## RulZ Generate Text
 
