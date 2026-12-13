@@ -42,6 +42,7 @@ Click a node for its full reference.
 | [**RulZ Load Image (HEIC) - Reference**](docs/image-loading.md#rulz-load-image-heic---reference) | Up to 16 image slots on one node, for reference images. |
 | [**RulZ Image Browser**](docs/image-loading.md#rulz-image-browser) | Sidebar tab (not a node): browse a folder and send images to the batch loader. |
 | [**RulZ Simple Load Image Batch**](docs/image-loading.md#rulz-simple-load-image-batch) | Steps through a folder (HEIC too, subfolders optional) one image per run and resumes where it stopped. |
+| [**RulZ Save Image**](docs/image-loading.md#rulz-save-image) | Saves under the loader's file name as PNG, JPEG or WebP, with an optional caption `.txt` for datasets. |
 | [**RulZ Mask Intelligent Crop**](docs/image-editing.md#rulz-mask-intelligent-crop) | Crops to a mask with padding, an aspect limit and divisible-by snapping. |
 | [**RulZ Mask Stitch**](docs/image-editing.md#rulz-mask-stitch) | Pastes an edited crop back into the original, resized and feathered. |
 | [**RulZ Resize Image Advanced**](docs/image-editing.md#rulz-resize-image-advanced) | Resize Image v2 with megapixel, scale-factor and input-size targets. |
