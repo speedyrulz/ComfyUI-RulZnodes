@@ -15,4 +15,8 @@ def to_float_rgb(img: Image.Image) -> np.ndarray:
     if img.mode in _HIGH_BIT_GREY_MODES:
         grey = np.clip(np.asarray(img).astype(np.float32) / 65535.0, 0.0, 1.0)
         return np.repeat(grey[..., None], 3, axis=-1)
-    return np.asarray(img.convert("RGB")).astype(np.float32) / 255.0
+    if img.mode == "F":
+        # 32-bit float TIFF, already 0..1; convert("RGB") would clip it to 0..255.
+        grey = np.clip(np.asarray(img, dtype=np.float32), 0.0, 1.0)
+        return np.repeat(grey[..., None], 3, axis=-1)
+    return np.divide(np.asarray(img.convert("RGB")), np.float32(255), dtype=np.float32)

@@ -18,7 +18,7 @@ Detailed reference. For install and an overview, see the [README](../README.md).
 - **browse for text file** uploads a file from your computer into ComfyUI's `input` folder and selects it.
   Browsers can't give a node the path of a local file, so the node reads that copy: after editing the original,
   browse for it again to replace the copy. A file with the same name in `input` is overwritten.
-- The file is read as UTF-8 (a byte order mark is fine). Blank lines and spaces around a line are ignored. A
+- The file is read as UTF-8, or as UTF-16 when it starts with a byte order mark (Notepad's "Unicode"). Blank lines and spaces around a line are ignored. A
   file with no prompts stops the run with an error.
 - Set `control after generate` to `randomize` for a new prompt each run, or `fixed` to keep the same one. Editing
   the file in `input` is picked up on the next run.
@@ -54,7 +54,7 @@ the order prompt, then image, then variation, so a node after this one runs once
 | `max_length` | The most tokens to write per answer. A token is about three quarters of a word. Default `512`. |
 | `sampling` | `on` draws each token at random within the limits below. `off` always takes the likeliest token. |
 | `temperature`, `top_k`, `top_p`, `min_p` | The sampling limits, as in Generate Text. Read only with `sampling` on. |
-| `repetition_penalty`, `presence_penalty` | Make tokens an answer already used less likely. Each answer counts its own tokens. `1.0` and `0` turn them off. |
+| `repetition_penalty`, `presence_penalty` | Make tokens an answer already used less likely. Each answer counts its own tokens. `1.0` turns the repetition penalty off and `0` the presence penalty; a repetition penalty of `0` is an error. |
 | `seed` | The same seed, settings and batch write the same text. A list of seeds asks the prompt once per seed. |
 | `variations` | Answers per prompt, 1 to 64. Needs `sampling` on: with it off every variation would be the same text, so one is written. |
 | `batch_size` | The most answers decoded at once, 1 to 64, default `8`. More answers than this are written in several passes. |

@@ -40,12 +40,12 @@ if HEIF_AVAILABLE:
 def _list_images():
     exts = IMAGE_EXTENSIONS | (HEIF_EXTENSIONS if HEIF_AVAILABLE else set())
     input_dir = folder_paths.get_input_directory()
-    files = [
-        f
-        for f in os.listdir(input_dir)
-        if os.path.isfile(os.path.join(input_dir, f))
-        and os.path.splitext(f)[1].lower() in exts
-    ]
+    with os.scandir(input_dir) as entries:
+        files = [
+            e.name
+            for e in entries
+            if os.path.splitext(e.name)[1].lower() in exts and e.is_file()
+        ]
     return sorted(files)
 
 
@@ -61,7 +61,7 @@ class LoadImageWithFilenameHEIC:
     RETURN_NAMES = ("image", "mask", "filename")
     FUNCTION = "load_image"
 
-    def load_image(self, image):
+    def load_image(self, image, first_frame_only=False):
         image_path = folder_paths.get_annotated_filepath(image)
         img = node_helpers.pillow(Image.open, image_path)
 
@@ -92,6 +92,8 @@ class LoadImageWithFilenameHEIC:
             else:
                 mask = torch.zeros((h, w), dtype=torch.float32)
             output_masks.append(mask.unsqueeze(0))
+            if first_frame_only:
+                break  # later frames of an animation are never decoded
 
         if len(output_images) > 1:
             output_image = torch.cat(output_images, dim=0)

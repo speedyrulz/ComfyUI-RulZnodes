@@ -308,6 +308,8 @@ class _Rows:
         self.generator = None
         self.uniform = None
         stops = sorted(int(t) for t in stop_tokens)
+        if not stops:
+            raise ValueError("the model names no token that ends an answer, so ComfyUI cannot write text with it.")
         self.stop = torch.tensor(stops, device=device, dtype=torch.long)
         filler = next(i for i in range(len(stops) + 1) if i not in stops)
         self.filler = torch.tensor(filler, device=device, dtype=torch.long)
@@ -321,6 +323,9 @@ class _Rows:
 
     def __call__(self, logits, temperature, top_k, top_p, min_p, repetition_penalty, token_history, generator,
                  do_sample=True, presence_penalty=0.0, penalty_mask=None):
+        # once per step, so Cancel stops the run at the next token and not after the whole batch (this
+        # allocates no GPU memory, so it is safe inside the decode allocation graph)
+        comfy.model_management.throw_exception_if_processing_interrupted()
         if logits.shape[0] != self.count:
             raise RuntimeError(f"the decoder handed over {logits.shape[0]} rows for a batch of {self.count}")
         if _llama.penalty_active(repetition_penalty, presence_penalty):
@@ -507,7 +512,7 @@ class _Group:
             stop_tokens = kwargs.get("stop_tokens")
             if stop_tokens is None:
                 stop_tokens = model.config.stop_tokens
-            if stop_tokens is None:
+            if stop_tokens is None or len(stop_tokens) == 0:
                 raise ValueError(f"{type(model.config).__name__} names no token that ends an answer, so ComfyUI cannot "
                                  "write text with it. Load a text encoder that writes, such as qwen3vl_4b with type krea2.")
             limit = int(kwargs.get("max_length", args[1] if len(args) > 1 else max_length))
@@ -846,6 +851,9 @@ class RulZGenerateText:
         clip = _at(clip, 0)
         if clip is None:
             raise ValueError("RulZ Generate Text needs a CLIP. Connect Load CLIP with a language model such as qwen3vl_4b.")
+        if float(_at(repetition_penalty, 0, 1.0)) <= 0.0:
+            raise ValueError("repetition_penalty must be above 0 (1.0 turns it off): a penalty of 0 divides the "
+                             "scores by zero and the text would be random.")
         do_sample = _at(sampling, 0, "on") == "on"
         template = bool(_at(use_default_template, 0, True))
         per_image = _at(image_mode, 0, IMAGE_MODES[0]) == IMAGE_MODES[1]

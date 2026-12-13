@@ -582,9 +582,7 @@ def _cached_image(path, image_name):
     if cached is None:
         for old in [k for k in _images if k[0] == path]:
             del _images[old]  # the file has changed since
-        frames = LoadImageWithFilenameHEIC().load_image(image_name)[0]
-        # A view of the first frame would keep every frame of a GIF alive.
-        loaded = frames if len(frames) == 1 else frames[:1].clone()
+        loaded = LoadImageWithFilenameHEIC().load_image(image_name, first_frame_only=True)[0]
         cached = _CachedImage(loaded)
         _images[key] = cached
     _images.move_to_end(key)
@@ -797,6 +795,11 @@ def _resolve(image_name, model_name, device, prompt, max_detections, threshold, 
         if device is None and handle is not None:
             with torch.inference_mode():
                 _park(handle)  # the main GPU belongs to the workflows
+        if device is not None and run_on.type == "cuda" and torch.cuda.is_available():
+            # ComfyUI's cache clearing only empties the current device, so the
+            # activation blocks SAM 3 reserved on this card would stay held.
+            with torch.cuda.device(run_on):
+                torch.cuda.empty_cache()
 
 
 def _resolve_on(image_name, model_name, device, prompt, max_detections, threshold, points):

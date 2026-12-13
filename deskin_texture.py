@@ -294,7 +294,11 @@ def deskin(rgb, mask=None, period_px=None, band_width=1.0, strength=1.0,
         f0, sigma = 1.0 / float(period_px), 0.5
         info += f" | manual cell size {period_px:.1f}px"
     else:
-        dets = [detect_band(lum[i] * 255, m[i, 0]) for i in range(B)]
+        # Frames with an empty mask have a flat spectrum (ratio 1.0) and would
+        # pull the median to "no pattern"; detect on the masked frames only.
+        # (The check above guarantees at least one.)
+        idx = [i for i in range(B) if m[i].mean().item() >= 0.005] or list(range(B))
+        dets = [detect_band(lum[i] * 255, m[i, 0]) for i in idx]
         f0 = float(np.median([d[0] for d in dets]))
         sigma = float(np.median([d[1] for d in dets]))
         ratio = math.exp(float(np.median([d[2] for d in dets])))
