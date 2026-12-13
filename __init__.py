@@ -13,6 +13,7 @@ _MODULES = (
     "deskin_texture",
     "disable_comfy_compiler",
     "random_prompt_selector",
+    "save_image",
     "qwen_sparse_attention",
     "person_select",
     "generate_text",
