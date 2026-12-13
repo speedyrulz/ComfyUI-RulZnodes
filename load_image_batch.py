@@ -162,7 +162,9 @@ class LoadImageBatchSimple:
             load_error = None
             try:
                 image = _load_image(os.path.join(directory, filename))
-            except Exception as e:  # an unreadable file must not block the batch forever
+            # A file that cannot be decoded must not block the batch forever. Other errors (out of
+            # memory and the like) are raised as they are, without moving on past this image.
+            except (OSError, ValueError, SyntaxError, Image.DecompressionBombError) as e:
                 load_error = e
 
             # Store the position for the *next* run, also when this image failed.
@@ -174,9 +176,12 @@ class LoadImageBatchSimple:
                 _save_state(state)
 
             if load_error is not None:
+                # the index the next run will really use (without loop it stays on the last image)
+                moves_on = save_progress and not reset and min(next_index, total - 1) != index
                 raise RuntimeError(
                     f"Could not load image {index + 1}/{total} '{filename}': {load_error}. "
-                    "The next run moves on to the next image."
+                    + ("The next run moves on to the next image." if moves_on
+                       else "Remove or replace that file to go on.")
                 ) from load_error
 
         print(f"[LoadImageBatchSimple] {index + 1}/{total}: {filename}")

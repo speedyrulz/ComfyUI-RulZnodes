@@ -35,6 +35,44 @@ def test_undecodable_image_does_not_block_the_batch(dirs, tmp_path, monkeypatch)
     assert out["result"][1] == "b.png"
 
 
+def _batch_node(tmp_path, monkeypatch):
+    mod = load("load_image_batch")
+    monkeypatch.setattr(mod, "STATE_FILE", str(tmp_path / "batch_state.json"))
+    monkeypatch.setattr(mod, "_LEGACY_STATE_FILE", str(tmp_path / "no-legacy.json"))
+    folder = tmp_path / "pics"
+    folder.mkdir()
+    return mod, folder
+
+
+def test_other_errors_do_not_skip_the_image(dirs, tmp_path, monkeypatch):
+    # Out of memory while converting a good image: raise it as it is and stay on that image.
+    mod, folder = _batch_node(tmp_path, monkeypatch)
+    for name in ("a.png", "b.png"):
+        Image.fromarray(np.full((4, 4, 3), 90, np.uint8)).save(folder / name)
+    real = mod._load_image
+
+    def oom(path):
+        raise MemoryError("out of memory")
+
+    monkeypatch.setattr(mod, "_load_image", oom)
+    node = mod.LoadImageBatchSimple()
+    with pytest.raises(MemoryError):
+        node.load(str(folder), False, True)
+    monkeypatch.setattr(mod, "_load_image", real)
+    assert node.load(str(folder), False, True)["result"][1] == "a.png"
+
+
+def test_undecodable_last_image_without_loop_does_not_promise_to_move_on(dirs, tmp_path, monkeypatch):
+    mod, folder = _batch_node(tmp_path, monkeypatch)
+    Image.fromarray(np.full((4, 4, 3), 90, np.uint8)).save(folder / "a.png")
+    (folder / "b.png").write_bytes(b"this is not a png")
+    node = mod.LoadImageBatchSimple()
+    node.load(str(folder), False, False)
+    with pytest.raises(RuntimeError) as err:
+        node.load(str(folder), False, False)
+    assert "b.png" in str(err.value) and "moves on" not in str(err.value)
+
+
 # ---------------------------------------------------------------- P1: HEIC list
 def test_list_images_filters_and_sorts(dirs):
     mod = load("load_image_heic")
@@ -148,6 +186,20 @@ def test_auto_band_ignores_empty_mask_frames():
     out, _, _, _ = dk.deskin(rgb, mask, auto_threshold=1.3)
     assert float((out[0] - rgb[0]).abs().max()) > 0.01, "batch with empty-mask frames passed through"
     assert torch.equal(out[1], rgb[1]) and torch.equal(out[2], rgb[2])
+
+
+def test_frame_coverage_not_batch_mean_decides_empty_mask():
+    # Frame 0 has 1.2% mask coverage, frames 1 and 2 none: the batch mean (0.4%) is below the
+    # 0.5% empty-mask cut-off, but frame 0 is masked and must be processed.
+    dk = load("deskin_texture")
+    torch.manual_seed(0)
+    H = W = 64
+    rgb = (0.55 + 0.02 * torch.randn(3, 3, H, W)).clamp(0, 1)
+    mask = torch.zeros(3, 1, H, W)
+    mask[0, :, 20:27, 20:27] = 1.0
+    out, _, _, info = dk.deskin(rgb, mask, period_px=8.0)
+    assert "mask is empty" not in info
+    assert torch.equal(out[1:], rgb[1:])
 
 
 # ---------------------------------------------------------------- A6: resize masks

@@ -286,7 +286,9 @@ def deskin(rgb, mask=None, period_px=None, band_width=1.0, strength=1.0,
     else:
         m = auto_skin_mask(rgb)
         info = f"auto skin mask {m.mean().item()*100:.0f}% of frame"
-    if m.mean().item() < 0.005:
+    # Coverage per frame: in a long batch with few masked frames the batch mean is tiny.
+    coverage = m.reshape(B, -1).mean(1).tolist()
+    if max(coverage) < 0.005:
         return rgb.clone(), torch.zeros_like(rgb), m, info + " - mask is empty, nothing done"
 
     # 2. band -----------------------------------------------------------------
@@ -297,7 +299,7 @@ def deskin(rgb, mask=None, period_px=None, band_width=1.0, strength=1.0,
         # Frames with an empty mask have a flat spectrum (ratio 1.0) and would
         # pull the median to "no pattern"; detect on the masked frames only.
         # (The check above guarantees at least one.)
-        idx = [i for i in range(B) if m[i].mean().item() >= 0.005] or list(range(B))
+        idx = [i for i in range(B) if coverage[i] >= 0.005]
         dets = [detect_band(lum[i] * 255, m[i, 0]) for i in idx]
         f0 = float(np.median([d[0] for d in dets]))
         sigma = float(np.median([d[1] for d in dets]))
