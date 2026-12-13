@@ -1,0 +1,77 @@
+name: Tests
+
+# Runs the offline test suite (CPU only, no ComfyUI install: tests/conftest.py stubs it) and a
+# syntax check of the web extensions. Runs on every pull request and push to main, and is
+# called by publish.yml so a version is only published when the tests pass.
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  pytest:
+    name: pytest (Python ${{ matrix.python }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.12", "3.13"]
+    steps:
+      - name: Check out code
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+          cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            .github/workflows/tests.yml
+
+      - name: Install dependencies
+        # CPU-only PyTorch keeps the download small. aiohttp and requests come with ComfyUI
+        # in real installs; the tests import them.
+        run: |
+          python -m pip install --upgrade pip
+          pip install torch --index-url https://download.pytorch.org/whl/cpu
+          pip install -r requirements.txt numpy aiohttp requests pytest
+
+      - name: Run tests
+        run: python -B -m pytest tests -q -rs
+
+  web:
+    name: web/*.js syntax
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check out code
+        uses: actions/checkout@v4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Check syntax
+        # The extensions are ES modules served by ComfyUI; copy them to .mjs so node parses
+        # them as modules. This only checks syntax: the ComfyUI imports are not resolved.
+        run: |
+          out="$(mktemp -d)"
+          status=0
+          for f in web/*.js; do
+            cp "$f" "$out/$(basename "$f" .js).mjs"
+            node --check "$out/$(basename "$f" .js).mjs" || { echo "::error file=$f::syntax error"; status=1; }
+          done
+          exit $status
