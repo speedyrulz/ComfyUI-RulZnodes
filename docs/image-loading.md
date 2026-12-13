@@ -121,16 +121,29 @@ ComfyUI frontend with sidebar tabs; on an older one the console says the browser
 | `directory` | Folder to read. Empty (the default) reads ComfyUI's `input` folder. `~` and paths in quotes (Windows **Copy as path**) work. The image count is detected automatically. |
 | `reset` | Default off (**resume**): continue from where the last run stopped. On (**restart from first image**): start from the first image. While it is on, every run loads the first image, so turn it off again after one run. |
 | `loop` | Default on (**wrap around at end**): go back to the first image after the last one. Off (**stay on last image**): keep returning the last image. |
+| `recursive` | Default off (**this folder only**). On (**include subfolders**): also reads the images in every subfolder, in natural path order (`a/img2` before `a/img10`, and folder `a` before folder `b`). Folders whose names start with `.` or `$` are skipped. |
 
-**Outputs:** `image`, `filename` (with extension), `total_images`, `current_index` (0-based). There is no mask
-output. After each run the node shows `current / total — filename`.
+| Output | Description |
+|---|---|
+| `image` | The image. Animated files give their first frame. |
+| `filename` | The file name with extension. With `recursive` on, the path below `directory`, e.g. `trip/IMG_0042.heic`. |
+| `total_images` | How many images the folder has (including subfolders with `recursive` on). |
+| `current_index` | The position of this image, from 0. |
+| `mask` | 1 − alpha, so transparent areas are white. All black when the image has no transparency. |
+| `name` | The file name without folder or extension, e.g. `IMG_0042`, as the other loaders' `filename` output. |
 
-- Reads PNG, JPEG, WebP, BMP, GIF and TIFF files from the folder itself, not its subfolders. HEIC is not
-  supported here; use **RulZ Load Image Batch (HEIC)** for that.
+After each run the node shows `current / total — filename`.
+
+- Reads the same files as **RulZ Load Image (HEIC)**: PNG, JPEG (`.jpg`, `.jpeg`, `.jfif`), WebP, BMP, GIF and
+  TIFF, plus HEIC / HEIF when `pillow-heif` is installed. They are decoded the same way too: EXIF rotation is
+  applied, 16-bit greyscale files keep their full range, and a multi-picture JPEG gives its main photo.
 - Images are taken in natural filename order (`img2` before `img10`).
 - Progress is saved per directory in `ComfyUI/user/rulznodes/batch_state.json`, so queueing 5 runs and then 5
-  more covers all 10 images, even across a ComfyUI restart or an update of this pack. Files added to or removed
-  from the folder are picked up on the next run. A damaged progress file is moved aside as
+  more covers all 10 images, even across a ComfyUI restart or an update of this pack. With `recursive` on, the
+  folder keeps a separate place, so switching it does not lose either one. Files added to or removed from the
+  folder are picked up on the next run. A damaged progress file is moved aside as
   `batch_state.json.corrupt-<date-time>` (with a message in the console) instead of being overwritten, and progress
   starts again from the first image.
 - A folder that doesn't exist or has no images stops the run with an error naming it.
+- `mask`, `name` and `recursive` were added in 1.21.0 after the existing outputs and inputs, so older workflows
+  load with their links and settings unchanged.

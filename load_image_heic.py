@@ -1,31 +1,11 @@
 import hashlib
 import os
 
-import numpy as np
-import torch
-from PIL import Image, ImageOps, ImageSequence
+from . import image_utils
+# Re-exported: image_browser and older code import these names from here.
+from .image_utils import HEIF_AVAILABLE, HEIF_EXTENSIONS, IMAGE_EXTENSIONS, decode_image_file  # noqa: F401
 
 import folder_paths
-import node_helpers
-
-from .image_utils import to_float_rgb
-
-try:
-    from pillow_heif import register_heif_opener
-
-    register_heif_opener()
-    HEIF_AVAILABLE = True
-except ImportError:
-    HEIF_AVAILABLE = False
-    print(
-        "[ImageLoadFilenameHEIC] pillow-heif is not installed; HEIC/HEIF files "
-        "cannot be loaded. Run: pip install pillow-heif"
-    )
-
-IMAGE_EXTENSIONS = {
-    ".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif", ".tif", ".tiff", ".jfif",
-}
-HEIF_EXTENSIONS = {".heic", ".heif"}
 
 
 if HEIF_AVAILABLE:
@@ -38,7 +18,7 @@ if HEIF_AVAILABLE:
 
 
 def _list_images():
-    exts = IMAGE_EXTENSIONS | (HEIF_EXTENSIONS if HEIF_AVAILABLE else set())
+    exts = image_utils.image_extensions()
     input_dir = folder_paths.get_input_directory()
     with os.scandir(input_dir) as entries:
         files = [
@@ -63,44 +43,7 @@ class LoadImageWithFilenameHEIC:
 
     def load_image(self, image, first_frame_only=False):
         image_path = folder_paths.get_annotated_filepath(image)
-        img = node_helpers.pillow(Image.open, image_path)
-
-        output_images = []
-        output_masks = []
-        w, h = None, None
-
-        # Multi-picture JPEGs (MPO, from many phones and cameras) store extras such
-        # as a second stereo view or a depth map as further frames; only the first
-        # one is the photo.
-        frames = (img,) if img.format == "MPO" else ImageSequence.Iterator(img)
-        for frame in frames:
-            frame = node_helpers.pillow(ImageOps.exif_transpose, frame)
-
-            if not output_images:
-                w, h = frame.size
-            if frame.size != (w, h):
-                continue
-
-            output_images.append(torch.from_numpy(to_float_rgb(frame))[None,])
-
-            if "A" in frame.getbands():
-                alpha = np.array(frame.getchannel("A")).astype(np.float32) / 255.0
-                mask = 1.0 - torch.from_numpy(alpha)
-            elif frame.mode in ("P", "L", "RGB") and "transparency" in frame.info:
-                alpha = np.array(frame.convert("RGBA").getchannel("A")).astype(np.float32) / 255.0
-                mask = 1.0 - torch.from_numpy(alpha)
-            else:
-                mask = torch.zeros((h, w), dtype=torch.float32)
-            output_masks.append(mask.unsqueeze(0))
-            if first_frame_only:
-                break  # later frames of an animation are never decoded
-
-        if len(output_images) > 1:
-            output_image = torch.cat(output_images, dim=0)
-            output_mask = torch.cat(output_masks, dim=0)
-        else:
-            output_image = output_images[0]
-            output_mask = output_masks[0]
+        output_image, output_mask = decode_image_file(image_path, first_frame_only)
 
         # Name of the file without directory (and annotation) or extension.
         filename = os.path.splitext(os.path.basename(image_path))[0]
