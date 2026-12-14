@@ -83,28 +83,42 @@ has as many outputs as `count`.
 
 <img alt="RulZ Image Browser sidebar with three of six thumbnails selected, next to a RulZ Load Image Batch (HEIC) node holding three images" src="https://raw.githubusercontent.com/speedyrulz/ComfyUI-RulZnodes/main/assets/screenshots/image_browser.webp" width="362">
 
-A tab in ComfyUI's left sidebar (the **RulZ Image Browser** button) rather than a node in the node menu. It fills
-**RulZ Load Image Batch (HEIC)** from a folder without dragging files in from a file manager. It needs a
+A tab in ComfyUI's left sidebar (the **RulZ Image Browser** button) rather than a node in the node menu. It sends
+images from a folder to a RulZ loader node (by default **RulZ Load Image Batch (HEIC)**) without dragging files in
+from a file manager. It needs a
 ComfyUI frontend with sidebar tabs; on an older one the console says the browser is unavailable.
 
 - Type or paste a folder path and press Enter, or move around with the folder list and **Up**. On Windows,
   **Up** from a drive root lists the drives. **Refresh** reloads the folder and keeps the selection.
 - The first time it opens it shows the last folder used, or else your home folder.
 - Folders and images whose names start with `.` or `$` are not listed.
-- The folder's images are shown as one column of thumbnails, **By name** or **Newest first**. HEIC / HEIF files
-  are included when `pillow-heif` is installed.
+- The folder's images are shown as thumbnails, **By name** or **Newest first**. HEIC / HEIF files are included
+  when `pillow-heif` is installed. The **S** / **M** / **L** menu sets the thumbnail size: three, two or one per
+  row. The pane remembers it.
+- **Filter by name** shows only the images whose names contain the text (upper and lower case alike). Escape
+  clears it. The line above says how many of the folder's images it shows.
 - Click a thumbnail to select or deselect it; Shift-click selects the range from the last clicked one.
-  **All** and **None** select or clear the whole folder. Opening another folder clears the selection. The
-  counter to the right of the thumbnails shows how many are selected; it and the **Add to batch** button stay in view
-  while you scroll.
-- **Add to batch** adds the selected images to the batch node's list in the order shown, the same as dropping them on
-  the node, and then clears the selection. Images from outside ComfyUI's input folder are copied into it. An
+  **All** selects every image the filter shows and **None** clears the selection. Images stay selected when
+  the filter hides them, and are still sent. Opening another folder clears the selection. The counter to the
+  right of the thumbnails shows how many are selected; it and the send button stay in view while you scroll.
+- The **To:** menu picks the node the images go to. The pane remembers it.
+
+  | To | Button | What the node gets |
+  |---|---|---|
+  | Load Image Batch (HEIC) (the default) | **Add to batch** | The selected images are added to its list, the same as dropping them on the node. |
+  | Reference (16 slots) | **Set slots** | The selected images replace its slots, from slot 1, and `count` becomes the number sent. Only the first 16 are sent. |
+  | Person Select (SAM3) | **Send** | The first selected image becomes its `image`, which clears its mask selection. |
+  | Load Image (HEIC) | **Send** | The first selected image becomes its `image`. |
+
+  "First" means first in the order shown. When the node takes fewer images than are selected, a message says
+  how many were not sent.
+- The button sends the selected images in the order shown and then clears the selection. Images from outside ComfyUI's input folder are copied into it. An
   image that is already in the input folder (or a subfolder of it) is used where it is, and one with the same
   name and content as a file there is not copied again. A different file with the same name is copied as
   `name (1).jpg`.
-- The images go to the selected RulZ Load Image Batch (HEIC) node. With none selected they go to the first one
-  in the workflow (subgraphs included), and the message names its node number if there are several. If the
-  workflow has none, one is added.
+- The images go to the selected node of the chosen kind. With none selected they go to the first one in the
+  workflow (subgraphs included), and the message names its node number if there are several. If the workflow
+  has none, one is added.
 - The folder is read on the machine that runs ComfyUI, so with a remote ComfyUI it browses that machine. Any
   browser that can reach your ComfyUI can use this tab's routes to list folders, view thumbnails of any image
   on that machine and copy images into the input folder, where ComfyUI serves them at full size. Keep that in

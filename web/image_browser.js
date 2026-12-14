@@ -1,15 +1,66 @@
 import { app } from "../../scripts/app.js";
 import { api } from "../../scripts/api.js";
-import { addImages, NODE_NAME } from "./heic_batch.js";
+import { addImages, NODE_NAME as BATCH_NODE } from "./heic_batch.js";
+import { setReferenceImages, NODE_NAME as REFERENCE_NODE } from "./heic_reference.js";
 
 // "RulZ Image Browser": a sidebar tab that browses a folder on the machine running
-// ComfyUI, shows its images as one column of thumbnails, and sends the selected ones
-// to a RulZ Load Image Batch (HEIC) node, the same as dropping the files on it.
+// ComfyUI, shows its images as thumbnails, and sends the selected ones to a RulZ
+// loader node (the batch loader by default), the same as dropping the files on it.
 // The backend is image_browser.py.
 const TAB_ID = "rulzImageBrowser";
 const STORE_DIR = "RulZnodes.imageBrowser.dir";
 const STORE_SORT = "RulZnodes.imageBrowser.sort";
+const STORE_TARGET = "RulZnodes.imageBrowser.target";
+const STORE_SIZE = "RulZnodes.imageBrowser.size";
 const ROUTE = "/rulz/image_browser";
+
+// Set a single-image node's `image` dropdown, the same as picking the file in it.
+function setImageWidget(node, paths) {
+  const widget = node.widgets?.find((w) => w.name === "image");
+  if (!widget) throw new Error("the node has no image input");
+  const values = widget.options?.values;
+  if (Array.isArray(values) && !values.includes(paths[0])) values.push(paths[0]);
+  widget.value = paths[0];
+  widget.callback?.(paths[0]);
+  app.graph?.setDirtyCanvas(true, true);
+  return 1;
+}
+
+// Where "Send" puts the selected images. `send` returns how many the node took.
+const TARGETS = [
+  {
+    type: BATCH_NODE,
+    label: "Load Image Batch (HEIC)",
+    title: "RulZ Load Image Batch (HEIC)",
+    verb: "Add to batch",
+    send: (node, paths) => (addImages(node, paths), paths.length),
+  },
+  {
+    type: REFERENCE_NODE,
+    label: "Reference (16 slots)",
+    title: "RulZ Load Image (HEIC) - Reference",
+    verb: "Set slots",
+    max: 16,
+    send: setReferenceImages,
+  },
+  {
+    type: "RulZPersonSelect",
+    label: "Person Select (SAM3)",
+    title: "RulZ Person Select (SAM3)",
+    verb: "Send",
+    max: 1,
+    send: setImageWidget,
+  },
+  {
+    type: "LoadImageWithFilenameHEIC",
+    label: "Load Image (HEIC)",
+    title: "RulZ Load Image (HEIC)",
+    verb: "Send",
+    max: 1,
+    send: setImageWidget,
+  },
+];
+const SIZES = { S: 3, M: 2, L: 1 }; // thumbnails per row
 
 const CSS = `
 .rulz-ib { display: flex; flex-direction: column; height: 100%; min-height: 0; box-sizing: border-box;
@@ -40,8 +91,10 @@ const CSS = `
 .rulz-ib-item:focus-visible, .rulz-ib-dir:focus-visible { outline: 2px solid var(--p-primary-color, #4a90e2);
   outline-offset: -2px; }
 .rulz-ib-body { flex: 1; min-height: 0; display: flex; align-items: stretch; }
-.rulz-ib-list { flex: 1; min-width: 0; min-height: 0; overflow-y: auto; padding: 8px; display: flex;
-  flex-direction: column; gap: 8px; }
+.rulz-ib-list { flex: 1; min-width: 0; min-height: 0; overflow-y: auto; padding: 8px; display: grid;
+  grid-template-columns: repeat(var(--rulz-ib-cols, 1), minmax(0, 1fr)); align-content: start;
+  align-items: start; gap: 8px; }
+.rulz-ib-empty { grid-column: 1 / -1; color: var(--descrip-text, #999); font-size: 12px; padding: 4px; }
 /* Beside the thumbnails and sticky, so it is in reach wherever the column is
    scrolled to, whether the list or the whole sidebar panel is what scrolls. */
 .rulz-ib-rail { flex: none; width: 72px; align-self: flex-start; position: sticky; top: 0; z-index: 1;
@@ -50,8 +103,8 @@ const CSS = `
   overflow: hidden; cursor: pointer; background: var(--comfy-input-bg, #222); user-select: none; }
 .rulz-ib-item:hover { border-color: var(--border-color, #666); }
 .rulz-ib-item.selected { border-color: var(--p-primary-color, #4a90e2); }
-.rulz-ib-item img { display: block; width: 100%; height: auto; min-height: 120px; max-height: 340px;
-  object-fit: contain; pointer-events: none; }
+.rulz-ib-item img { display: block; width: 100%; height: auto; min-height: var(--rulz-ib-min, 120px);
+  max-height: var(--rulz-ib-max, 340px); object-fit: contain; pointer-events: none; }
 .rulz-ib-item img.loaded { min-height: 0; }
 .rulz-ib-item img.failed { visibility: hidden; height: 40px; min-height: 0; }
 .rulz-ib-name { padding: 3px 6px; font-size: 11px; white-space: nowrap; overflow: hidden;
@@ -60,6 +113,7 @@ const CSS = `
   display: none; align-items: center; justify-content: center; font-size: 13px; font-weight: 700;
   background: var(--p-primary-color, #4a90e2); color: var(--p-primary-contrast-color, #fff); }
 .rulz-ib-item.selected .rulz-ib-check { display: flex; }
+.rulz-ib-list.small .rulz-ib-check { top: 3px; right: 3px; width: 18px; height: 18px; font-size: 11px; }
 .rulz-ib-count { padding: 6px 2px; border-radius: 6px; background: var(--comfy-input-bg, #222);
   font-size: 11px; line-height: 1.3; color: var(--descrip-text, #999); }
 .rulz-ib-count b { display: block; font-size: 22px; line-height: 1.1; color: var(--fg-color, #ddd); }
@@ -103,9 +157,13 @@ function toast(severity, detail) {
 let dir = null; // folder being shown ("" = list of drives)
 let parent = null; // its parent, null when there is none
 let images = []; // [{name, path, mtime, size}] in display order
+let shown = []; // the images that match the filter, as rendered
+let filter = "";
 const selected = new Set(); // paths
 let anchor = -1; // last clicked index, for shift-click ranges
 let sort = stored(STORE_SORT) === "newest" ? "newest" : "name";
+let target = TARGETS.find((t) => t.type === stored(STORE_TARGET)) ?? TARGETS[0];
+let size = SIZES[stored(STORE_SIZE)] ? stored(STORE_SIZE) : "L";
 let requestId = 0;
 let busy = false;
 
@@ -121,7 +179,18 @@ const sortSelect = h(
   h("option", { value: "name" }, "By name"),
   h("option", { value: "newest" }, "Newest first")
 );
-const allButton = h("button", {}, "All");
+const filterInput = h("input", { type: "text", placeholder: "Filter by name", spellcheck: false });
+const sizeSelect = h(
+  "select",
+  { title: "Thumbnail size" },
+  ...Object.keys(SIZES).map((k) => h("option", { value: k }, k))
+);
+const targetSelect = h(
+  "select",
+  { title: "The node the selected images are sent to", style: "flex: 1" },
+  ...TARGETS.map((t) => h("option", { value: t.type }, `To: ${t.label}`))
+);
+const allButton = h("button", { title: "Select every image the filter shows" }, "All");
 const noneButton = h("button", {}, "None");
 const list = h("div", { className: "rulz-ib-list", role: "listbox", ariaMultiSelectable: "true" });
 const count = h("div", { className: "rulz-ib-count" });
@@ -135,22 +204,38 @@ const root = h(
     h("div", { className: "rulz-ib-title" }, "RulZ Image Browser"),
     h("div", { className: "rulz-ib-row" }, pathInput, upButton, refreshButton),
     dirList,
-    h("div", { className: "rulz-ib-row" }, info, sortSelect, allButton, noneButton)
+    h("div", { className: "rulz-ib-row" }, info, sortSelect, allButton, noneButton),
+    h("div", { className: "rulz-ib-row" }, filterInput, sizeSelect),
+    h("div", { className: "rulz-ib-row" }, targetSelect)
   ),
   h("div", { className: "rulz-ib-body" }, list, h("div", { className: "rulz-ib-rail" }, count, loadButton))
 );
 sortSelect.value = sort;
+targetSelect.value = target.type;
+sizeSelect.value = size;
+
+function applySize() {
+  const cols = SIZES[size];
+  list.style.setProperty("--rulz-ib-cols", cols);
+  list.style.setProperty("--rulz-ib-min", `${Math.round(120 / cols)}px`);
+  list.style.setProperty("--rulz-ib-max", `${Math.round(340 / cols)}px`);
+  list.classList.toggle("small", cols > 1);
+}
+applySize();
 
 function updateCount() {
   const n = selected.size;
   const label = `${n} image${n === 1 ? "" : "s"} selected`;
   count.replaceChildren(h("b", {}, String(n)), "selected");
   count.title = label;
-  loadButton.textContent = busy ? "Loading..." : "Add to batch";
-  loadButton.title = n ? `Add the ${label} to the list of RulZ Load Image Batch (HEIC)` : "Select images first";
+  loadButton.textContent = busy ? "Loading..." : target.verb;
+  let tip = `Send the ${label} to ${target.title}`;
+  if (target.max === 1) tip += " (it takes one: the first in this order)";
+  else if (target.max) tip += ` (they replace its slots; it takes ${target.max} at most)`;
+  loadButton.title = n ? tip : "Select images first";
   loadButton.disabled = busy || n === 0;
   noneButton.disabled = n === 0;
-  allButton.disabled = images.length === 0 || n === images.length;
+  allButton.disabled = shown.length === 0 || shown.every((i) => selected.has(i.path));
 }
 
 function setInfo(text, isError = false) {
@@ -169,8 +254,16 @@ function sortImages() {
 
 function renderImages() {
   anchor = -1;
+  const needle = filter.trim().toLowerCase();
+  shown = needle ? images.filter((i) => i.name.toLowerCase().includes(needle)) : images;
+  if (images.length && !shown.length) {
+    list.replaceChildren(h("div", { className: "rulz-ib-empty" }, "No names match the filter."));
+    list.scrollTop = 0;
+    updateCount();
+    return;
+  }
   list.replaceChildren(
-    ...images.map((image, index) => {
+    ...shown.map((image, index) => {
       const img = h("img", { loading: "lazy", decoding: "async", alt: "" });
       img.onload = () => img.classList.add("loaded");
       img.onerror = () => img.classList.add("failed");
@@ -210,7 +303,8 @@ function renderDirs(dirs) {
 
 function applySelection() {
   for (const item of list.children) {
-    const on = selected.has(images[item.dataset.index].path);
+    if (item.dataset.index === undefined) continue;
+    const on = selected.has(shown[item.dataset.index].path);
     item.classList.toggle("selected", on);
     item.setAttribute("aria-selected", on ? "true" : "false");
   }
@@ -256,22 +350,28 @@ async function open(path) {
   renderDirs(data.dirs);
   renderImages();
   if (dir === "") setInfo("Pick a drive");
-  else setInfo(images.length ? `${images.length} image${images.length === 1 ? "" : "s"}` : "No images in this folder");
+  else showCount();
   return true;
 }
 
+function showCount() {
+  const total = `${images.length} image${images.length === 1 ? "" : "s"}`;
+  if (!images.length) setInfo("No images in this folder");
+  else setInfo(shown.length === images.length ? total : `${shown.length} of ${total}`);
+}
+
 // ---- sending to the node ---------------------------------------------------
-function batchNodes(graph, out = []) {
+function nodesOfType(graph, type, out = []) {
   for (const node of graph?.nodes ?? graph?._nodes ?? []) {
-    if (node.comfyClass === NODE_NAME || node.type === NODE_NAME) out.push(node);
-    if (node.subgraph) batchNodes(node.subgraph, out);
+    if (node.comfyClass === type || node.type === type) out.push(node);
+    if (node.subgraph) nodesOfType(node.subgraph, type, out);
   }
   return out;
 }
 
-function createBatchNode() {
-  const node = globalThis.LiteGraph?.createNode(NODE_NAME);
-  if (!node) throw new Error("RulZ Load Image Batch (HEIC) is not available");
+function createNode(t) {
+  const node = globalThis.LiteGraph?.createNode(t.type);
+  if (!node) throw new Error(`${t.title} is not available`);
   const canvas = app.canvas;
   const rect = canvas?.canvas?.getBoundingClientRect?.();
   const ds = canvas?.ds;
@@ -286,20 +386,27 @@ function createBatchNode() {
   return node;
 }
 
-// A selected batch node wins; otherwise the first one in the workflow. With none
-// in the workflow, one is added.
-function targetNode() {
-  const nodes = batchNodes(app.graph);
-  if (!nodes.length) return { node: createBatchNode(), note: " (added a new RulZ Load Image Batch (HEIC) node)" };
+// A selected node of the target type wins; otherwise the first one in the workflow.
+// With none in the workflow, one is added.
+function targetNode(t) {
+  const nodes = nodesOfType(app.graph, t.type);
+  if (!nodes.length) return { node: createNode(t), note: ` (added a new ${t.title} node)` };
   const picked = Object.values(app.canvas?.selected_nodes ?? {}).find((n) => nodes.includes(n));
   if (picked) return { node: picked, note: "" };
-  const note = nodes.length > 1 ? ` (node #${nodes[0].id}; select a batch node first to send to another one)` : "";
+  const note = nodes.length > 1 ? ` (node #${nodes[0].id}; select one first to send to another)` : "";
   return { node: nodes[0], note };
 }
 
+const plural = (n) => `${n} image${n === 1 ? "" : "s"}`;
+
 async function loadSelected() {
-  const paths = images.filter((i) => selected.has(i.path)).map((i) => i.path);
+  const t = target;
+  // Selected images in display order, hidden by the filter or not; a node that takes
+  // fewer gets the first ones, and only those are copied into the input folder.
+  let paths = images.filter((i) => selected.has(i.path)).map((i) => i.path);
   if (!paths.length || busy) return;
+  const left = t.max ? Math.max(0, paths.length - t.max) : 0;
+  if (left) paths = paths.slice(0, t.max);
   busy = true;
   updateCount();
   try {
@@ -311,10 +418,10 @@ async function loadSelected() {
     const data = await responseData(resp);
 
     if (data.files.length) {
-      const { node, note } = targetNode();
-      addImages(node, data.files);
-      const n = data.files.length;
-      toast("success", `Added ${n} image${n === 1 ? "" : "s"} to the batch node${note}.`);
+      const { node, note } = targetNode(t);
+      const n = t.send(node, data.files);
+      toast("success", `Sent ${plural(n)} to ${t.title}${note}.`);
+      if (left) toast("warn", `${t.title} takes ${plural(t.max)}: the other ${left} selected were not sent.`);
       selected.clear();
     }
     if (data.errors.length) {
@@ -333,12 +440,12 @@ async function loadSelected() {
 // ---- events ----------------------------------------------------------------
 function toggleItem(item, shiftKey) {
   const index = Number(item.dataset.index);
-  if (shiftKey && anchor >= 0 && anchor < images.length) {
+  if (shiftKey && anchor >= 0 && anchor < shown.length) {
     // Shift-click: select everything between the last clicked image and this one.
     const [from, to] = anchor < index ? [anchor, index] : [index, anchor];
-    for (let i = from; i <= to; i++) selected.add(images[i].path);
+    for (let i = from; i <= to; i++) selected.add(shown[i].path);
   } else {
-    const path = images[index].path;
+    const path = shown[index].path;
     if (!selected.delete(path)) selected.add(path);
   }
   anchor = index;
@@ -371,8 +478,32 @@ sortSelect.onchange = () => {
   sortImages();
   renderImages();
 };
+filterInput.addEventListener("input", () => {
+  filter = filterInput.value;
+  renderImages();
+  showCount();
+});
+filterInput.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && filterInput.value) {
+    filterInput.value = "";
+    filter = "";
+    renderImages();
+    showCount();
+  }
+  e.stopPropagation(); // keep ComfyUI's canvas shortcuts out of the text box
+});
+sizeSelect.onchange = () => {
+  size = sizeSelect.value;
+  store(STORE_SIZE, size);
+  applySize();
+};
+targetSelect.onchange = () => {
+  target = TARGETS.find((t) => t.type === targetSelect.value) ?? TARGETS[0];
+  store(STORE_TARGET, target.type);
+  updateCount();
+};
 allButton.onclick = () => {
-  for (const image of images) selected.add(image.path);
+  for (const image of shown) selected.add(image.path);
   applySelection();
 };
 noneButton.onclick = () => {
