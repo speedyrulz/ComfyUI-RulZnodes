@@ -145,6 +145,7 @@ every run is billed to your Anthropic account.
 | `image` (optional) | A picture or an image batch to ask about. Up to 100 images per request. |
 | `image_mode` (optional) | `all images in one request`, or `one answer per image`, which asks the prompt once per image. |
 | `api_key` (optional) | Your API key. See the warning below. |
+| `cache` (optional) | `off` (default), `read and write` or `refresh`. Keeps answers on disk so an identical request is not sent again; see [Answer cache](#answer-cache). |
 
 **Outputs:** `text` and `thinking` (a summary of what Claude thought, empty when thinking is off). Both are lists
 with one entry per request, so a node after this one runs once per answer. The node status line shows the model
@@ -206,6 +207,7 @@ is billed to your OpenRouter account, except runs on free models (ids ending in 
 | `image_mode` (optional) | `all images in one request`, or `one answer per image`, which asks the prompt once per image. |
 | `data_policy` (optional) | Which providers OpenRouter may use for your prompt and images; see below. Default `no training on data`. |
 | `api_key` (optional) | Your API key. See the warning below. |
+| `cache` (optional) | `off` (default), `read and write` or `refresh`. Keeps answers on disk so an identical request is not sent again; see [Answer cache](#answer-cache). |
 
 **Outputs:** `text` and `thinking` (what the model showed of its thinking, empty when it shows none). Both are lists
 with one entry per request, so a node after this one runs once per answer. The node status line shows the model that
@@ -285,6 +287,7 @@ stops with an error and sends no request.
 | `image_mode` (optional) | `all images in one request`, or `one answer per image`, which asks the prompt once per image. |
 | `server_url` (optional) | Where LLM Suite's API server listens. Default `http://127.0.0.1:1234`. Works with or without a trailing slash or `/v1`. |
 | `api_key` (optional) | The API key of LLM Suite's API server, only needed when you set one there. See the warning below. |
+| `cache` (optional) | `off` (default), `read and write` or `refresh`. Keeps answers on disk so an identical request is not sent again; see [Answer cache](#answer-cache). |
 
 **Outputs:** `text` and `thinking` (what the model showed of its thinking, empty when it shows none). Both are lists
 with one entry per request, so a node after this one runs once per answer. The node status line shows the model that
@@ -342,3 +345,32 @@ variable. The node ignores proxy settings: a call to your own PC never goes thro
   64 MiB: with many large images, send fewer or use `one answer per image`.
 - An empty prompt with no image is an error. A reply cut off at `max_tokens` is returned with a note, and when
   thinking used up all the tokens and no text is left, the note says so.
+
+## Answer cache
+
+**RulZ Claude Vision**, **RulZ OpenRouter Vision** and **RulZ LLM Suite Vision** can keep their answers on disk, so
+running a workflow again (after a restart, a crash or a change further down the graph) does not ask, or bill, for
+answers you already have. Set `cache` on the node:
+
+- `off` (default): every request is sent, as before.
+- `read and write`: a request identical to one answered before gets the stored answer and is not sent. New answers
+  are stored.
+- `refresh`: every request is sent, and its answer replaces the stored one. Use it when you want a fresh answer to
+  the same request.
+
+**What counts as identical:** the same node, model, thinking setting, system prompt, prompt, `max_tokens`, `seed`
+and every image's pixels, plus `temperature` and `data_policy` where the node has them. For LLM Suite the model is
+the one actually loaded (its file), so loading another model gives new answers even with `loaded model` picked.
+Change the `seed` to get a new answer without leaving `read and write`.
+
+- Each request is looked up on its own: in a run with a list of prompts or **one answer per image**, only the new
+  ones are sent.
+- An answer from the cache shows *from cache: nothing sent* at the end of its status line (the rest of the line,
+  tokens and cost included, is from when it was first answered).
+- Only complete answers are stored: not errors, refusals, cancelled requests, or replies cut off at `max_tokens`
+  or without text.
+- When every answer of a run comes from the cache, **RulZ Claude Vision** needs no API key for that run.
+- Answers are kept in `ComfyUI/user/rulznodes/llm_cache`, up to 200 MB; past that the least recently used ones are
+  deleted. Delete the folder to empty the cache. It holds your prompts and the answers in plain text, but no
+  images and no keys.
+

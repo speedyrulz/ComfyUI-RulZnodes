@@ -29,6 +29,7 @@ import requests
 
 import comfy.model_management
 
+from . import llm_cache
 from .claude_vision import IMAGE_MODES, MAX_SEED, _at, encode_image
 
 logger = logging.getLogger("RulZnodes.openrouter_vision")
@@ -703,6 +704,8 @@ class RulZOpenRouterVision:
                                                   "metadata of every PNG ComfyUI saves, so anyone you share them with gets the key. Safer: set "
                                                   "the OPENROUTER_API_KEY environment variable, or put the key on the first line of "
                                                   "openrouter_api_key.txt in the RulZnodes folder, and leave this empty."}),
+                # Last, so workflows saved before it existed keep their values in place.
+                "cache": (llm_cache.CACHE_MODES, {"default": "off", "tooltip": llm_cache.CACHE_TOOLTIP}),
             },
         }
 
@@ -728,7 +731,7 @@ class RulZOpenRouterVision:
                    "Every run is billed to your OpenRouter account, except free models.")
 
     def ask(self, model, thinking, system_prompt, prompt, max_tokens, temperature, seed, image=None,
-            image_mode=None, data_policy=None, api_key=None):
+            image_mode=None, data_policy=None, api_key=None, cache=None):
         model_id = str(_at(model, 0, DEFAULT_MODEL) or "").strip()
         if not _MODEL_ID.fullmatch(model_id):
             raise ValueError("RulZ OpenRouter Vision needs a model id like provider/model-name.")
@@ -740,6 +743,7 @@ class RulZOpenRouterVision:
         if policy not in DATA_POLICIES:
             policy = DATA_POLICIES[1]
         widget_key = str(_at(api_key, 0, "") or "")
+        cache_mode = _at(cache, 0, "off")
 
         # One job per item of the list inputs, paired by position (a shorter list repeats its last item),
         # and per image when asked.
@@ -768,9 +772,15 @@ class RulZOpenRouterVision:
         meta = _meta_for(model_id)
         answers, thoughts, statuses = [], [], []
         for text, system, frames, number in jobs:
-            blocks = [encode_image(frame) for frame in frames]
-            answer, thought, status = ask_openrouter(model_id, meta, key, level, system, text, blocks, tokens,
-                                                     degrees, number, policy)
+            def send(text=text, system=system, frames=frames, number=number):
+                blocks = [encode_image(frame) for frame in frames]
+                return ask_openrouter(model_id, meta, key, level, system, text, blocks, tokens, degrees, number, policy)
+
+            answer, thought, status = llm_cache.cached_call(
+                cache_mode, "openrouter", frames,
+                dict(model=model_id, thinking=level, system=system, prompt=text, max_tokens=tokens,
+                     temperature=degrees, seed=number, data_policy=policy),
+                send)
             answers.append(answer)
             thoughts.append(thought)
             statuses.append(status)

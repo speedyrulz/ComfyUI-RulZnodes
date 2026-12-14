@@ -41,6 +41,7 @@ import requests
 
 import comfy.model_management
 
+from . import llm_cache
 from .claude_vision import IMAGE_MODES, MAX_SEED, _at, encode_image
 
 logger = logging.getLogger("RulZnodes.llm_suite_vision")
@@ -724,6 +725,8 @@ class RulZLLMSuiteVision:
                                                   "ComfyUI saves, so anyone you share them with gets the key. Safer: set the "
                                                   "RULZ_LLM_SUITE_API_KEY environment variable, or put the key on the first line of "
                                                   "llm_suite_api_key.txt in the RulZnodes folder, and leave this empty."}),
+                # Last, so workflows saved before it existed keep their values in place.
+                "cache": (llm_cache.CACHE_MODES, {"default": "off", "tooltip": llm_cache.CACHE_TOOLTIP}),
             },
         }
 
@@ -749,7 +752,7 @@ class RulZLLMSuiteVision:
                    "costs nothing. It never loads a model: load one in LLM Suite first.")
 
     def ask(self, model, thinking, system_prompt, prompt, max_tokens, temperature, seed, image=None,
-            image_mode=None, server_url=None, api_key=None):
+            image_mode=None, server_url=None, api_key=None, cache=None):
         wanted = str(_at(model, 0, LOADED_MODEL) or "").strip() or LOADED_MODEL
         level = _at(thinking, 0, THINKING_CHOICES[0])
         per_image = _at(image_mode, 0, IMAGE_MODES[0]) == IMAGE_MODES[1]
@@ -757,6 +760,7 @@ class RulZLLMSuiteVision:
         degrees = float(_at(temperature, 0, -1.0))
         base = _base_url(str(_at(server_url, 0, "") or ""))
         widget_key = str(_at(api_key, 0, "") or "")
+        cache_mode = _at(cache, 0, "off")
 
         # One job per item of the list inputs, paired by position (a shorter list repeats its last item),
         # and per image when asked.
@@ -787,9 +791,17 @@ class RulZLLMSuiteVision:
 
         answers, thoughts, statuses = [], [], []
         for text, system, frames, number in jobs:
-            blocks = [encode_image(frame) for frame in frames]
-            answer, thought, status = ask_llm_suite(base, sent, shown, key, level, system, text, blocks, tokens,
-                                                    degrees, number, where, note)
+            def send(text=text, system=system, frames=frames, number=number):
+                blocks = [encode_image(frame) for frame in frames]
+                return ask_llm_suite(base, sent, shown, key, level, system, text, blocks, tokens, degrees, number,
+                                     where, note)
+
+            # The model actually loaded is part of the key, so another model never gets this answer.
+            answer, thought, status = llm_cache.cached_call(
+                cache_mode, "llm_suite", frames,
+                dict(model=sent, thinking=level, system=system, prompt=text, max_tokens=tokens,
+                     temperature=degrees, seed=number),
+                send)
             answers.append(answer)
             thoughts.append(thought)
             statuses.append(status)
