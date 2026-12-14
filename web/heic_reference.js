@@ -6,7 +6,7 @@ import { api } from "../../scripts/api.js";
 // outputs removed (always from the end, so the remaining outputs keep their
 // indices). Every slot has a file dropdown and an upload button; a grid of
 // numbered thumbnails below shows the pictures and takes dropped files.
-const NODE_NAME = "LoadImageReferenceHEIC";
+export const NODE_NAME = "LoadImageReferenceHEIC";
 const TITLE = "RulZ Load Image (HEIC) - Reference";
 const MAX_SLOTS = 16;
 const IMAGE_RE = /\.(png|jpe?g|webp|bmp|gif|tiff?|jfif|heic|heif)$/i;
@@ -247,6 +247,35 @@ function addToCombos(node, name) {
   }
 }
 
+// Put already-uploaded images (input-folder names) into slots start, start + 1, ...
+// and grow `count` to fit. Returns how many fitted.
+function placeInSlots(node, start, paths) {
+  const take = paths.slice(0, Math.max(0, MAX_SLOTS - start + 1));
+  take.forEach((path, k) => {
+    addToCombos(node, path);
+    const combo = comboOf(node, start + k);
+    if (!combo) return;
+    combo.value = path;
+    combo.callback?.(path);
+  });
+  if (take.length) {
+    const countW = countWidget(node);
+    const needed = start - 1 + take.length;
+    if (countW && needed > visibleCount(node)) countW.value = needed;
+    applyCount(node);
+  }
+  return take.length;
+}
+
+// Used by the RulZ Image Browser sidebar tab (image_browser.js): the images replace
+// what the node holds, from slot 1, and `count` becomes the number of images (at most
+// 16). Returns how many were placed.
+export function setReferenceImages(node, paths) {
+  const countW = countWidget(node);
+  if (countW && paths.length) countW.value = Math.min(MAX_SLOTS, paths.length);
+  return placeInSlots(node, 1, paths);
+}
+
 // Upload the images in `fileList` (natural filename order) into slots start,
 // start + 1, ... and grow `count` to fit, up to the 16th slot.
 async function fillSlots(node, start, fileList) {
@@ -269,19 +298,7 @@ async function fillSlots(node, start, fileList) {
     }
   }
 
-  paths.forEach((path, k) => {
-    addToCombos(node, path);
-    const combo = comboOf(node, start + k);
-    if (!combo) return;
-    combo.value = path;
-    combo.callback?.(path);
-  });
-  if (paths.length) {
-    const countW = countWidget(node);
-    const needed = start - 1 + paths.length;
-    if (countW && needed > visibleCount(node)) countW.value = needed;
-    applyCount(node);
-  }
+  placeInSlots(node, start, paths);
   if (failed.length) {
     toast(
       "error",
