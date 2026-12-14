@@ -14,6 +14,13 @@ box first.
                     crop ends. Sides on the image border do not fade.
   * batches       - an edit with one frame is pasted into every frame of the
                     original, and one original takes every frame of an edit.
+  * combine_list  - for a list of crops (one per person, from Person Select's
+                    each_mask): paste them all into one image instead of making
+                    one image per crop.
+
+Inputs arrive as lists (INPUT_IS_LIST) so that combine_list can see a whole list at
+once. With it off, the node pairs the lists up the way ComfyUI does for any node (the
+shorter lists repeat their last item) and gives one result per item, as before.
 """
 
 import torch
@@ -146,9 +153,18 @@ class RulZMaskStitch:
             },
             "optional": {
                 "mask": ("MASK", {"tooltip": "The cropped mask (the mask output of the crop node). Used with blend = mask."}),
+                "combine_list": ("BOOLEAN", {
+                    "default": False,
+                    "label_on": "one image",
+                    "label_off": "one per item",
+                    "tooltip": "When the crops come as a list (e.g. one per person from Person Select's each_mask): "
+                               "on pastes every crop into one image; off gives one image per crop.",
+                }),
             },
         }
 
+    INPUT_IS_LIST = True
+    OUTPUT_IS_LIST = (True, True)
     RETURN_TYPES = ("IMAGE", "MASK")
     RETURN_NAMES = ("image", "blend_mask")
     OUTPUT_TOOLTIPS = (
@@ -162,38 +178,68 @@ class RulZMaskStitch:
         "resized to the crop box and blended through a feathered mask."
     )
 
-    def stitch(self, original, edited, crop_box, blend="mask", feather_px=16, grow_px=0,
-               resize_method="lanczos", mask=None):
-        _, height, width, channels = original.shape
-        x0, y0, x1, y1 = _check_box(crop_box, height, width)
-        bh, bw = y1 - y0, x1 - x0
+    def stitch(self, original, edited, crop_box, blend=("mask",), feather_px=(16,), grow_px=(0,),
+               resize_method=("lanczos",), mask=None, combine_list=(False,)):
+        lists = {
+            "edited": edited, "crop_box": crop_box, "blend": blend, "feather_px": feather_px,
+            "grow_px": grow_px, "resize_method": resize_method,
+        }
+        if mask is not None:
+            lists["mask"] = mask
+        if combine_list[0]:
+            if len(original) != 1:
+                raise ValueError(
+                    f"RulZ Mask Stitch: combine_list pastes every crop into one image, but {len(original)} "
+                    "originals came in. Connect one original image."
+                )
+            n = max(len(v) for v in lists.values())
+            image, total = original[0], None
+            for i in range(n):
+                image, m = _stitch_one(image, **{k: v[min(i, len(v) - 1)] for k, v in lists.items()})
+                total = m if total is None else torch.maximum(total, m)
+            return ([image], [total])
+        lists["original"] = original
+        n = max(len(v) for v in lists.values())
+        images, masks = [], []
+        for i in range(n):
+            image, m = _stitch_one(**{k: v[min(i, len(v) - 1)] for k, v in lists.items()})
+            images.append(image)
+            masks.append(m)
+        return (images, masks)
 
-        edited = _resize_image(edited.to(original.device, original.dtype), bh, bw, resize_method)
-        # Channels: keep the original's alpha when the edit has none; drop the edit's extra ones.
-        if edited.shape[-1] < channels:
-            region = original[:, y0:y1, x0:x1, edited.shape[-1]:]
-            region, edited = _match_batch(region, edited, "original", "edited")
-            edited = torch.cat([edited, region], dim=-1)
-        edited = edited[..., :channels]
-        original, edited = _match_batch(original, edited, "original", "edited")
 
-        if blend == "mask" and mask is not None:
-            m = _resize_mask(_normalize_mask(mask).to(original.device, original.dtype), bh, bw)
-            m = _grow(m.clamp(0.0, 1.0), grow_px)
-        else:
-            m = torch.ones((1, bh, bw), device=original.device, dtype=original.dtype)
-        m = _blur(m, feather_px)
-        fade_sides = (x0 > 0, y0 > 0, x1 < width, y1 < height)
-        m = (m * _edge_fade(bh, bw, feather_px, fade_sides, m.device, m.dtype)).clamp(0.0, 1.0)
-        m, _ = _match_batch(m, original, "mask", "original")
+def _stitch_one(original, edited, crop_box, blend="mask", feather_px=16, grow_px=0,
+                resize_method="lanczos", mask=None):
+    _, height, width, channels = original.shape
+    x0, y0, x1, y1 = _check_box(crop_box, height, width)
+    bh, bw = y1 - y0, x1 - x0
 
-        out = original.clone()
-        region = out[:, y0:y1, x0:x1, :]
-        out[:, y0:y1, x0:x1, :] = edited * m[..., None] + region * (1.0 - m[..., None])
+    edited = _resize_image(edited.to(original.device, original.dtype), bh, bw, resize_method)
+    # Channels: keep the original's alpha when the edit has none; drop the edit's extra ones.
+    if edited.shape[-1] < channels:
+        region = original[:, y0:y1, x0:x1, edited.shape[-1]:]
+        region, edited = _match_batch(region, edited, "original", "edited")
+        edited = torch.cat([edited, region], dim=-1)
+    edited = edited[..., :channels]
+    original, edited = _match_batch(original, edited, "original", "edited")
 
-        blend_mask = torch.zeros((out.shape[0], height, width), device=out.device, dtype=out.dtype)
-        blend_mask[:, y0:y1, x0:x1] = m
-        return (out, blend_mask)
+    if blend == "mask" and mask is not None:
+        m = _resize_mask(_normalize_mask(mask).to(original.device, original.dtype), bh, bw)
+        m = _grow(m.clamp(0.0, 1.0), grow_px)
+    else:
+        m = torch.ones((1, bh, bw), device=original.device, dtype=original.dtype)
+    m = _blur(m, feather_px)
+    fade_sides = (x0 > 0, y0 > 0, x1 < width, y1 < height)
+    m = (m * _edge_fade(bh, bw, feather_px, fade_sides, m.device, m.dtype)).clamp(0.0, 1.0)
+    m, _ = _match_batch(m, original, "mask", "original")
+
+    out = original.clone()
+    region = out[:, y0:y1, x0:x1, :]
+    out[:, y0:y1, x0:x1, :] = edited * m[..., None] + region * (1.0 - m[..., None])
+
+    blend_mask = torch.zeros((out.shape[0], height, width), device=out.device, dtype=out.dtype)
+    blend_mask[:, y0:y1, x0:x1] = m
+    return (out, blend_mask)
 
 
 NODE_CLASS_MAPPINGS = {"RulZMaskStitch": RulZMaskStitch}
