@@ -81,7 +81,7 @@ has as many outputs as `count`.
 
 ## RulZ Image Browser
 
-<img alt="RulZ Image Browser sidebar with three of six thumbnails selected, next to a RulZ Load Image Batch (HEIC) node holding three images" src="https://raw.githubusercontent.com/speedyrulz/ComfyUI-RulZnodes/main/assets/screenshots/image_browser.webp" width="362">
+<img alt="RulZ Image Browser sidebar with three of six thumbnails selected, next to a RulZ Load Image Batch (HEIC) node holding three images" src="https://raw.githubusercontent.com/speedyrulz/ComfyUI-RulZnodes/main/assets/screenshots/image_browser.webp" width="520">
 
 A tab in ComfyUI's left sidebar (the **RulZ Image Browser** button) rather than a node in the node menu. It sends
 images from a folder to a RulZ loader node (by default **RulZ Load Image Batch (HEIC)**) without dragging files in
