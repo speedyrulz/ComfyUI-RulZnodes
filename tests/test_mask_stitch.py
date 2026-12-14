@@ -16,7 +16,11 @@ def _crop(image, mask, **kw):
 
 
 def _stitch(original, edited, box, **kw):
-    return stitch_mod.RulZMaskStitch().stitch(original, edited, box, **kw)
+    # The node takes every input as a list (INPUT_IS_LIST), as ComfyUI passes them.
+    images, masks = stitch_mod.RulZMaskStitch().stitch(
+        [original], [edited], [box], **{k: [v] for k, v in kw.items()})
+    assert len(images) == len(masks) == 1
+    return images[0], masks[0]
 
 
 def _scene(b=1, h=60, w=80):
@@ -146,3 +150,60 @@ def test_rgba_original_keeps_its_alpha():
     assert out.shape[-1] == 4
     assert torch.equal(out[..., 3], image[..., 3])
     assert torch.equal(out[0, 5:15, 5:15, :3], torch.ones(10, 10, 3))
+
+
+# ---- lists (one crop per person) -------------------------------------------------
+
+def _two_people(h=60, w=80):
+    torch.manual_seed(1)
+    image = torch.rand(1, h, w, 3)
+    left = torch.zeros(1, h, w)
+    left[:, 10:30, 5:20] = 1.0
+    right = torch.zeros(1, h, w)
+    right[:, 25:50, 55:75] = 1.0
+    return image, left, right
+
+
+def test_list_inputs_and_outputs_are_declared():
+    cls = stitch_mod.RulZMaskStitch
+    assert cls.INPUT_IS_LIST is True
+    assert cls.OUTPUT_IS_LIST == (True, True)
+    assert list(cls.INPUT_TYPES()["optional"]) == ["mask", "combine_list"]
+
+
+def test_combine_list_pastes_every_crop_into_one_image():
+    image, left, right = _two_people()
+    crops = [_crop(image, m) for m in (left, right)]
+    edits = [torch.full_like(c[0], v) for c, v in zip(crops, (0.0, 1.0))]
+    node = stitch_mod.RulZMaskStitch()
+    images, masks = node.stitch(
+        [image], edits, [c[2] for c in crops], blend=["mask"], feather_px=[0], mask=[c[1] for c in crops],
+        combine_list=[True])
+    assert len(images) == len(masks) == 1
+    out, total = images[0], masks[0]
+    assert torch.all(out[0, 10:30, 5:20] == 0.0)
+    assert torch.all(out[0, 25:50, 55:75] == 1.0)
+    outside = (left + right)[0] == 0
+    assert torch.equal(out[0][outside], image[0][outside])
+    assert torch.equal(total[0] > 0, ~outside)
+
+
+def test_without_combine_each_crop_gives_its_own_image():
+    image, left, right = _two_people()
+    crops = [_crop(image, m) for m in (left, right)]
+    edits = [torch.zeros_like(c[0]) for c in crops]
+    images, masks = stitch_mod.RulZMaskStitch().stitch(
+        [image], edits, [c[2] for c in crops], blend=["mask"], feather_px=[0], mask=[c[1] for c in crops])
+    assert len(images) == 2
+    # The single original is reused for each crop; each result has only its own person pasted.
+    assert torch.all(images[0][0, 10:30, 5:20] == 0.0)
+    assert torch.equal(images[0][0, 25:50, 55:75], image[0, 25:50, 55:75])
+    assert torch.all(images[1][0, 25:50, 55:75] == 0.0)
+    assert torch.equal(images[1][0, 10:30, 5:20], image[0, 10:30, 5:20])
+
+
+def test_combine_list_needs_one_original():
+    image, left, _ = _two_people()
+    cropped, cmask, box = _crop(image, left)
+    with pytest.raises(ValueError, match="one original"):
+        stitch_mod.RulZMaskStitch().stitch([image, image], [cropped], [box], combine_list=[True])

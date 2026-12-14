@@ -59,6 +59,7 @@ Together they let you edit a person (or anything masked) at full resolution and 
 | `grow_px` | Grows the mask by this many pixels before feathering, or shrinks it when negative. -128 to 128, default `0`. |
 | `resize_method` | How `edited` is resized back to the box when its size changed: `lanczos` (default), `bicubic`, `bilinear`, `area` or `nearest-exact`. |
 | `mask` (optional) | The cropped mask: the `mask` output of the crop node, or an edited version of it. Any size; it is resized to the box. |
+| `combine_list` (optional) | For crops that come as a list, such as one per person from Person Select's `each_mask`. Off (**one per item**, default): one image per crop, each with only that crop's edit. On (**one image**): every crop is pasted into the same image, one after the other. |
 
 | Output | Description |
 |---|---|
@@ -68,8 +69,11 @@ Together they let you edit a person (or anything masked) at full resolution and 
 - With `feather_px` at `0`, stitching an unedited crop gives back the original exactly.
 - **Batches:** an edit with one frame is pasted into every frame of the original, and a single original takes
   every frame of an edit. Other mismatched frame counts stop the run with an error.
-- **Lists:** with a list of masks (one person each, for example), the crop and stitch run once per item and
-  give one image per item, each with only that item's edit.
+- **Lists:** with a list of masks (one person each, for example), the crop and edit run once per item. With
+  `combine_list` off, the stitch does too, and gives one image per item, each with only that item's edit. With it
+  on, every edit is pasted into one image and `blend_mask` covers all of them. `combine_list` needs a single
+  original image. To edit everyone in a photo one at a time and put them all back:
+  **Person Select (each detected) → `each_mask` → Mask Intelligent Crop → your edit → Mask Stitch (combine_list on)**.
 - RGBA originals keep their alpha; an RGB edit is pasted into the colour channels only.
 
 ## RulZ Resize Image Advanced
@@ -165,7 +169,8 @@ grid that a VAE leaves behind. It needs no extra packages and falls back to the 
 <img alt="RulZ Person Select with the middle of three people clicked and highlighted green" src="https://raw.githubusercontent.com/speedyrulz/ComfyUI-RulZnodes/main/assets/screenshots/person_select.webp" width="420">
 
 `RulZPersonSelect`: an image loader with a clickable preview. SAM 3 finds every person in the image, the node
-tints each one, and the one you click becomes the mask.
+tints each one, and the one you click becomes the mask. In `each detected` mode it needs no click and gives one
+mask per person.
 
 Needs a ComfyUI version with built-in SAM 3 support (the **SAM3 Detect** node) and a SAM 3 or SAM 3.1
 checkpoint in `models/checkpoints`. Nothing else is installed or downloaded. Without SAM 3 support the node
@@ -179,10 +184,18 @@ still appears, and the preview and runs stop with an error that asks you to upda
 | `max_detections` | Most matches to find per prompt part. 1 to 64, default `20`. |
 | `threshold` | Detection confidence. Lower it if someone is not found. 0 to 1, default `0.5`. |
 | `device` | Where SAM 3 runs. `default` is ComfyUI's main GPU. Pick another GPU (listed by name) to click and queue images while a workflow is using the main GPU. |
+| `mode` (optional) | `clicked` (default): the people you clicked. `each detected`: everyone SAM 3 finds for `prompt`, with no clicking. Clicks are ignored in this mode. |
+| `min_area_percent` (optional) | `each detected` only: leave out matches that cover less than this share of the image, such as people far in the background. 0 to 100, default `0.5`. |
 
-**Outputs:** `image` (the first frame, for files with several), `mask` (what you clicked), `others_mask`
-(everything else that was detected, minus what you clicked), `filename` (the image's file name without folder or
-extension, e.g. `beach_photo`).
+**Outputs:** `image` (the first frame, for files with several), `mask` (what you clicked; in `each detected`,
+everyone kept), `others_mask` (everything else that was detected, minus `mask`), `filename` (the image's file
+name without folder or extension, e.g. `beach_photo`), `each_mask` (one mask per person, as a list).
+
+- `each_mask` is a list, so the nodes after it run once per person. In `clicked` mode it has one mask per clicked
+  person, in the order they were clicked. In `each detected` mode it has one per match, left to right. Pair it
+  with Mask Stitch's `combine_list` to put the edits back into one image.
+- In `each detected` mode, an image where nothing big enough is found stops the run with an error that suggests
+  lowering `threshold` or `min_area_percent`.
 
 - The selected person is tinted green, the others found blue, and the one under the pointer yellow.
 - **Click** a person to select only them. Clicking the only selected person again deselects them.

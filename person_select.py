@@ -966,6 +966,23 @@ async def detect(request):
         return web.json_response({"error": str(e)}, status=500)
 
 
+MODES = ["clicked", "each detected"]
+
+
+def _each_detected(masks, n_detected, size, min_area_percent):
+    """Indices of the detected masks covering at least min_area_percent of the
+    image, left to right (then top to bottom)."""
+    least = size[0] * size[1] * max(0.0, float(min_area_percent)) / 100.0
+    keep = [i for i in range(n_detected) if masks[i].area > 0 and masks[i].area >= least]
+    return sorted(keep, key=lambda i: (masks[i].x0, masks[i].y0, i))
+
+
+def _full(crop, size):
+    out = torch.zeros(size, dtype=torch.bool)
+    crop.paste(out)
+    return out
+
+
 class RulZPersonSelect:
     @classmethod
     def INPUT_TYPES(cls):
@@ -985,17 +1002,34 @@ class RulZPersonSelect:
                     "and queue images while the main GPU is busy.",
                 }),
             },
+            # Optional and last, so workflows saved before they existed keep their values.
+            "optional": {
+                "mode": (MODES, {
+                    "default": "clicked",
+                    "tooltip": "clicked: the people you clicked on the preview. each detected: every match of "
+                    "the prompt, no clicking needed; each_mask gives one mask per match, left to right.",
+                }),
+                "min_area_percent": ("FLOAT", {
+                    "default": 0.5, "min": 0.0, "max": 100.0, "step": 0.1,
+                    "tooltip": "each detected: leave out matches smaller than this share of the image "
+                    "(people far in the background). Ignored in clicked mode.",
+                }),
+            },
         }
 
     CATEGORY = "RulZnodes"
     # filename last, so links in workflows saved before it existed stay in place.
-    RETURN_TYPES = ("IMAGE", "MASK", "MASK", "STRING")
-    RETURN_NAMES = ("image", "mask", "others_mask", "filename")
+    # each_mask after filename for the same reason.
+    RETURN_TYPES = ("IMAGE", "MASK", "MASK", "STRING", "MASK")
+    RETURN_NAMES = ("image", "mask", "others_mask", "filename", "each_mask")
+    OUTPUT_IS_LIST = (False, False, False, False, True)
     OUTPUT_TOOLTIPS = (
         "The loaded image.",
-        "Mask of what you clicked.",
-        "Mask of everything else that was detected, minus what you clicked.",
+        "Mask of what you clicked (each detected: of everyone kept).",
+        "Mask of everything else that was detected, minus the mask output.",
         "The image's file name without folder or extension, e.g. 'beach_photo'.",
+        "One mask per person, as a list: nodes after it run once per person. Clicked: one per clicked "
+        "person, in click order. Each detected: one per match, left to right.",
     )
     FUNCTION = "select"
     DESCRIPTION = (
@@ -1003,17 +1037,31 @@ class RulZPersonSelect:
         "person plus a mask of everyone else. Shift-click selects more than one. Uses SAM 3."
     )
 
-    def select(self, image, sam3_model, prompt, max_detections, threshold, selection, device=DEFAULT_DEVICE):
-        points = _parse_points(selection)
-        if not points:
+    def select(self, image, sam3_model, prompt, max_detections, threshold, selection, device=DEFAULT_DEVICE,
+               mode="clicked", min_area_percent=0.5):
+        each = mode == "each detected"
+        points = [] if each else _parse_points(selection)
+        if not each and not points:
             raise ValueError("RulZ Person Select: nothing is selected. Click a person on the node's preview first.")
         target = _target_device(device)
         with _lock:
             result = _resolve(image, sam3_model, target, prompt, max_detections, threshold, points)
-        masks, selected = result["masks"], result["selected"]
-        if not selected:
-            raise ValueError("RulZ Person Select: the clicked point did not produce a mask. Click the person again.")
+        masks = result["masks"]
         size = (result["cached"].height, result["cached"].width)
+        if each:
+            selected = _each_detected(masks, result["n_detected"], size, min_area_percent)
+            if not selected:
+                raise ValueError(
+                    f"RulZ Person Select: no '{prompt}' found covering at least {min_area_percent}% of the image. "
+                    "Lower threshold or min_area_percent."
+                )
+            order = selected
+        else:
+            selected = result["selected"]
+            if not selected:
+                raise ValueError("RulZ Person Select: the clicked point did not produce a mask. Click the person again.")
+            # One mask per clicked person, in the order they were first clicked.
+            order = list(dict.fromkeys(i for i in result["point_labels"] if i >= 0))
         chosen = torch.zeros(size, dtype=torch.bool)
         others = torch.zeros(size, dtype=torch.bool)
         for i in selected:
@@ -1022,8 +1070,9 @@ class RulZPersonSelect:
             if i not in selected:
                 masks[i].paste(others)
         others &= ~chosen
+        each_mask = [_full(masks[i], size).float().unsqueeze(0) for i in order]
         filename = os.path.splitext(os.path.basename(_image_path(image)))[0]
-        return (result["image"](), chosen.float().unsqueeze(0), others.float().unsqueeze(0), filename)
+        return (result["image"](), chosen.float().unsqueeze(0), others.float().unsqueeze(0), filename, each_mask)
 
     @classmethod
     def IS_CHANGED(cls, image, **kwargs):
