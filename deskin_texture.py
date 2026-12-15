@@ -575,7 +575,8 @@ def _prep_mask(mask, B, h, w, device):
     return mask.clamp(0, 1)
 
 
-# Headroom over the estimate below (allocator fragmentation, cuFFT workspace).  Calibrate on a real GPU.
+# Headroom over the estimate below (allocator fragmentation, cuFFT workspace).  Measured on an RTX 4060 Ti
+# at 1024 px: 155 MiB per frame allocated, 200 reserved, for an estimate of 167.
 _MEMORY_SAFETY = 1.5
 _AUTO_PERIOD_MAX = 33.0     # auto mode finds cells up to about this size (px); its worst case for the padding
 _CPU_CHUNK_BYTES = 2 << 30  # work memory per chunk on the CPU; bigger chunks are faster (8 x 512 px: 1 frame 1.9x, 4 frames 1.25x slower than all 8)
