@@ -214,7 +214,8 @@ class _StrideMedian:
 
     def add(self, values, mask):
         sel = values[mask > 0.5]
-        self.parts.append(sel[(-self.seen) % self.step::self.step])
+        # clone: a strided slice is a view that would keep all of `sel` in VRAM
+        self.parts.append(sel[(-self.seen) % self.step::self.step].clone())
         self.seen += sel.numel()
 
     def median(self):
@@ -275,7 +276,7 @@ class _RunningStd:
         if x.numel() == self.total:
             self.whole = x.std()
             return
-        x = x.double()
+        x = x.cpu().double()                                          # not every GPU backend has float64
         self.n += x.numel()
         self.s1 += x.sum().item()
         self.s2 += (x * x).sum().item()
@@ -351,9 +352,8 @@ def _noise_field(gen, B, h, w, spans, dev, transform):
         return field, std.value()
     for a, b in spans:
         _check_interrupt()
-        part = transform(field[a:b].to(dev))
-        std.add(part)
-        field[a:b] = part.to(field.device)
+        field[a:b] = transform(field[a:b].to(dev)).to(field.device)
+        std.add(field[a:b])
     return field, std.value()
 
 
@@ -378,6 +378,9 @@ def deskin(rgb, mask=None, period_px=None, band_width=1.0, strength=1.0,
     chunk = B if not chunk else max(1, min(int(chunk), B))
     spans = [(a, min(a + chunk, B)) for a in range(0, B, chunk)]
     one = len(spans) == 1
+    src, src_mask = rgb, mask
+    if one:                                                           # upload once, not once per stage
+        src, src_mask = rgb.to(dev), None if mask is None else mask.to(dev)
 
     def each():
         for i, (a, b) in enumerate(spans):
@@ -391,7 +394,7 @@ def deskin(rgb, mask=None, period_px=None, band_width=1.0, strength=1.0,
 
     def mask_for(i, a, b):
         if mask is not None:
-            return mask[a:b].to(dev)
+            return src_mask[a:b].to(dev)
         if not auto_mask:
             return torch.ones(b - a, 1, h, w, device=dev)
         return skin.get(i).to(dev)
@@ -399,11 +402,11 @@ def deskin(rgb, mask=None, period_px=None, band_width=1.0, strength=1.0,
     coverage, dets, tot = [], [], {"selected": 0, "skin": 0.0}
 
     def scan(i, a, b):
-        x = rgb[a:b].to(dev)
+        x = src[a:b].to(dev)
         if auto_mask:
             m = auto_skin_mask(x)
             skin.add(m)
-            tot["skin"] += m.sum(dtype=torch.float64).item()
+            tot["skin"] += m.mean().item() * (b - a)
         else:
             m = mask_for(i, a, b)
         cov = m.reshape(b - a, -1).mean(1).tolist()                   # per frame: a batch mean would hide a lone masked frame
@@ -428,7 +431,7 @@ def deskin(rgb, mask=None, period_px=None, band_width=1.0, strength=1.0,
     elif not auto_mask:
         info = "whole image"
     else:
-        info = f"auto skin mask {tot['skin'] / (B * h * w) * 100:.0f}% of frame"
+        info = f"auto skin mask {tot['skin'] / B * 100:.0f}% of frame"
     if max(coverage) < 0.005:
         return rgb.clone(), torch.zeros_like(rgb), mask_used(), info + " - mask is empty, nothing done"
 
@@ -473,7 +476,7 @@ def deskin(rgb, mask=None, period_px=None, band_width=1.0, strength=1.0,
         s_grad, s_hc, s_grid = (_StrideMedian(tot["selected"]) for _ in range(3))
 
         def measure(i, a, b):
-            x = rgb[a:b].to(dev)
+            x = src[a:b].to(dev)
             m = mask_for(i, a, b)
             grad = _gradient(x.mean(dim=1)[:, None])
             s_grad.add(grad, m)
@@ -511,7 +514,7 @@ def deskin(rgb, mask=None, period_px=None, band_width=1.0, strength=1.0,
 
     def finish(i, a, b):
         nonlocal held
-        x = rgb[a:b].to(dev)
+        x = src[a:b].to(dev)
         m = mask_for(i, a, b)
         if edge_protect > 0:
             honeycomb = hcs.pop(i).to(dev)
@@ -519,7 +522,9 @@ def deskin(rgb, mask=None, period_px=None, band_width=1.0, strength=1.0,
             amp = hc_amps.pop(i)
             if med_hc > 0:
                 keep = _core_keep(amp.to(dev), med_hc, edge_protect)
-                held += (1 - keep[m > 0.5]).sum(dtype=torch.float64).item()
+                out_of = 1 - keep[m > 0.5]
+                if out_of.numel():                                    # a chunk may have no masked pixel
+                    held += out_of.mean().item() * out_of.numel()
                 honeycomb = honeycomb * keep
             honeycomb = honeycomb * edge_zone(strong, 1.5 / f0)
             grid = None
@@ -663,8 +668,9 @@ class DeSkinTexture:
     def run(self, image, detect, period_px, band_width, strength, grain, mask_mode, seed,
             auto_threshold=1.3, screen_door=1.0, edge_protect=4.0, mask=None):
         B, h, w, C = image.shape
-        rgb = image[..., :3].permute(0, 3, 1, 2).float()           # [B,3,H,W]
-        m = _prep_mask(mask, B, h, w, rgb.device) if mask is not None else None   # stays off the GPU
+        # On the CPU (with --gpu-only the image arrives on the GPU): frames wait there between stages.
+        rgb = image[..., :3].cpu().permute(0, 3, 1, 2).float()     # [B,3,H,W]
+        m = _prep_mask(mask.cpu(), B, h, w, rgb.device) if mask is not None else None   # stays off the GPU
 
         manual = detect == "manual"
         device = _DEVICE
@@ -695,11 +701,11 @@ class DeSkinTexture:
                     print("[DeskinTexture] out of GPU memory at 1 frame, running on the CPU instead")
         out, removed, m_used, info = result
 
-        out = out.permute(0, 2, 3, 1).cpu()
+        out = out.permute(0, 2, 3, 1)
         if C == 4:                                                  # keep alpha
-            out = torch.cat([out, image[..., 3:4]], dim=-1)
-        removed_vis = (removed * 8 + 0.5).clamp(0, 1).permute(0, 2, 3, 1).cpu()
-        mask_out = m_used[:, 0].cpu()
+            out = torch.cat([out, image[..., 3:4].cpu()], dim=-1)
+        removed_vis = removed.mul_(8).add_(0.5).clamp_(0, 1).permute(0, 2, 3, 1)   # in place: a big batch is gigabytes
+        mask_out = m_used[:, 0]
         print(f"[DeskinTexture] {info}")
         return (out, removed_vis, mask_out, info)
 

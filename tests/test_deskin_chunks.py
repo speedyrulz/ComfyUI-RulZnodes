@@ -386,3 +386,13 @@ def test_frame_bytes_grows_with_size_and_period():
     assert dk._frame_bytes(64, 64, 256.0) > 0
     # the padding is clamped to the frame like _reflect_pad does
     assert dk._frame_bytes(64, 64, 256.0) == dk._frame_bytes(64, 64, 1000.0)
+
+
+def test_median_samples_do_not_keep_the_whole_selection_alive():
+    """A strided slice is a view: without a copy every chunk's full selection stays in VRAM."""
+    dk = load("deskin_texture")
+    total = dk._MEDIAN_SAMPLES * 10
+    med = dk._StrideMedian(total)
+    for _ in range(2):
+        med.add(torch.rand(total // 2), torch.ones(total // 2))
+    assert sum(p.untyped_storage().nbytes() for p in med.parts) <= dk._MEDIAN_SAMPLES * 4
