@@ -64,3 +64,43 @@ def test_pillarbox_blur_chunks_match_single_frames(monkeypatch):
         singles = [mod.pad_image(frame.unsqueeze(0), *padding, "0,0,0", "pillarbox_blur") for frame in image]
         assert torch.equal(batched, torch.cat([out[0] for out in singles]))
         assert torch.equal(masks, torch.cat([out[1] for out in singles]))
+
+
+def test_flip_horizontal_is_off_by_default_and_last():
+    mod = load("resize_image_advanced")
+    optional = mod.ResizeImageV2Advanced.INPUT_TYPES()["optional"]
+    assert list(optional)[-1] == "flip_horizontal"  # saved workflows store settings by position
+    assert optional["flip_horizontal"][1]["default"] is False
+    image = torch.rand(1, 128, 128, 3)
+    assert torch.equal(_resize(image)[0], image)
+
+
+def test_flip_horizontal_mirrors_image_and_mask():
+    image, mask = torch.rand(2, 128, 128, 3), torch.rand(2, 128, 128)
+    before = image.clone()
+    result = _resize(image, mask, flip_horizontal=True)
+    assert torch.equal(result[0], image.flip(2))
+    assert torch.equal(result[3], mask.flip(2))
+    assert torch.equal(image, before), "the input image was changed in place"
+
+
+def test_flip_horizontal_is_the_same_as_flipping_the_input():
+    """Every mode and position, off-centre sizes included, so crop_position follows the mirrored image."""
+    image, mask = torch.rand(1, 40, 61, 3), torch.rand(1, 40, 61)
+    mod = load("resize_image_advanced")
+    for mode in mod.ResizeImageV2Advanced.keep_proportion_modes:
+        for position in ("center", "top", "bottom", "left", "right"):
+            for m in (mask, None):
+                args = dict(keep_proportion=mode, crop_position=position, width=48, height=48)
+                flipped = _resize(image, m, flip_horizontal=True, **args)
+                expected = _resize(image.flip(2), None if m is None else m.flip(2), **args)
+                assert torch.equal(flipped[0], expected[0]), (mode, position)
+                assert torch.equal(flipped[3], expected[3]), (mode, position)
+
+
+def test_flip_horizontal_in_chunks():
+    image = torch.rand(5, 128, 128, 3)
+    for mask in (torch.rand(1, 128, 128), torch.rand(5, 128, 128)):
+        result = _resize(image, mask, flip_horizontal=True, per_batch=2)
+        assert torch.equal(result[0], image.flip(2))
+        assert torch.equal(result[3], mask.flip(2))

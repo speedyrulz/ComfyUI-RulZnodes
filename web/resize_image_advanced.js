@@ -6,6 +6,18 @@ import { ComfyWidgets } from "../../scripts/widgets.js";
 const NODE_NAME = "ResizeImageV2Advanced";
 const WIDGET_NAME = "output_resolution";
 
+// Saved workflows store widget values by position, with the resolution text last. An input added
+// after a workflow was saved therefore loads that text as its value, and the backend reads any
+// text in a BOOLEAN as true. Put such a value back to the input's default.
+function resetMisplacedValues(node) {
+    const flip = node.widgets?.find((w) => w.name === "flip_horizontal");
+    if (flip && typeof flip.value !== "boolean") flip.value = false;
+
+    const direction = node.widgets?.find((w) => w.name === "scale_direction");
+    const choices = direction?.options?.values;
+    if (Array.isArray(choices) && !choices.includes(direction.value)) direction.value = "both";
+}
+
 function getOrCreateWidget(node) {
     let widget = node.widgets?.find((w) => w.name === WIDGET_NAME);
     if (widget) return widget;
@@ -56,6 +68,7 @@ app.registerExtension({
         const onConfigure = nodeType.prototype.onConfigure;
         nodeType.prototype.onConfigure = function (info) {
             onConfigure?.apply(this, arguments);
+            resetMisplacedValues(this);
             const widget = getOrCreateWidget(this);
             const values = info?.widgets_values;
             if (Array.isArray(values) && values.length) {

@@ -100,6 +100,7 @@ No dependency on ComfyUI-KJNodes.
 | `divisible_by` | 0 to 512, default `32`. All computed sizes are rounded to the **nearest** multiple (KJ's original rounds down), but never below one multiple. `0` or `1` turns rounding off. In the pad modes (`pad`, `pad_edge`, `pad_edge_pixel`, `pillarbox_blur`) the rounded size is the canvas: the image is fitted inside it and the rest is padding, so the output is exactly that size. |
 | `device` (optional) | `cpu` (default) or `gpu`. |
 | `scale_direction` (optional) | `both` (default) / `downscale_only` / `upscale_only`. Limits `upscale_by` and `total_megapixels` against `image_1`'s own pixel count. `downscale_only`: if the target is larger than `image_1`, the output stays at `image_1`'s pixel count instead (e.g. a 3 MP image with `total_megapixels` = 4 comes out at about 3 MP). `upscale_only`: if the target is smaller than `image_1`, the output stays at `image_1`'s pixel count (the same 3 MP image with `total_megapixels` = 2 comes out at about 3 MP; with 4 it is upscaled to 4 MP). The size is still rounded to `divisible_by`, so it can be a few pixels off `image_1`'s. No effect when `upscale_mode` is `disabled`. It sits at the bottom of the node so saved workflows keep their settings. |
+| `flip_horizontal` (optional) | Off by default. Mirrors `image_1` and its `mask` left to right. The flip comes before the crop or padding, so `crop_position` applies to the mirrored image: `left` keeps the left side of what you see in the output. `image_2` is not affected. |
 
 | Output | Description |
 |---|---|
