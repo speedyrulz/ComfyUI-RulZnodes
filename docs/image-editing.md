@@ -124,7 +124,10 @@ others) sometimes paint onto skin, and puts believable grain back so the result 
 It measures the image's frequency spectrum, finds the band of detail sizes where the fake pores stick up above
 the natural curve of a real photo, cuts only that band, and refills it with random, non-lattice texture. Larger
 shapes, shading and finer edges are untouched. A separate step (`screen_door`) notches out the exact 2 / 4 / 8 px
-grid that a VAE leaves behind. It needs no extra packages and falls back to the CPU if the GPU runs out of memory.
+grid that a VAE leaves behind. It needs no extra packages. A batch runs in groups of frames sized to the free
+GPU memory, with the same result as in one go (the detected size, the edge-protect medians and the grain levels
+are still measured over the whole batch). If a group runs out of memory the groups get smaller, and only a single
+frame that does not fit falls back to the CPU.
 
 | Input | Description |
 |---|---|
