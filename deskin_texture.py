@@ -21,12 +21,22 @@ import torch.nn.functional as F
 
 try:
     import comfy.model_management as mm
+except Exception:                       # running outside ComfyUI
+    mm = None
+try:
     _DEVICE = mm.get_torch_device()
-except Exception:                       # running outside ComfyUI (tests)
+except Exception:                       # no ComfyUI (tests)
     _DEVICE = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
 # torch.OutOfMemoryError (torch 2.5+) also covers non-CUDA backends.
 _OOM_ERROR = getattr(torch, "OutOfMemoryError", torch.cuda.OutOfMemoryError)
+
+
+def _check_interrupt():
+    """Let ComfyUI's Cancel button stop a long batch between chunks (its exception is a
+    BaseException, so nothing here may swallow it)."""
+    if mm is not None:
+        mm.throw_exception_if_processing_interrupted()
 
 
 # ----------------------------------------------------------------------------
@@ -189,30 +199,45 @@ def auto_skin_mask(rgb):
 _MEDIAN_SAMPLES = 200000
 
 
-def _masked_median(values, mask):
-    """Median of `values` where mask > 0.5, from an evenly strided subsample of at most
-    _MEDIAN_SAMPLES pixels: deterministic, and no full-size random permutation."""
-    sel = values[mask > 0.5]
-    if sel.numel() == 0:
-        return 0.0
-    if sel.numel() > _MEDIAN_SAMPLES:
-        sel = sel[::math.ceil(sel.numel() / _MEDIAN_SAMPLES)]
-    return sel.median().item()
+class _StrideMedian:
+    """Median of the values where mask > 0.5 over a whole batch fed in chunks: an evenly
+    strided subsample of at most _MEDIAN_SAMPLES of them (deterministic, and no full-size
+    random permutation).  `total` is the number of selected pixels in the whole batch;
+    taking the elements whose batch-wide index is a multiple of the stride gives the
+    same subsample whatever the chunking."""
+
+    def __init__(self, total):
+        self.total = total
+        self.step = max(1, math.ceil(total / _MEDIAN_SAMPLES))
+        self.seen = 0
+        self.parts = []
+
+    def add(self, values, mask):
+        sel = values[mask > 0.5]
+        # clone: a strided slice is a view that would keep all of `sel` in VRAM
+        self.parts.append(sel[(-self.seen) % self.step::self.step].clone())
+        self.seen += sel.numel()
+
+    def median(self):
+        if self.total == 0:
+            return 0.0
+        return torch.cat(self.parts).median().item()
 
 
-def strong_edges(lum, mask, k=8.0):
-    """[B,1,H,W] 0/1 map of strong edges, or None if the mask has no gradient to measure.
-    'Strong' = gradient > k x the median gradient inside the mask (the honeycomb's own
-    gradient is ~1/255 per px; silhouettes, hems and lips are 10-40x that)."""
+def _gradient(lum):
+    """[B,1,H,W] gradient magnitude of the lightly blurred luminance."""
     g = gaussian_blur(lum, 1.0)
     gx = torch.zeros_like(g); gy = torch.zeros_like(g)
     gx[..., :, 1:-1] = (g[..., :, 2:] - g[..., :, :-2]) * 0.5
     gy[..., 1:-1, :] = (g[..., 2:, :] - g[..., :-2, :]) * 0.5
-    grad = torch.sqrt(gx * gx + gy * gy)
-    med = _masked_median(grad, mask)
-    if med <= 0:
-        return None
-    return (grad > k * med).float()
+    return torch.sqrt(gx * gx + gy * gy)
+
+
+def _strong_edges(grad, med, k=8.0):
+    """[B,1,H,W] 0/1 map of strong edges, or None if the mask had no gradient to measure.
+    'Strong' = gradient > k x the median gradient inside the mask (the honeycomb's own
+    gradient is ~1/255 per px; silhouettes, hems and lips are 10-40x that)."""
+    return None if med <= 0 else (grad > k * med).float()
 
 
 def edge_zone(strong, radius):
@@ -225,35 +250,50 @@ def edge_zone(strong, radius):
     return (1.0 - (z / 0.02).clamp(0, 1)) ** 2                    # 0 inside the zone, 1 outside
 
 
-def amplitude_core(component, mask, factor):
-    """Soft-threshold a removed component: keep it where it is pattern-sized, drop it
-    where it is much stronger than typical (that is an edge, not pattern)."""
-    if factor <= 0:
-        return component, 0.0
-    amp = gaussian_blur(component.abs().mean(dim=1, keepdim=True), 1.0)
-    med = _masked_median(amp, mask)
-    if med <= 0:
-        return component, 0.0
-    keep = torch.exp(-(amp / (factor * med)) ** 2)
-    held = (1 - keep[mask > 0.5]).mean().item()
-    return component * keep, held
+def _amplitude(component):
+    """[B,1,H,W] local size of a removed component (what amplitude coring compares)."""
+    return gaussian_blur(component.abs().mean(dim=1, keepdim=True), 1.0)
 
 
-def regrain(filtered, removed, f0, sigma_oct, amount, seed):
-    """Add band-limited random texture + fine grain to [B,C,H,W], luminance only.
-    Amplitude is LOCAL: proportional to how much texture was removed right there,
-    so grain lands where the honeycomb was and nowhere else."""
-    if amount <= 0:
-        return filtered
-    B, C, h, w = filtered.shape
+def _core_keep(amp, med, factor):
+    """Soft-threshold weight for a removed component: 1 where it is pattern-sized, falling
+    to 0 where it is much stronger than the typical amplitude `med` (that is an edge, not
+    pattern).  Multiply the component by it."""
+    return torch.exp(-(amp / (factor * med)) ** 2)
+
+
+class _RunningStd:
+    """torch's unbiased .std() of a tensor fed in chunks.  When one chunk is the whole
+    tensor it is torch's own .std(), so the single-chunk result is unchanged."""
+
+    def __init__(self, total):
+        self.total = total
+        self.whole = None
+        self.n = 0
+        self.s1 = self.s2 = 0.0
+
+    def add(self, x):
+        if x.numel() == self.total:
+            self.whole = x.std()
+            return
+        x = x.cpu().double()                                          # not every GPU backend has float64
+        self.n += x.numel()
+        self.s1 += x.sum().item()
+        self.s2 += (x * x).sum().item()
+
+    def value(self):
+        """The std as a float32 scalar tensor, clamped like the grain normalisation needs."""
+        if self.whole is None:
+            var = (self.s2 - self.s1 * self.s1 / self.n) / max(self.n - 1, 1)
+            return torch.tensor(math.sqrt(max(var, 0.0)), dtype=torch.float32).clamp(min=1e-6)
+        return self.whole.clamp(min=1e-6)
+
+
+def _grain(filtered, removed, f0, pore, fine, amount):
+    """Add band-limited random texture + fine grain (`pore`, `fine`: unit-std noise fields)
+    to [B,C,H,W], luminance only.  Amplitude is LOCAL: proportional to how much texture
+    was removed right there, so grain lands where the honeycomb was and nowhere else."""
     local_rms = torch.sqrt(gaussian_blur(removed.mean(dim=1, keepdim=True) ** 2, 2.0 / f0).clamp(min=0))
-    gen = torch.Generator(device="cpu").manual_seed(int(seed))
-    white = torch.randn(B, 1, h, w, generator=gen).to(filtered.device)
-    band = 1.0 - band_reject_filter(h, w, f0, sigma_oct, 1.0, filtered.device)
-    pore = torch.fft.irfft2(torch.fft.rfft2(white) * band, s=(h, w))
-    pore = pore / pore.std().clamp(min=1e-6)
-    fine = gaussian_blur(torch.randn(B, 1, h, w, generator=gen).to(filtered.device), 0.5)
-    fine = fine / fine.std().clamp(min=1e-6)
     noise = (0.8 * pore + 0.6 * fine) * local_rms * amount
     tone = filtered.mean(dim=1, keepdim=True).clamp(0, 1)             # more grain in mid-tones
     noise = noise * (0.6 + 0.8 * (1 - (tone - 0.5).abs() * 2))
@@ -263,49 +303,149 @@ def regrain(filtered, removed, f0, sigma_oct, amount, seed):
 # ----------------------------------------------------------------------------
 # one-call pipeline
 # ----------------------------------------------------------------------------
+class _Parked:
+    """Per-chunk tensors kept between stages.  With one chunk they stay on the work device;
+    with several they wait on `home` (the CPU, in the node), so the work device only ever
+    holds one chunk's tensors."""
+
+    def __init__(self, one_chunk, home):
+        self.one_chunk = one_chunk
+        self.home = home
+        self.parts = []
+
+    def add(self, x):
+        self.parts.append(x if self.one_chunk else x.to(self.home))
+
+    def get(self, i):
+        return self.parts[i]
+
+    def pop(self, i):
+        """Hand over chunk i and forget it, so its memory can go as soon as the caller is done."""
+        x, self.parts[i] = self.parts[i], None
+        return x
+
+    def joined(self, home):
+        """All chunks as one batch tensor on `home`, freeing each chunk as it is copied."""
+        parts = self.parts
+        if len(parts) == 1:
+            return parts[0].to(home)
+        out = torch.empty((sum(p.shape[0] for p in parts),) + tuple(parts[0].shape[1:]),
+                          dtype=parts[0].dtype, device=home)
+        a = 0
+        for i, p in enumerate(parts):
+            out[a:a + p.shape[0]] = p
+            a += p.shape[0]
+            parts[i] = p = None
+        return out
+
+
+def _noise_field(gen, B, h, w, spans, dev, transform):
+    """`transform` applied to a [B,1,h,w] normal draw from the CPU generator `gen`, a chunk
+    at a time.  The draw is always the whole batch (the same numbers whatever the chunking)
+    and, with several chunks, is overwritten in place with the result.  Returns
+    (field, its std over the whole batch, as a scalar tensor)."""
+    field = torch.randn(B, 1, h, w, generator=gen)
+    std = _RunningStd(field.numel())
+    if len(spans) == 1:
+        field = transform(field.to(dev))
+        std.add(field)
+        return field, std.value()
+    for a, b in spans:
+        _check_interrupt()
+        field[a:b] = transform(field[a:b].to(dev)).to(field.device)
+        std.add(field[a:b])
+    return field, std.value()
+
+
 def deskin(rgb, mask=None, period_px=None, band_width=1.0, strength=1.0,
            grain=0.5, seed=0, mask_mode="auto_skin", auto_threshold=1.3, edge_protect=4.0,
-           screen_door=1.0):
+           screen_door=1.0, device=None, chunk=None):
     """
     rgb:  [B,3,H,W] float 0..1 (any device)
     mask: [B,1,H,W] float 0..1 or None (overrides mask_mode when given)
     auto_threshold: auto mode applies only if the bump is >= this many times the
                     natural level inside the mask; otherwise passes through.
-    Returns (out [B,3,H,W], removed [B,3,H,W], mask_used [B,1,H,W], info str)
+    device: where the work happens (default: rgb's device); rgb and mask may stay elsewhere.
+    chunk:  frames on `device` at a time (default: all).  The result is the same as in one
+            go: everything measured over the batch (detected band, medians, std, means)
+            is still measured over the whole batch, in stages over the chunks.  With
+            several chunks the per-frame data between stages waits on rgb's device.
+    Returns (out [B,3,H,W], removed [B,3,H,W], mask_used [B,1,H,W], info str), on rgb's device.
     """
     B, C, h, w = rgb.shape
-    lum = rgb.mean(dim=1)                                             # [B,H,W]
+    home = rgb.device
+    dev = home if device is None else torch.device(device)
+    chunk = B if not chunk else max(1, min(int(chunk), B))
+    spans = [(a, min(a + chunk, B)) for a in range(0, B, chunk)]
+    one = len(spans) == 1
+    src, src_mask = rgb, mask
+    if one:                                                           # upload once, not once per stage
+        src, src_mask = rgb.to(dev), None if mask is None else mask.to(dev)
+
+    def each():
+        for i, (a, b) in enumerate(spans):
+            _check_interrupt()                                        # Cancel works between chunks
+            yield i, a, b
 
     # 1. mask (first, because detection is measured inside it) ---------------
+    # Only the auto skin mask is worth keeping between stages; the others are rebuilt.
+    auto_mask = mask is None and mask_mode != "whole_image"
+    skin = _Parked(one, home)
+
+    def mask_for(i, a, b):
+        if mask is not None:
+            return src_mask[a:b].to(dev)
+        if not auto_mask:
+            return torch.ones(b - a, 1, h, w, device=dev)
+        return skin.get(i).to(dev)
+
+    coverage, dets, tot = [], [], {"selected": 0, "skin": 0.0}
+
+    def scan(i, a, b):
+        x = src[a:b].to(dev)
+        if auto_mask:
+            m = auto_skin_mask(x)
+            skin.add(m)
+            tot["skin"] += m.mean().item() * (b - a)
+        else:
+            m = mask_for(i, a, b)
+        cov = m.reshape(b - a, -1).mean(1).tolist()                   # per frame: a batch mean would hide a lone masked frame
+        coverage.extend(cov)
+        tot["selected"] += (m > 0.5).sum().item()
+        if not period_px:
+            # Frames with an empty mask have a flat spectrum (ratio 1.0) and would
+            # pull the median to "no pattern"; detect on the masked frames only.
+            lum = x.mean(dim=1)                                       # [b-a,H,W]
+            dets.extend(detect_band(lum[j] * 255, m[j, 0]) for j in range(b - a) if cov[j] >= 0.005)
+
+    for i, a, b in each():
+        scan(i, a, b)
+
+    def mask_used():
+        if mask is not None:
+            return mask.to(home)
+        return skin.joined(home) if auto_mask else torch.ones(B, 1, h, w, device=home)
+
     if mask is not None:
-        m = mask
         info = "input mask"
-    elif mask_mode == "whole_image":
-        m = torch.ones(B, 1, h, w, device=rgb.device)
+    elif not auto_mask:
         info = "whole image"
     else:
-        m = auto_skin_mask(rgb)
-        info = f"auto skin mask {m.mean().item()*100:.0f}% of frame"
-    # Coverage per frame: in a long batch with few masked frames the batch mean is tiny.
-    coverage = m.reshape(B, -1).mean(1).tolist()
+        info = f"auto skin mask {tot['skin'] / B * 100:.0f}% of frame"
     if max(coverage) < 0.005:
-        return rgb.clone(), torch.zeros_like(rgb), m, info + " - mask is empty, nothing done"
+        return rgb.clone(), torch.zeros_like(rgb), mask_used(), info + " - mask is empty, nothing done"
 
     # 2. band -----------------------------------------------------------------
     if period_px:
         f0, sigma = 1.0 / float(period_px), 0.5
         info += f" | manual cell size {period_px:.1f}px"
     else:
-        # Frames with an empty mask have a flat spectrum (ratio 1.0) and would
-        # pull the median to "no pattern"; detect on the masked frames only.
-        # (The check above guarantees at least one.)
-        idx = [i for i in range(B) if coverage[i] >= 0.005]
-        dets = [detect_band(lum[i] * 255, m[i, 0]) for i in idx]
+        # (The check above guarantees at least one detection.)
         f0 = float(np.median([d[0] for d in dets]))
         sigma = float(np.median([d[1] for d in dets]))
         ratio = math.exp(float(np.median([d[2] for d in dets])))
         if ratio < auto_threshold:
-            return (rgb.clone(), torch.zeros_like(rgb), m,
+            return (rgb.clone(), torch.zeros_like(rgb), mask_used(),
                     info + f" | auto: strongest bump is {1/f0:.1f}px at only {ratio:.2f}x natural "
                            f"(threshold {auto_threshold:.2f}) - passed through. Lower auto_threshold, "
                            f"or use manual with period_px={1/f0:.1f}")
@@ -314,9 +454,10 @@ def deskin(rgb, mask=None, period_px=None, band_width=1.0, strength=1.0,
     sigma = max(sigma * band_width, 0.1)
 
     # 3. filter: each artefact is isolated as its own "removed" component -----
-    lum4 = lum[:, None]
-    honeycomb = rgb - band_reject(rgb, f0, sigma, strength)
-    grid = rgb - apply_grid_notch(rgb, screen_door) if screen_door > 0 else None
+    def components(x):
+        honeycomb = x - band_reject(x, f0, sigma, strength)
+        grid = x - apply_grid_notch(x, screen_door) if screen_door > 0 else None
+        return honeycomb, grid
 
     # 3b. edge protection, two layers, applied to each component separately:
     #   (a) amplitude coring - the pattern is a few /255, real edges are tens of
@@ -327,26 +468,94 @@ def deskin(rgb, mask=None, period_px=None, band_width=1.0, strength=1.0,
     #       distance of a silhouette / hem / lip the filter is simply not applied.
     #       The band-reject's extent is ~1.5 cells; the razor-thin grid notches
     #       ring for ~20 px.
+    # Both need a median over the whole batch, so a first pass over the chunks measures
+    # (and parks the components) and the last pass applies them.
+    hcs, grids, grads, hc_amps, grid_amps = (_Parked(one, home) for _ in range(5))
+    med_grad = med_hc = med_grid = 0.0
     if edge_protect > 0:
-        strong = strong_edges(lum4, m, k=2 * edge_protect)       # shared by both zones
-        honeycomb, held = amplitude_core(honeycomb, m, edge_protect)
-        honeycomb = honeycomb * edge_zone(strong, 1.5 / f0)
-        info += f" | edge-protect {edge_protect:.1f}x ({held*100:.0f}% of mask held back)"
-        if grid is not None:
-            grid, _ = amplitude_core(grid, m, edge_protect)
-            grid = grid * edge_zone(strong, 20.0)
-    removed = honeycomb if grid is None else honeycomb + grid
-    if grid is not None:
-        info += f" | screen-door {screen_door:.2f}"
-    filtered = rgb - removed
+        s_grad, s_hc, s_grid = (_StrideMedian(tot["selected"]) for _ in range(3))
+
+        def measure(i, a, b):
+            x = src[a:b].to(dev)
+            m = mask_for(i, a, b)
+            grad = _gradient(x.mean(dim=1)[:, None])
+            s_grad.add(grad, m)
+            grads.add(grad)
+            honeycomb, grid = components(x)
+            amp = _amplitude(honeycomb)
+            s_hc.add(amp, m)
+            hc_amps.add(amp)
+            hcs.add(honeycomb)
+            if grid is not None:
+                amp = _amplitude(grid)
+                s_grid.add(amp, m)
+                grid_amps.add(amp)
+                grids.add(grid)
+
+        for i, a, b in each():
+            measure(i, a, b)
+        med_grad, med_hc = s_grad.median(), s_hc.median()
+        if screen_door > 0:
+            med_grid = s_grid.median()
 
     # 4. grain ----------------------------------------------------------------
-    removed_rms = math.sqrt(((removed.mean(dim=1, keepdim=True) ** 2) * m).sum().item() / max(m.sum().item(), 1))
-    filtered = regrain(filtered, removed, f0, sigma, grain, seed)
-    info += f" | removed RMS {removed_rms*255:.2f}/255, grain {grain:.2f}"
+    # The noise fields are drawn whole and normalised over the whole batch.
+    if grain > 0:
+        gen = torch.Generator(device="cpu").manual_seed(int(seed))
+        band = 1.0 - band_reject_filter(h, w, f0, sigma, 1.0, dev)
+        pore, pore_std = _noise_field(gen, B, h, w, spans, dev,
+                                      lambda wn: torch.fft.irfft2(torch.fft.rfft2(wn) * band, s=(h, w)))
+        del band
+        fine, fine_std = _noise_field(gen, B, h, w, spans, dev, lambda f: gaussian_blur(f, 0.5))
 
-    out = (rgb * (1 - m) + filtered * m).clamp(0, 1)
-    return out, removed * m, m, info
+    outs, removeds = _Parked(one, home), _Parked(one, home)
+    held = 0.0
+    tot.update(rms=0.0, area=0.0)
+
+    def finish(i, a, b):
+        nonlocal held
+        x = src[a:b].to(dev)
+        m = mask_for(i, a, b)
+        if edge_protect > 0:
+            honeycomb = hcs.pop(i).to(dev)
+            strong = _strong_edges(grads.pop(i).to(dev), med_grad, k=2 * edge_protect)  # shared by both zones
+            amp = hc_amps.pop(i)
+            if med_hc > 0:
+                keep = _core_keep(amp.to(dev), med_hc, edge_protect)
+                out_of = 1 - keep[m > 0.5]
+                if out_of.numel():                                    # a chunk may have no masked pixel
+                    held += out_of.mean().item() * out_of.numel()
+                honeycomb = honeycomb * keep
+            honeycomb = honeycomb * edge_zone(strong, 1.5 / f0)
+            grid = None
+            if screen_door > 0:
+                grid = grids.pop(i).to(dev)
+                amp = grid_amps.pop(i)
+                if med_grid > 0:
+                    grid = grid * _core_keep(amp.to(dev), med_grid, edge_protect)
+                grid = grid * edge_zone(strong, 20.0)
+        else:
+            honeycomb, grid = components(x)
+        removed = honeycomb if grid is None else honeycomb + grid
+        filtered = x - removed
+        tot["rms"] += ((removed.mean(dim=1, keepdim=True) ** 2) * m).sum().item()
+        tot["area"] += m.sum().item()
+        if grain > 0:
+            filtered = _grain(filtered, removed, f0,
+                              pore[a:b].to(dev) / pore_std.to(dev), fine[a:b].to(dev) / fine_std.to(dev), grain)
+        outs.add((x * (1 - m) + filtered * m).clamp(0, 1))
+        removeds.add(removed * m)
+
+    for i, a, b in each():
+        finish(i, a, b)
+
+    if edge_protect > 0:
+        info += f" | edge-protect {edge_protect:.1f}x ({(held / tot['selected'] if med_hc > 0 else 0.0)*100:.0f}% of mask held back)"
+    if screen_door > 0:
+        info += f" | screen-door {screen_door:.2f}"
+    removed_rms = math.sqrt(tot["rms"] / max(tot["area"], 1))
+    info += f" | removed RMS {removed_rms*255:.2f}/255, grain {grain:.2f}"
+    return outs.joined(home), removeds.joined(home), mask_used(), info
 
 
 # ----------------------------------------------------------------------------
@@ -364,6 +573,49 @@ def _prep_mask(mask, B, h, w, device):
     if mask.shape[0] != B:
         mask = mask[torch.arange(B, device=device) % mask.shape[0]]
     return mask.clamp(0, 1)
+
+
+# Headroom over the estimate below (allocator fragmentation, cuFFT workspace).  Measured on an RTX 4060 Ti
+# at 1024 px: 155 MiB per frame allocated, 200 reserved, for an estimate of 167.
+_MEMORY_SAFETY = 1.5
+_AUTO_PERIOD_MAX = 33.0     # auto mode finds cells up to about this size (px); its worst case for the padding
+_CPU_CHUNK_BYTES = 2 << 30  # work memory per chunk on the CPU; bigger chunks are faster (8 x 512 px: 1 frame 1.9x, 4 frames 1.25x slower than all 8)
+
+
+def _frame_bytes(h, w, period_px):
+    """Estimated peak device bytes deskin() needs per frame: the worst of its stages, in
+    float32 values (4 bytes) per frame.  The 3-channel FFT filters dominate: the reflect-padded
+    input, its complex spectrum (same size), the spectrum times the filter, and the result are
+    all alive at once (12 x the padded pixel count), plus the filter's own maps and a copy in
+    the inverse transform (4 more; the 16 fits what a CPU run measured at period_px 256).
+    band_reject pads by max(32, 8 x period), so a huge period_px costs a lot; the grid notch
+    pads by 32.  Around them live the frame, its mask, gradient, removed component and
+    amplitude maps."""
+    n = h * w
+
+    def padded(pad):
+        pad = max(0, min(pad, h - 1, w - 1))
+        return (h + 2 * pad) * (w + 2 * pad)
+
+    band = 5 * n + 16 * padded(max(32, int(8 * period_px)))
+    grid = 9 * n + 16 * padded(32)
+    return 4 * max(band, grid, 32 * n)          # 32n: the last stage (filtered, noise, outputs ...)
+
+
+def _first_chunk(device, B, h, w, period_px):
+    """Frames per chunk to start with: as many as the free memory holds, never more than
+    the batch (on the CPU also within _CPU_CHUNK_BYTES).  Falls back to that cap when the
+    memory manager cannot say."""
+    cpu = device.type == "cpu"
+    need = int(_frame_bytes(h, w, period_px) * _MEMORY_SAFETY)
+    cap = max(1, min(B, _CPU_CHUNK_BYTES // need)) if cpu else B
+    try:
+        if not cpu:
+            mm.free_memory(need, device)        # room for one frame only: don't unload models just to batch more
+        free = mm.get_free_memory(device)
+    except Exception:                           # no ComfyUI, or an older API
+        return cap
+    return max(1, min(cap, int(free // need)))
 
 
 class DeSkinTexture:
@@ -417,37 +669,44 @@ class DeSkinTexture:
     def run(self, image, detect, period_px, band_width, strength, grain, mask_mode, seed,
             auto_threshold=1.3, screen_door=1.0, edge_protect=4.0, mask=None):
         B, h, w, C = image.shape
-        rgb = image[..., :3].permute(0, 3, 1, 2).float()           # [B,3,H,W]
-        m = _prep_mask(mask, B, h, w, _DEVICE) if mask is not None else None
+        # On the CPU (with --gpu-only the image arrives on the GPU): frames wait there between stages.
+        rgb = image[..., :3].cpu().permute(0, 3, 1, 2).float()     # [B,3,H,W]
+        m = _prep_mask(mask.cpu(), B, h, w, rgb.device) if mask is not None else None   # stays off the GPU
 
-        def _go(device):
-            out, removed, m_used, info = deskin(
-                rgb.to(device), None if m is None else m.to(device),
-                period_px=period_px if detect == "manual" else None,
-                band_width=band_width, strength=strength, grain=grain,
-                seed=seed, mask_mode=mask_mode, auto_threshold=auto_threshold,
-                edge_protect=edge_protect, screen_door=screen_door)
-            return out, removed, m_used, info
-
+        manual = detect == "manual"
+        device = _DEVICE
+        chunk = _first_chunk(device, B, h, w, period_px if manual else _AUTO_PERIOD_MAX)
         result = None
-        try:
-            result = _go(_DEVICE)
-        except _OOM_ERROR:
-            pass
-        if result is None:
-            # Retry outside the except block: inside it, the traceback still holds the
-            # failed attempt's GPU tensors and empty_cache() could not free them.
-            if torch.cuda.is_available():
-                torch.cuda.empty_cache()
-            print("[DeskinTexture] out of GPU memory, running on the CPU instead")
-            result = _go(torch.device("cpu"))
+        while result is None:
+            try:
+                result = deskin(
+                    rgb, m, period_px=period_px if manual else None,
+                    band_width=band_width, strength=strength, grain=grain,
+                    seed=seed, mask_mode=mask_mode, auto_threshold=auto_threshold,
+                    edge_protect=edge_protect, screen_door=screen_door,
+                    device=device, chunk=chunk)
+            except _OOM_ERROR:
+                if device.type == "cpu" and chunk <= 1:
+                    raise                                           # nothing smaller left to try
+            if result is None:
+                # Retry outside the except block: inside it, the traceback still holds the
+                # failed attempt's GPU tensors and empty_cache() could not free them.
+                if torch.cuda.is_available():
+                    torch.cuda.empty_cache()
+                if chunk > 1:
+                    chunk //= 2
+                    print(f"[DeskinTexture] out of memory, using {chunk} frame(s) at a time")
+                else:
+                    device = torch.device("cpu")
+                    chunk = _first_chunk(device, B, h, w, period_px if manual else _AUTO_PERIOD_MAX)
+                    print("[DeskinTexture] out of GPU memory at 1 frame, running on the CPU instead")
         out, removed, m_used, info = result
 
-        out = out.permute(0, 2, 3, 1).cpu()
+        out = out.permute(0, 2, 3, 1)
         if C == 4:                                                  # keep alpha
-            out = torch.cat([out, image[..., 3:4]], dim=-1)
-        removed_vis = (removed * 8 + 0.5).clamp(0, 1).permute(0, 2, 3, 1).cpu()
-        mask_out = m_used[:, 0].cpu()
+            out = torch.cat([out, image[..., 3:4].cpu()], dim=-1)
+        removed_vis = removed.mul_(8).add_(0.5).clamp_(0, 1).permute(0, 2, 3, 1)   # in place: a big batch is gigabytes
+        mask_out = m_used[:, 0]
         print(f"[DeskinTexture] {info}")
         return (out, removed_vis, mask_out, info)
 
