@@ -16,6 +16,8 @@ a few additions:
                         upscale_by and total_megapixels so the output is never
                         larger (downscale_only) or never smaller (upscale_only)
                         than image_1's pixel count.
+  * flip_horizontal   - mirrors image_1 (and its mask) left to right before it
+                        is cropped, resized or padded.
   * output resolution - reported back to the node UI after execution.
   * defaults          - upscale_method = lanczos, keep_proportion = crop.
 
@@ -232,6 +234,8 @@ class ResizeImageV2Advanced:
                 "mask": ("MASK",),
                 "device": (["cpu", "gpu"],),
                 "scale_direction": (s.scale_directions, {"default": "both", "tooltip": "Limits upscale_by and total_megapixels against image_1's own pixel count.\nboth: scale up or down freely.\ndownscale_only: never larger than image_1; a smaller target is kept, a larger one stays at image_1's pixel count.\nupscale_only: never smaller than image_1; a larger target is kept, a smaller one stays at image_1's pixel count.\nThe result is still rounded to divisible_by."}),
+                # Keep new inputs last: saved workflows store the settings by position.
+                "flip_horizontal": ("BOOLEAN", {"default": False, "tooltip": "Mirror image_1 and its mask left to right. This happens before the crop or padding, so crop_position applies to the mirrored image."}),
             },
             "hidden": {
                 "unique_id": "UNIQUE_ID",
@@ -248,6 +252,7 @@ Size can be taken from image_1 or image_2 (use_input_size), multiplied
 (upscale_by) or fitted to a total pixel count (total_megapixels).
 scale_direction can limit those two to downscaling only or upscaling
 only, relative to image_1's size.
+flip_horizontal mirrors the image and its mask left to right.
 All target sizes are rounded to the nearest multiple of divisible_by.
 The resulting output resolution is shown on the node.
 """
@@ -302,7 +307,7 @@ The resulting output resolution is shown on the node.
     # ------------------------------------------------------------------
     def resize(self, image_1, use_input_size, width, height, upscale_mode, upscale_by, total_megapixels,
                keep_proportion, upscale_method, divisible_by, pad_color, crop_position, unique_id,
-               device="cpu", image_2=None, mask=None, scale_direction="both", per_batch=64):
+               device="cpu", image_2=None, mask=None, scale_direction="both", flip_horizontal=False, per_batch=64):
         image = image_1
         B, H, W, C = image.shape
         if mask is not None:
@@ -416,6 +421,12 @@ The resulting output resolution is shown on the node.
         def _process_subbatch(in_image, in_mask, pad_left, pad_right, pad_top, pad_bottom):
             out_image = in_image if in_image.device == device else in_image.to(device)
             out_mask = None if in_mask is None else (in_mask if in_mask.device == device else in_mask.to(device))
+
+            if flip_horizontal:
+                # Before the crop and padding, so crop_position means the same side as in the output.
+                out_image = out_image.flip(-2)
+                if out_mask is not None:
+                    out_mask = out_mask.flip(-1)
 
             if keep_proportion == "crop":
                 old_height = out_image.shape[-3]
