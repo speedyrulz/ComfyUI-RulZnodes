@@ -80,6 +80,61 @@ cd <BRANCH_DIR>
 
 Pass: no failures.
 
+## Round 2 (after the round 1 results in `.audit/local-results.md`)
+
+Round 1 passed everything except time on T1 `manual_one_chunk` (+6.5 %, limit +5 %);
+`manual_noedge` was borderline (+3.3 %). The cause for `manual_one_chunk` was F2: with one chunk
+the two amplitude maps were computed twice (once to measure, once to core). That is now fixed
+(commit after `01d3359`, `deskin_texture.py`): with one chunk the coring is applied as soon as the
+first pass ends, so the maps are computed once and dropped before the grain stage. Several chunks
+still compute them again (that path was 3 % faster in round 1). On the CPU the output is still
+bit-identical to the base in 24 setting x chunking cases, peak live memory went down a little
+further (23.7 -> 22.8 float planes per frame with edge protection), and the branch is 6-13 %
+faster than the base. A new test checks that one chunk computes each map once.
+
+Round 1's timings swung by up to +-25 % between rounds because base and branch ran in separate
+processes minutes apart. Round 2 uses a new `bench` command that loads both checkouts in one
+process and times them back to back, swapping the order every round.
+
+Only DeskinTexture changed, so T2 and T3 are not repeated. CI runs the unit tests (T4) on the PR.
+
+### Setup for round 2
+
+- Base is now `main` at `aa7b7d8` (1.28.6), e.g. `git worktree add <BASE_DIR> aa7b7d8`
+  (the round 1 base at `b0ee187` also works: DeskinTexture differs from it only in a tooltip).
+- Branch: pull `audit/vram-memory` into `<BRANCH_DIR>`.
+- As in round 1: limit the run to the 4060 Ti with `CUDA_VISIBLE_DEVICES`, and if you can, keep
+  other jobs off that GPU while it runs.
+
+### T5. DeskinTexture timing, interleaved
+
+```
+<COMFY_PY> <BRANCH_DIR>/.audit/gpu_check.py bench --base <BASE_DIR> --branch <BRANCH_DIR> --rounds 15 --batch 8 --size 1024
+```
+
+Expected time: about 2 minutes. It prints one line per case and then `ALL IDENTICAL`.
+
+Pass: `ALL IDENTICAL`; peak VRAM lower in all four cases (round 1: -16 to -26 %; one-chunk cases
+should now be at or below round 1's branch numbers); "median per-round change" at or below +5 %
+in every case. If one case is over +5 %, run the command once more and report both runs.
+
+Add the round 2 results to the end of `.audit/local-results.md` under `## Round 2`:
+
+```
+## Round 2
+
+PC: (as round 1, or what changed) | base <BASE_DIR> at <commit>, branch at <commit>
+
+| Case | Result | Peak VRAM base -> branch | Time base -> branch | Median per-round change |
+| --- | --- | --- | --- | --- |
+| auto_one_chunk | | | | |
+| manual_one_chunk | | | | |
+| manual_chunk2 | | | | |
+| manual_noedge | | | | |
+
+Steps that were wrong or unclear, and what was done instead:
+```
+
 ## How this audit finishes (shipping rule)
 
 When the fixes are done and checked, a PR is opened from `audit/vram-memory` into `main`. Because
@@ -120,10 +175,10 @@ Log excerpts for failures:
 ```
 Local GPU test run for speedyrulz/ComfyUI-RulZnodes, branch audit/vram-memory.
 Find the local checkout of speedyrulz/ComfyUI-RulZnodes on this PC (Windows or WSL). If there is none, ask me before cloning it. Fetch and check out audit/vram-memory; if that checkout has uncommitted work, stop and ask me first.
-Read .audit/local-tests.md. A cloud session with no GPU or Windows wrote it.
+Read .audit/local-tests.md. A cloud session with no GPU or Windows wrote it. Run only the newest round that has no results yet in .audit/local-results.md.
 Before running anything, tell me which GPU each test will use and roughly how long it takes, and wait for my OK.
 Run the tests as written. Do not change the code; if a step is wrong or unclear, note it and do the closest sensible thing.
-Write .audit/local-results.md from the template at the end of .audit/local-tests.md: for each test, pass or fail, the numbers, short log excerpts for failures, and this PC's setup (GPU, driver, CUDA, Python, torch and other key versions).
+Write .audit/local-results.md from the template at the end of .audit/local-tests.md (for a later round, add that round's section to the end of the file instead, from the round's own template): for each test, pass or fail, the numbers, short log excerpts for failures, and this PC's setup (GPU, driver, CUDA, Python, torch and other key versions).
 Commit only .audit/local-results.md and push it to audit/vram-memory.
 Then show me the hand-back prompt from the end of the test document, filled in, ready to paste into the cloud session.
 ```
