@@ -188,7 +188,7 @@ class RulZSaveImage:
                 }),
                 "on_exists": (ON_EXISTS, {
                     "default": "add number",
-                    "tooltip": "add number: name (1).png, name (2).png, ... overwrite: replace the file (and its caption).",
+                    "tooltip": "add number: name (1).png, name (2).png, ... overwrite: replace the file (and its caption). With overwrite and a caption, an old caption of the same name with the other extension is deleted.",
                 }),
             },
             "optional": {
@@ -222,6 +222,14 @@ class RulZSaveImage:
              caption_extension=".txt", prompt=None, extra_pnginfo=None):
         if format not in EXTENSIONS:
             raise ValueError(f"Save Image: unknown format '{format}'.")
+        shape = tuple(getattr(images, "shape", ()))
+        if len(shape) != 4 or shape[1] < 1 or shape[2] < 1 or shape[3] < 1:
+            raise ValueError(
+                "Save Image: expected images shaped [batch, height, width, channels] with at least 1 channel, "
+                f"got {shape}")
+        if shape[0] == 0:
+            print("[RulZ Save Image] no images to save")
+            return {"ui": {"images": []}, "result": ("",)}
         folder, rel_folder = output_folder(subfolder)
         os.makedirs(folder, exist_ok=True)
         ext = EXTENSIONS[format]
@@ -239,12 +247,28 @@ class RulZSaveImage:
             stem = base if count == 1 else f"{base}_{i + 1:0{width}d}"
             stem = _free_stem(folder, stem, ext, caption_ext, overwrite)
             name = stem + ext
-            note = _save(_to_pil(images[i]), os.path.join(folder, name), format, quality, metadata)
+            try:
+                note = _save(_to_pil(images[i]), os.path.join(folder, name), format, quality, metadata)
+            except OSError as e:
+                raise OSError(f"Save Image: cannot write '{name}': {e}") from e
             if note:
                 notes.append(f"{name}: {note}")
             if text:
-                with open(os.path.join(folder, stem + caption_ext), "w", encoding="utf-8", newline="\n") as f:
-                    f.write(text + "\n")
+                try:
+                    with open(os.path.join(folder, stem + caption_ext), "w", encoding="utf-8", newline="\n") as f:
+                        f.write(text + "\n")
+                except OSError as e:
+                    raise OSError(f"Save Image: cannot write '{stem + caption_ext}': {e}") from e
+            if overwrite and text:
+                # An old caption with the other extension next to the overwritten image would no longer match it.
+                # Without a caption nothing is deleted: a .txt next to the image may be the user's own.
+                for old_ext in CAPTION_EXTENSIONS:
+                    old = os.path.join(folder, stem + old_ext)
+                    if old_ext != caption_ext and os.path.isfile(old):
+                        try:
+                            os.remove(old)
+                        except OSError as e:
+                            print(f"[RulZ Save Image] could not remove old caption '{stem + old_ext}': {e}")
             results.append({"filename": name, "subfolder": rel_folder, "type": "output"})
             paths.append(f"{rel_folder}/{name}" if rel_folder else name)
 

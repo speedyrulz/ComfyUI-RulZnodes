@@ -31,6 +31,7 @@ clamped to the image bounds.
                         every frame in the batch is cropped to the same size
 """
 
+import logging
 import math
 
 import torch
@@ -318,6 +319,9 @@ class MaskIntelligentCrop:
         if image is not None:
             height, width = int(image.shape[1]), int(image.shape[2])
             mask = mask.to(image.device)
+            if image.shape[0] > 1 and 1 < mask.shape[0] != image.shape[0]:
+                # Same rule as Resize Image Advanced: a shorter mask batch cycles over the images, a longer one is cut to them.
+                mask = mask[torch.arange(image.shape[0], device=mask.device) % mask.shape[0]]
         else:
             height, width = int(mask.shape[1]), int(mask.shape[2])
 
@@ -331,6 +335,7 @@ class MaskIntelligentCrop:
         mask = resized
         if box is None:
             # Empty mask: return the inputs at full size.
+            logging.warning("RulZ Mask Intelligent Crop: the mask is empty (or below mask_threshold), returning the full frame")
             return (image, mask, make_crop_box(0, 0, width, height, width, height))
 
         x0, y0, x1, y1 = box

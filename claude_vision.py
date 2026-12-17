@@ -337,8 +337,12 @@ def ask_claude(client, model, level, system_prompt, prompt, images, max_tokens):
     except anthropic.APIStatusError as e:
         raise RuntimeError(f"Claude returned an error for {model} (HTTP {getattr(e, 'status_code', '?')}): "
                            f"{getattr(e, 'message', e)}") from e
+    except anthropic.APITimeoutError as e:  # a subclass of APIConnectionError: checked first
+        raise RuntimeError(f"Claude request for {model} timed out. Try again, or lower max_tokens or the thinking level.") from e
     except anthropic.APIConnectionError as e:
         raise RuntimeError(f"Could not reach the Claude API for {model}. Check the network connection.") from e
+    except anthropic.APIError as e:
+        raise RuntimeError(f"Claude request for {model} failed ({type(e).__name__}): {e}") from e
 
     stop = getattr(final, "stop_reason", None)
     if stop == "refusal":
@@ -348,7 +352,11 @@ def ask_claude(client, model, level, system_prompt, prompt, images, max_tokens):
         raise RuntimeError(f"Claude declined this request ({model}): category {category}: {explanation}")
     if stop == "max_tokens":
         notes.append("cut off at max_tokens")
+    elif stop is not None and stop not in ("end_turn", "stop_sequence", "tool_use"):
+        notes.append(f"stopped early: {stop}")
     text, thoughts = _blocks(final)
+    if not text.strip() and stop != "max_tokens":
+        notes.append("the model returned no text")
     return text, thoughts, _status_line(model, final, effort or level, notes)
 
 

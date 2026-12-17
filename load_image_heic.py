@@ -20,12 +20,15 @@ if HEIF_AVAILABLE:
 def _list_images():
     exts = image_utils.image_extensions()
     input_dir = folder_paths.get_input_directory()
-    with os.scandir(input_dir) as entries:
-        files = [
-            e.name
-            for e in entries
-            if os.path.splitext(e.name)[1].lower() in exts and e.is_file()
-        ]
+    try:
+        with os.scandir(input_dir) as entries:
+            files = [
+                e.name
+                for e in entries
+                if os.path.splitext(e.name)[1].lower() in exts and e.is_file()
+            ]
+    except OSError:  # no input folder yet: an empty list keeps the node registering
+        return []
     return sorted(files)
 
 
