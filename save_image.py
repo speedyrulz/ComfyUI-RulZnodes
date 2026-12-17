@@ -43,9 +43,16 @@ def _metadata_disabled():
     return bool(getattr(_comfy_args, "disable_metadata", False))
 
 
+# Names Windows keeps for devices, with or without an extension: "CON.png" opens the console.
+_RESERVED = re.compile(r"(CON|PRN|AUX|NUL|COM[0-9\u00b9\u00b2\u00b3]|LPT[0-9\u00b9\u00b2\u00b3])(\..*)?", re.IGNORECASE)
+
+
 def clean_name(name, fallback="ComfyUI"):
-    """A safe file name (no folders): bad characters become _, trailing dots and spaces go."""
+    """A safe file name (no folders): bad characters become _, trailing dots and spaces go, and a
+    Windows device name such as CON or NUL gets a _ in front."""
     name = _BAD_CHARS.sub("_", str(name or "")).strip().rstrip(". ")
+    if _RESERVED.fullmatch(name):
+        name = "_" + name
     return name or fallback
 
 
@@ -95,6 +102,9 @@ def _to_pil(frame):
     array = np.clip(255.0 * frame.float().cpu().numpy(), 0, 255).astype(np.uint8)
     if array.shape[-1] == 1:
         return Image.fromarray(array[..., 0], "L")
+    if array.shape[-1] == 2:  # grey + alpha
+        grey, alpha = array[..., :1], array[..., 1:2]
+        return Image.fromarray(np.concatenate([grey, grey, grey, alpha], axis=-1), "RGBA")
     if array.shape[-1] >= 4:
         return Image.fromarray(array[..., :4], "RGBA")
     return Image.fromarray(array[..., :3], "RGB")

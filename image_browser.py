@@ -118,7 +118,7 @@ def _make_thumb(path):
         if img.mode.startswith("I;16"):  # 16-bit greyscale: thumbnail() can't resize these modes
             img = img.convert("I")
         img.thumbnail((THUMB_SIZE, THUMB_SIZE))
-        if img.mode.startswith("I"):  # 16-bit greyscale; convert("RGB") would clip it
+        if img.mode.startswith("I") or img.mode == "F":  # 16-bit or float greyscale; convert("RGB") would clip it
             img = Image.fromarray((to_float_rgb(img) * 255.0).astype("uint8"))
         else:
             img = img.convert("RGB")

@@ -766,13 +766,22 @@ class RulZOpenRouterVision:
             if not text and not frames:
                 raise ValueError("RulZ OpenRouter Vision needs a prompt or an image: both are empty.")
 
-        key = _checked_key(widget_key)
-        # The metadata says what the model takes. A run goes on without it when the list cannot be had.
-        get_models(poll=comfy.model_management.throw_exception_if_processing_interrupted)
-        meta = _meta_for(model_id)
+        ready = []
+
+        def setup():
+            # On the first request actually sent, so a run answered from the cache needs no key and does not wait
+            # for the model list. The metadata says what the model takes; a run goes on without it when the list
+            # cannot be had.
+            if not ready:
+                key = _checked_key(widget_key)
+                get_models(poll=comfy.model_management.throw_exception_if_processing_interrupted)
+                ready.append((key, _meta_for(model_id)))
+            return ready[0]
+
         answers, thoughts, statuses = [], [], []
         for text, system, frames, number in jobs:
             def send(text=text, system=system, frames=frames, number=number):
+                key, meta = setup()
                 blocks = [encode_image(frame) for frame in frames]
                 return ask_openrouter(model_id, meta, key, level, system, text, blocks, tokens, degrees, number, policy)
 
