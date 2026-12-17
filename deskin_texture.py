@@ -61,10 +61,24 @@ def gaussian_blur(x, sigma):
     """Gaussian blur [B,C,H,W] via FFT with reflect padding."""
     if sigma <= 0:
         return x.clone()
+    return _fft_filter(x, int(3 * sigma) + 1, lambda ph, pw: torch.exp(
+        -2 * (math.pi * sigma) ** 2 * freq_radius(ph, pw, x.device) ** 2))
+
+
+def _fft_filter(x, pad, make_filter):
+    """irfft2(rfft2(reflect-padded x) * make_filter(ph, pw)), cropped back to x's size.
+
+    The same numbers as the plain expression, with less memory alive at the peak: the spectrum
+    is multiplied in place (no second padded-size complex spectrum) and the padded copy of x is
+    let go before the inverse transform allocates its output."""
     h, w = x.shape[-2:]
-    p, pad = _reflect_pad(x, int(3 * sigma) + 1)
-    G = torch.exp(-2 * (math.pi * sigma) ** 2 * freq_radius(p.shape[-2], p.shape[-1], x.device) ** 2)
-    out = torch.fft.irfft2(torch.fft.rfft2(p) * G, s=p.shape[-2:])
+    p, pad = _reflect_pad(x, pad)
+    size = p.shape[-2:]
+    G = make_filter(*size)
+    spec = torch.fft.rfft2(p)
+    del p
+    out = torch.fft.irfft2(spec.mul_(G), s=size)
+    del spec
     return out[..., pad:pad + h, pad:pad + w]
 
 
@@ -110,24 +124,15 @@ def _cached_filter(filters, key, build):
 def apply_grid_notch(x, strength, filters=None):
     """Remove the 2/4/8 px pixel grid from [B,C,H,W]. `filters`: a dict that keeps the
     filter between calls on chunks of the same size (it takes longer to build than the FFTs)."""
-    h, w = x.shape[-2:]
-    p, pad = _reflect_pad(x, 32)
-    ph, pw = p.shape[-2:]
-    G = _cached_filter(filters, ("grid", ph, pw, strength, x.device),
-                       lambda: grid_notch_filter(ph, pw, strength, x.device))
-    out = torch.fft.irfft2(torch.fft.rfft2(p) * G, s=p.shape[-2:])
-    return out[..., pad:pad + h, pad:pad + w]
+    return _fft_filter(x, 32, lambda ph, pw: _cached_filter(
+        filters, ("grid", ph, pw, strength, x.device), lambda: grid_notch_filter(ph, pw, strength, x.device)))
 
 
 def band_reject(x, f0, sigma_oct, strength, filters=None):
     """Band-reject every channel of [B,C,H,W]. `filters`: as for apply_grid_notch."""
-    h, w = x.shape[-2:]
-    p, pad = _reflect_pad(x, max(32, int(8 / f0)))
-    ph, pw = p.shape[-2:]
-    H = _cached_filter(filters, ("band", ph, pw, f0, sigma_oct, strength, x.device),
-                       lambda: band_reject_filter(ph, pw, f0, sigma_oct, strength, x.device))
-    out = torch.fft.irfft2(torch.fft.rfft2(p) * H, s=p.shape[-2:])
-    return out[..., pad:pad + h, pad:pad + w]
+    return _fft_filter(x, max(32, int(8 / f0)), lambda ph, pw: _cached_filter(
+        filters, ("band", ph, pw, f0, sigma_oct, strength, x.device),
+        lambda: band_reject_filter(ph, pw, f0, sigma_oct, strength, x.device)))
 
 
 # ----------------------------------------------------------------------------
@@ -307,12 +312,13 @@ class _RunningStd:
 def _grain(filtered, removed, f0, pore, fine, amount):
     """Add band-limited random texture + fine grain (`pore`, `fine`: unit-std noise fields)
     to [B,C,H,W], luminance only.  Amplitude is LOCAL: proportional to how much texture
-    was removed right there, so grain lands where the honeycomb was and nowhere else."""
+    was removed right there, so grain lands where the honeycomb was and nowhere else.
+    `filtered` is changed in place and returned (one 3-channel copy fewer)."""
     local_rms = torch.sqrt(gaussian_blur(removed.mean(dim=1, keepdim=True) ** 2, 2.0 / f0).clamp(min=0))
     noise = (0.8 * pore + 0.6 * fine) * local_rms * amount
     tone = filtered.mean(dim=1, keepdim=True).clamp(0, 1)             # more grain in mid-tones
     noise = noise * (0.6 + 0.8 * (1 - (tone - 0.5).abs() * 2))
-    return filtered + noise
+    return filtered.add_(noise)
 
 
 # ----------------------------------------------------------------------------
@@ -487,8 +493,10 @@ def deskin(rgb, mask=None, period_px=None, band_width=1.0, strength=1.0,
     #       The band-reject's extent is ~1.5 cells; the razor-thin grid notches
     #       ring for ~20 px.
     # Both need a median over the whole batch, so a first pass over the chunks measures
-    # (and parks the components) and the last pass applies them.
-    hcs, grids, grads, hc_amps, grid_amps = (_Parked(one, home) for _ in range(5))
+    # (and parks the components) and the last pass applies them.  The amplitude maps are not
+    # parked: the last pass computes them again from the parked components (the same numbers),
+    # which keeps two maps per frame fewer waiting, on the GPU when the batch is one chunk.
+    hcs, grids, grads = (_Parked(one, home) for _ in range(3))
     med_grad = med_hc = med_grid = 0.0
     if edge_protect > 0:
         s_grad, s_hc, s_grid = (_StrideMedian(tot["selected"]) for _ in range(3))
@@ -500,14 +508,10 @@ def deskin(rgb, mask=None, period_px=None, band_width=1.0, strength=1.0,
             s_grad.add(grad, m)
             grads.add(grad)
             honeycomb, grid = components(x)
-            amp = _amplitude(honeycomb)
-            s_hc.add(amp, m)
-            hc_amps.add(amp)
+            s_hc.add(_amplitude(honeycomb), m)
             hcs.add(honeycomb)
             if grid is not None:
-                amp = _amplitude(grid)
-                s_grid.add(amp, m)
-                grid_amps.add(amp)
+                s_grid.add(_amplitude(grid), m)
                 grids.add(grid)
 
         for i, a, b in each():
@@ -522,7 +526,7 @@ def deskin(rgb, mask=None, period_px=None, band_width=1.0, strength=1.0,
         gen = torch.Generator(device="cpu").manual_seed(int(seed))
         band = 1.0 - band_reject_filter(h, w, f0, sigma, 1.0, dev)
         pore, pore_std = _noise_field(gen, B, h, w, spans, dev,
-                                      lambda wn: torch.fft.irfft2(torch.fft.rfft2(wn) * band, s=(h, w)))
+                                      lambda wn: torch.fft.irfft2(torch.fft.rfft2(wn).mul_(band), s=(h, w)))
         del band
         fine, fine_std = _noise_field(gen, B, h, w, spans, dev, lambda f: gaussian_blur(f, 0.5))
 
@@ -537,9 +541,8 @@ def deskin(rgb, mask=None, period_px=None, band_width=1.0, strength=1.0,
         if edge_protect > 0:
             honeycomb = hcs.pop(i).to(dev)
             strong = _strong_edges(grads.pop(i).to(dev), med_grad, k=2 * edge_protect)  # shared by both zones
-            amp = hc_amps.pop(i)
             if med_hc > 0:
-                keep = _core_keep(amp.to(dev), med_hc, edge_protect)
+                keep = _core_keep(_amplitude(honeycomb), med_hc, edge_protect)
                 out_of = 1 - keep[m > 0.5]
                 if out_of.numel():                                    # a chunk may have no masked pixel
                     held += out_of.mean().item() * out_of.numel()
@@ -548,21 +551,26 @@ def deskin(rgb, mask=None, period_px=None, band_width=1.0, strength=1.0,
             grid = None
             if screen_door > 0:
                 grid = grids.pop(i).to(dev)
-                amp = grid_amps.pop(i)
                 if med_grid > 0:
-                    grid = grid * _core_keep(amp.to(dev), med_grid, edge_protect)
+                    grid = grid * _core_keep(_amplitude(grid), med_grid, edge_protect)
                 grid = grid * edge_zone(strong, 20.0)
         else:
             honeycomb, grid = components(x)
-        removed = honeycomb if grid is None else honeycomb + grid
+        # honeycomb is this chunk's own temporary: adding in place gives the same numbers as
+        # honeycomb + grid, and letting go of the maps no longer needed lowers this stage's peak.
+        removed = honeycomb if grid is None else honeycomb.add_(grid)
+        honeycomb = grid = strong = keep = None
         filtered = x - removed
         tot["rms"] += ((removed.mean(dim=1, keepdim=True) ** 2) * m).sum().item()
         tot["area"] += m.sum().item()
         if grain > 0:
             filtered = _grain(filtered, removed, f0,
                               pore[a:b].to(dev) / pore_std.to(dev), fine[a:b].to(dev) / fine_std.to(dev), grain)
-        outs.add((x * (1 - m) + filtered * m).clamp(0, 1))
-        removeds.add(removed * m)
+        # In place where the operand is this chunk's own temporary: the same numbers as
+        # (x * (1 - m) + filtered * m).clamp(0, 1) and removed * m, with fewer frame-sized copies.
+        outs.add((x * (1 - m)).add_(filtered.mul_(m)).clamp_(0, 1))
+        del filtered
+        removeds.add(removed.mul_(m))
 
     for i, a, b in each():
         finish(i, a, b)

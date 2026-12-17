@@ -461,11 +461,17 @@ The resulting output resolution is shown on the node.
 
             if upscale_method == "nvidia_rtx_vsr":
                 frames_chw = out_image.movedim(-1, 1).cuda().contiguous()
-                upscaled_frames = []
+                # Each upscaled frame goes straight to the CPU batch (.cpu() copies it out of the
+                # effect's reused buffer): the GPU holds one output frame at a time instead of the
+                # whole upscaled batch twice (the frames, then their stack).
+                upscaled = None
                 for j in range(frames_chw.shape[0]):
-                    dlpack_out = nvvfx_sr.run(frames_chw[j]).image
-                    upscaled_frames.append(torch.from_dlpack(dlpack_out).clone())
-                out_image = torch.stack(upscaled_frames, dim=0).movedim(1, -1).cpu()
+                    frame = torch.from_dlpack(nvvfx_sr.run(frames_chw[j]).image)
+                    if upscaled is None:
+                        upscaled = torch.empty((frames_chw.shape[0],) + tuple(frame.shape), dtype=frame.dtype)
+                    upscaled[j].copy_(frame)
+                del frames_chw
+                out_image = upscaled.movedim(1, -1)
                 # VSR outputs multiples of 8; bring it to the exact size the rest expects.
                 if out_image.shape[1] != height or out_image.shape[2] != width:
                     out_image = common_upscale(out_image.movedim(-1, 1), width, height, "bilinear", crop="disabled").movedim(1, -1)
@@ -498,7 +504,7 @@ The resulting output resolution is shown on the node.
             if per_batch == 0 or B <= per_batch:
                 out_image, out_mask = _process_subbatch(image, mask, pad_left, pad_right, pad_top, pad_bottom)
             else:
-                chunks = []
+                out_image = None            # filled chunk by chunk: no list of chunks plus their cat
                 mask_chunks = []
                 total_batches = (B + per_batch - 1) // per_batch
                 current_batch = 0
@@ -508,7 +514,10 @@ The resulting output resolution is shown on the node.
                     sub_img = image[start_idx:end_idx]
                     sub_mask = None if mask is None else (mask if shared_mask else mask[start_idx:end_idx])
                     sub_out_img, sub_out_mask = _process_subbatch(sub_img, sub_mask, pad_left, pad_right, pad_top, pad_bottom)
-                    chunks.append(sub_out_img.cpu())
+                    if out_image is None:
+                        out_image = torch.empty((B,) + tuple(sub_out_img.shape[1:]), dtype=sub_out_img.dtype)
+                    out_image[start_idx:end_idx] = sub_out_img
+                    del sub_out_img
                     # Includes the mask the pad modes generate when no mask is connected.
                     if sub_out_mask is not None:
                         mask_chunks.append(sub_out_mask.cpu())
@@ -522,7 +531,6 @@ The resulting output resolution is shown on the node.
                             pass
                     else:
                         logging.info(f"[ResizeImageV2Advanced] batch {current_batch}/{total_batches} · images {end_idx}/{B}")
-                out_image = torch.cat(chunks, dim=0)
                 if not mask_chunks:
                     out_mask = None
                 elif shared_mask and all(m.shape[0] == 1 for m in mask_chunks):
