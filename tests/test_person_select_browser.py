@@ -26,7 +26,7 @@ from conftest import load
 def symlink(target, link):
     """os.symlink, or skip: Windows needs Developer Mode or admin rights for it."""
     try:
-        symlink(target, link)
+        os.symlink(target, link)
     except (OSError, NotImplementedError) as e:
         pytest.skip(f"cannot create symlinks here: {e}")
 
