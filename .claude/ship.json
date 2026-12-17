@@ -30,7 +30,16 @@
     "workflow": "publish.yml",
     "skipWhenOnly": [".claude/**", "README.md", "assets/**"]
   },
-  "wiki": { "enabled": false },
+  "wiki": {
+    "enabled": true,
+    "when": "user-visible",
+    "url": "https://github.com/speedyrulz/ComfyUI-RulZnodes.wiki.git",
+    "clone": "none",
+    "folder": "wiki",
+    "sync": ".github/workflows/wiki-sync.yml",
+    "public": true,
+    "rules": "Edit the pages in wiki/ in this repository, in the same PR as the node change: a new or changed node goes on its group page (Image-Loading.md, Image-Editing.md, Model-Tools.md, Text-and-Prompts.md) and new pages in _Sidebar.md. wiki-sync.yml copies changed pages to the GitHub wiki when they land on main and overwrites edits made on the wiki itself for those pages. Never clone or push the .wiki.git repository."
+  },
   "pulls": {
     "mainCheckout": true,
     "note": "Pulling does not restart the running WSL ComfyUI instances, and never stop them yourself: tell the user to restart them, since their Python keeps the old code while browsers load the new web/*.js on refresh."
