@@ -21,6 +21,7 @@ with only the terms whose part the file holds. Only ComfyUI's stock functions do
 handling, dynamic VRAM and offloading all apply.
 """
 import logging
+import os
 import re
 
 import comfy.lora
@@ -211,13 +212,19 @@ class RulZOFTLoRALoader:
     ]
 
     def _file(self, lora_path):
+        # The file's time and size are part of the key, so a file retrained under the same name is read again.
+        try:
+            st = os.stat(lora_path)
+            key = (lora_path, st.st_mtime_ns, st.st_size)
+        except OSError:
+            key = (lora_path, None, None)
         if self.loaded is not None:
-            if self.loaded[0] == lora_path:
+            if self.loaded[0] == key:
                 return self.loaded[1:]
             self.loaded = None
         state_dict, metadata = comfy.utils.load_torch_file(lora_path, safe_load=True, return_metadata=True)
         layout, parts, _ = split_combined(state_dict, metadata)
-        self.loaded = (lora_path, layout, parts, metadata)
+        self.loaded = (key, layout, parts, metadata)
         return self.loaded[1:]
 
     def load(self, model, lora_name, strength_oft, strength_lora, strength_lokr=None):

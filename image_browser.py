@@ -20,9 +20,8 @@ from PIL import Image, ImageOps
 import folder_paths
 from server import PromptServer
 
-from .image_utils import to_float_rgb
+from .image_utils import hash_file, image_extensions, to_float_rgb
 from .load_image_batch import _natural_key
-from .load_image_heic import HEIF_AVAILABLE, HEIF_EXTENSIONS, IMAGE_EXTENSIONS
 
 THUMB_SIZE = 384
 _THUMB_CACHE_MAX = 512
@@ -35,12 +34,8 @@ _import_lock = threading.Lock()
 routes = PromptServer.instance.routes
 
 
-def _extensions():
-    return IMAGE_EXTENSIONS | (HEIF_EXTENSIONS if HEIF_AVAILABLE else set())
-
-
-def _is_image(name):
-    return os.path.splitext(name)[1].lower() in _extensions()
+def _is_image(name, extensions=None):
+    return os.path.splitext(name)[1].lower() in (extensions or image_extensions())
 
 
 def _clean_path(raw):
@@ -72,6 +67,7 @@ def _scan(path):
             }
 
     dirs, images = [], []
+    extensions = image_extensions()  # once per listing, not once per file
     with os.scandir(path) as entries:
         for entry in entries:
             name = entry.name
@@ -81,7 +77,7 @@ def _scan(path):
             try:
                 if entry.is_dir():
                     dirs.append({"name": name, "path": entry.path})
-                elif _is_image(name) and entry.is_file():
+                elif _is_image(name, extensions) and entry.is_file():
                     stat = entry.stat()
                     images.append(
                         {
@@ -134,15 +130,7 @@ def _make_thumb(path):
 
 
 def _sha256(path):
-    digest = hashlib.sha256()
-    with open(path, "rb") as f:
-        for chunk in iter(lambda: f.read(1 << 20), b""):
-            digest.update(chunk)
-    return digest.digest()
-
-
-def _same_content(a, b):
-    return os.path.getsize(a) == os.path.getsize(b) and _sha256(a) == _sha256(b)
+    return hash_file(hashlib.sha256(), path).digest()
 
 
 def _import_one(src, input_dir):

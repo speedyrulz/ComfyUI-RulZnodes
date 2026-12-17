@@ -478,13 +478,20 @@ sortSelect.onchange = () => {
   sortImages();
   renderImages();
 };
+// Each render rebuilds a tile per shown image, so typing in a big folder renders once
+// the typing pauses, not on every key.
+let filterTimer = null;
 filterInput.addEventListener("input", () => {
-  filter = filterInput.value;
-  renderImages();
-  showCount();
+  clearTimeout(filterTimer);
+  filterTimer = setTimeout(() => {
+    filter = filterInput.value;
+    renderImages();
+    showCount();
+  }, 150);
 });
 filterInput.addEventListener("keydown", (e) => {
   if (e.key === "Escape" && filterInput.value) {
+    clearTimeout(filterTimer);
     filterInput.value = "";
     filter = "";
     renderImages();

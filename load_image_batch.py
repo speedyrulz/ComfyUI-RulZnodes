@@ -89,27 +89,45 @@ def _path_key(relpath):
     return [_natural_key(part) for part in relpath.split("/")]
 
 
-def _list_images(directory, recursive=False):
+def _iter_images(directory, recursive=False):
     """Image files in `directory` as paths relative to it (with "/" between folders), in
-    natural order. Only the folder itself unless `recursive`."""
-    if not os.path.isdir(directory):
-        return []
+    listing order. Only the folder itself unless `recursive`."""
     exts = tuple(image_extensions())
     if not recursive:
         # scandir: whether an entry is a file comes with the listing (no stat per file
         # on Windows), which matters for big folders on a network share.
         with os.scandir(directory) as entries:
-            files = [e.name for e in entries if e.name.lower().endswith(exts) and e.is_file()]
-        files.sort(key=_natural_key)
-        return files
-    files = []
+            for e in entries:
+                if e.name.lower().endswith(exts) and e.is_file():
+                    yield e.name
+        return
     for folder, subdirs, names in os.walk(directory):
         subdirs[:] = [d for d in subdirs if not d.startswith(_SKIP_PREFIXES)]
         rel = os.path.relpath(folder, directory)
         prefix = "" if rel == "." else rel.replace(os.sep, "/") + "/"
-        files.extend(prefix + n for n in names if n.lower().endswith(exts))
-    files.sort(key=_path_key)
-    return files
+        for n in names:
+            if n.lower().endswith(exts):
+                yield prefix + n
+
+
+def _list_images(directory, recursive=False):
+    """Image files in `directory` as paths relative to it (with "/" between folders), in
+    natural order. Only the folder itself unless `recursive`."""
+    if not os.path.isdir(directory):
+        return []
+    return sorted(_iter_images(directory, recursive), key=_path_key if recursive else _natural_key)
+
+
+def _has_images(directory, recursive=False):
+    """Whether `directory` has an image file; stops at the first one instead of listing the
+    whole folder (load() lists it anyway, so validation does not need to)."""
+    if not os.path.isdir(directory):
+        return False
+    found = _iter_images(directory, recursive)
+    try:
+        return next(found, None) is not None
+    finally:
+        found.close()  # closes the folder listing now, not when the generator is collected
 
 
 def _state_key(directory, recursive):
@@ -171,7 +189,7 @@ class LoadImageBatchSimple:
         directory = _resolve_dir(directory)
         if not os.path.isdir(directory):
             return f"Directory not found: {directory}"
-        if not _list_images(directory, recursive):
+        if not _has_images(directory, recursive):
             return f"No images found in: {directory}"
         return True
 

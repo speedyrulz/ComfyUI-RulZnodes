@@ -111,17 +111,27 @@ def _exif(prompt, extra_pnginfo):
     return exif
 
 
-def _save(img, path, fmt, quality, prompt, extra_pnginfo, embed):
-    """Save one image; returns a note when the workflow could not be embedded."""
+def _metadata(fmt, prompt, extra_pnginfo, embed):
+    """What _save embeds: a PngInfo for PNG, EXIF bytes for JPEG and WebP, or None. Made once per
+    run, not once per frame: the workflow is serialized to JSON for each, and it can be large."""
+    if not embed:
+        return None
     if fmt == "png":
-        info = None
-        if embed:
-            info = PngInfo()
-            if prompt is not None:
-                info.add_text("prompt", json.dumps(prompt))
-            for key, value in (extra_pnginfo or {}).items():
-                info.add_text(key, json.dumps(value))
-        img.save(path, pnginfo=info, compress_level=4)
+        info = PngInfo()
+        if prompt is not None:
+            info.add_text("prompt", json.dumps(prompt))
+        for key, value in (extra_pnginfo or {}).items():
+            info.add_text(key, json.dumps(value))
+        return info
+    if prompt is not None or extra_pnginfo:
+        return _exif(prompt, extra_pnginfo).tobytes()
+    return None
+
+
+def _save(img, path, fmt, quality, metadata):
+    """Save one image with `metadata` from _metadata; returns a note when it could not be embedded."""
+    if fmt == "png":
+        img.save(path, pnginfo=metadata, compress_level=4)
         return None
     if fmt == "jpeg" and img.mode not in ("RGB", "L"):
         img = img.convert("RGB")  # JPEG has no alpha
@@ -129,9 +139,9 @@ def _save(img, path, fmt, quality, prompt, extra_pnginfo, embed):
     if fmt == "webp" and int(quality) >= 100:
         options = {"lossless": True}
     pil_format = "JPEG" if fmt == "jpeg" else "WEBP"
-    if embed and (prompt is not None or extra_pnginfo):
+    if metadata is not None:
         try:
-            img.save(path, format=pil_format, exif=_exif(prompt, extra_pnginfo).tobytes(), **options)
+            img.save(path, format=pil_format, exif=metadata, **options)
             return None
         except (ValueError, OSError) as e:
             # A JPEG's EXIF block holds at most 64 KB; a big workflow does not fit.
@@ -210,6 +220,7 @@ class RulZSaveImage:
         embed = bool(embed_workflow) and not _metadata_disabled()
         overwrite = on_exists == "overwrite"
         base = clean_name(f"{filename}{suffix}")
+        metadata = _metadata(format, prompt, extra_pnginfo, embed)
 
         count = images.shape[0]
         width = max(2, len(str(count)))
@@ -218,8 +229,7 @@ class RulZSaveImage:
             stem = base if count == 1 else f"{base}_{i + 1:0{width}d}"
             stem = _free_stem(folder, stem, ext, caption_ext, overwrite)
             name = stem + ext
-            note = _save(_to_pil(images[i]), os.path.join(folder, name), format, quality,
-                         prompt, extra_pnginfo, embed)
+            note = _save(_to_pil(images[i]), os.path.join(folder, name), format, quality, metadata)
             if note:
                 notes.append(f"{name}: {note}")
             if text:

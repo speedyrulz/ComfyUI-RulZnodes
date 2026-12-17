@@ -97,20 +97,35 @@ def grid_notch_filter(h, w, strength, device, sigma_f=None):
     return keep
 
 
-def apply_grid_notch(x, strength):
-    """Remove the 2/4/8 px pixel grid from [B,C,H,W]."""
+def _cached_filter(filters, key, build):
+    """build() once per key when a `filters` dict is given (one deskin run), else every call."""
+    if filters is None:
+        return build()
+    f = filters.get(key)
+    if f is None:
+        f = filters[key] = build()
+    return f
+
+
+def apply_grid_notch(x, strength, filters=None):
+    """Remove the 2/4/8 px pixel grid from [B,C,H,W]. `filters`: a dict that keeps the
+    filter between calls on chunks of the same size (it takes longer to build than the FFTs)."""
     h, w = x.shape[-2:]
     p, pad = _reflect_pad(x, 32)
-    G = grid_notch_filter(p.shape[-2], p.shape[-1], strength, x.device)
+    ph, pw = p.shape[-2:]
+    G = _cached_filter(filters, ("grid", ph, pw, strength, x.device),
+                       lambda: grid_notch_filter(ph, pw, strength, x.device))
     out = torch.fft.irfft2(torch.fft.rfft2(p) * G, s=p.shape[-2:])
     return out[..., pad:pad + h, pad:pad + w]
 
 
-def band_reject(x, f0, sigma_oct, strength):
-    """Band-reject every channel of [B,C,H,W]."""
+def band_reject(x, f0, sigma_oct, strength, filters=None):
+    """Band-reject every channel of [B,C,H,W]. `filters`: as for apply_grid_notch."""
     h, w = x.shape[-2:]
     p, pad = _reflect_pad(x, max(32, int(8 / f0)))
-    H = band_reject_filter(p.shape[-2], p.shape[-1], f0, sigma_oct, strength, x.device)
+    ph, pw = p.shape[-2:]
+    H = _cached_filter(filters, ("band", ph, pw, f0, sigma_oct, strength, x.device),
+                       lambda: band_reject_filter(ph, pw, f0, sigma_oct, strength, x.device))
     out = torch.fft.irfft2(torch.fft.rfft2(p) * H, s=p.shape[-2:])
     return out[..., pad:pad + h, pad:pad + w]
 
@@ -454,9 +469,12 @@ def deskin(rgb, mask=None, period_px=None, band_width=1.0, strength=1.0,
     sigma = max(sigma * band_width, 0.1)
 
     # 3. filter: each artefact is isolated as its own "removed" component -----
+    # Every chunk has the frame size, so each filter is built once per run, not once per chunk.
+    filters = {}
+
     def components(x):
-        honeycomb = x - band_reject(x, f0, sigma, strength)
-        grid = x - apply_grid_notch(x, screen_door) if screen_door > 0 else None
+        honeycomb = x - band_reject(x, f0, sigma, strength, filters)
+        grid = x - apply_grid_notch(x, screen_door, filters) if screen_door > 0 else None
         return honeycomb, grid
 
     # 3b. edge protection, two layers, applied to each component separately:

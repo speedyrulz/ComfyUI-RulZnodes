@@ -29,6 +29,9 @@ CACHED_NOTE = "from cache: nothing sent"
 MAX_BYTES = 200 * 1024 * 1024
 KEY_VERSION = 1
 _lock = threading.Lock()
+# (cache folder, bytes in it): counted by the last _trim, plus what put() wrote since. put() walks
+# the folder again only when this says the limit is reached, not after every answer it stores.
+_known = None
 
 
 def cache_dir():
@@ -78,6 +81,7 @@ def complete(text, status):
 
 
 def _trim(limit=None):
+    """Drop the least recently used answers until the folder holds at most `limit` bytes; returns its size."""
     limit = MAX_BYTES if limit is None else limit
     files = []
     for folder, _dirs, names in os.walk(cache_dir()):
@@ -98,10 +102,12 @@ def _trim(limit=None):
             total -= size
         except OSError:
             pass
+    return total
 
 
 def put(key, text, thinking, status):
     """Store an answer. A failure to write only costs the cache, never the run."""
+    global _known
     path = _path(key)
     tmp = None
     try:
@@ -112,7 +118,11 @@ def put(key, text, thinking, status):
                 json.dump({"text": text, "thinking": thinking, "status": status, "saved": time.time()}, f)
             os.replace(tmp, path)
             tmp = None
-            _trim()
+            folder, written = cache_dir(), os.path.getsize(path)
+            if _known is None or _known[0] != folder or _known[1] + written > MAX_BYTES:
+                _known = (folder, _trim())
+            else:
+                _known = (folder, _known[1] + written)
     except OSError as e:
         print(f"[RulZnodes] could not store an answer in the cache: {e}")
     finally:

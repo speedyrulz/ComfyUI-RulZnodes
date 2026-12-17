@@ -2,6 +2,7 @@ import hashlib
 
 import folder_paths
 
+from .image_utils import hash_file
 from .load_image_heic import LoadImageWithFilenameHEIC, _list_images
 
 MAX_SLOTS = 16
@@ -63,9 +64,7 @@ class LoadImageReferenceHEIC:
             value = slots.get(name)
             m.update(f"\0{name}\0{value}\0".encode("utf-8", "replace"))
             try:
-                with open(folder_paths.get_annotated_filepath(value), "rb") as f:
-                    for chunk in iter(lambda: f.read(1 << 20), b""):
-                        m.update(chunk)
+                hash_file(m, folder_paths.get_annotated_filepath(value))
             except (OSError, TypeError, ValueError, KeyError):
                 # Validation reports a missing file; nothing to hash here.
                 m.update(b"\0missing")
