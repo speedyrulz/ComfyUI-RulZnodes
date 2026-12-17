@@ -104,7 +104,7 @@ No dependency on ComfyUI-KJNodes.
 
 | Output | Description |
 |---|---|
-| `IMAGE` | The resized image. Batches of more than 64 images are processed 64 at a time. |
+| `image` | The resized image. Batches of more than 64 images are processed 64 at a time. |
 | `width` / `height` | The output size. |
 | `mask` | The resized mask. In the pad modes it is white over the padding when no mask is connected. With no mask connected in the other modes it is an empty 64×64 mask, and a connected all-black 64×64 mask is treated as no mask (ComfyUI's placeholder). |
 
@@ -206,7 +206,7 @@ name without folder or extension, e.g. `beach_photo`), `each_mask` (one mask per
 - **Shift-click** (or Ctrl/Cmd-click) adds or removes a person, so several can be selected.
 - Clicking something that was not detected asks SAM 3 for whatever is at that point and selects that. Where two
   people overlap, the click picks the smaller one. A click that finds nothing shows as a red dot.
-- **Clear** removes the selection. The status line next to it says how many were found and selected, or why
+- **Clear selection** removes the selection. The status line next to it says how many were found and selected, or why
   the preview is waiting.
 - The selection is saved with the workflow as click positions, so it is cleared when you change the image.
 - The preview runs SAM 3 when the image or a setting changes: a few seconds the first time while the model

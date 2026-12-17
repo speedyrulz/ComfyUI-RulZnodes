@@ -23,13 +23,17 @@ function getOrCreateWidget(node) {
     if (widget) return widget;
 
     widget = ComfyWidgets["STRING"](node, WIDGET_NAME, ["STRING", { multiline: true }], app).widget;
-    widget.inputEl.readOnly = true;
-    widget.inputEl.style.opacity = 0.7;
-    widget.inputEl.style.textAlign = "center";
-    widget.inputEl.style.fontWeight = "bold";
-    widget.inputEl.placeholder = "output resolution (run to compute)";
-    // Never send this widget's value to the backend as an input.
+    // Frontends that draw text widgets without a DOM text box (Vue nodes mode) have no inputEl.
+    if (widget.inputEl) {
+        widget.inputEl.readOnly = true;
+        widget.inputEl.style.opacity = 0.7;
+        widget.inputEl.style.textAlign = "center";
+        widget.inputEl.style.fontWeight = "bold";
+        widget.inputEl.placeholder = "Output resolution (run to compute)";
+    }
     widget.options = widget.options || {};
+    widget.options.read_only = true;
+    // Never send this widget's value to the backend as an input.
     widget.options.serialize = false;
     widget.serializeValue = async () => undefined;
     return widget;

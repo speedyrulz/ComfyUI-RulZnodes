@@ -40,7 +40,10 @@ function openPicker(node) {
       selectFile(node, await uploadFile(file));
     } catch (e) {
       console.error(`[RandomPromptSelector] upload of ${file.name} failed`, e);
-      alert(`Could not upload ${file.name}: ${e.message}`);
+      // A toast, not alert(): alert() blocks the whole page until it is dismissed.
+      const detail = `Could not upload ${file.name}: ${e.message}`;
+      const toast = app.extensionManager?.toast;
+      if (toast?.add) toast.add({ severity: "error", summary: "RulZ Random Prompt Selector", detail, life: 8000 });
     }
   };
   input.click();

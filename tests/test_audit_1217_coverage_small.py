@@ -337,7 +337,9 @@ def test_reference_input_types_only_require_the_first_slot(ref, dirs):
     types_ = ref.LoadImageReferenceHEIC.INPUT_TYPES()
     assert set(types_["required"]) == {"count", "image_1"}
     assert list(types_["optional"]) == [f"image_{i}" for i in range(2, 17)]
-    assert types_["required"]["image_1"] == (["a.png"],)
+    # The file list comes first; the options dict after it carries the tooltip.
+    assert types_["required"]["image_1"][0] == ["a.png"]
+    assert all(types_["optional"][name][0] == ["a.png"] for name in types_["optional"])
 
 
 # ---------------------------------------------------------------- heic_preview

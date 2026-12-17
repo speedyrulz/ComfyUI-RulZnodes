@@ -1,6 +1,5 @@
 # Image editing
 
-
 ## RulZ Mask Intelligent Crop
 
 <img alt="RulZ Person Select feeding RulZ Mask Intelligent Crop, whose cropped image of the selected person shows in a Preview Image" src="https://raw.githubusercontent.com/speedyrulz/ComfyUI-RulZnodes/main/assets/screenshots/mask_intelligent_crop.webp" width="760">
@@ -21,7 +20,7 @@ In the screenshot the mask is the man in the middle. A standing person is taller
 | `padding_percent` | `uniform` mode. How far each side extends beyond the masked area. Left/right use this percentage of the reference **width**, top/bottom of the reference **height**. 0 to 100, default `10`. |
 | `padding_top` / `padding_bottom` / `padding_left` / `padding_right` | `per_edge` mode. How far that one side extends beyond the masked area, as a percentage of the reference **height** (top/bottom) or **width** (left/right). 0 to 100, default `10` each. |
 | `padding_reference` | What the percentages are measured against. `crop` (default): the final cropped image, so each border is that share of the output. Two opposite borders together are capped at 90% and scaled down evenly beyond that, so a `uniform` value above 45 acts as 45. `mask`: the mask bounding box. `image`: the full input image. |
-| `aspect_limit` | Never crop more elongated than this ratio: `off`, `1:1`, `4:5 / 5:4`, `3:4 / 4:3`, `2:3 / 3:2` (default) or `9:16 / 16:9`. A crop that would be taller than the limit is widened, one that would be wider is heightened, centred on the subject and clamped to the image. The crop is only ever grown, never shrunk. |
+| `aspect_limit` | Limits how elongated the crop gets: `off`, `1:1`, `4:5 / 5:4`, `3:4 / 4:3`, `2:3 / 3:2` (default) or `9:16 / 16:9`. A crop that would be taller than the limit is widened, one that would be wider is heightened, centred on the subject and clamped to the image. The crop is only ever grown, never shrunk. `divisible_by` is applied after the limit, so rounding to it can stretch the crop past the limit by up to one step (192x288 with `2:3` and `divisible_by` 64 gives 192x320). |
 | `divisible_by` | Grow the crop so width and height are multiples of this value (1 to 1024). `1` (default) disables it. The crop is only ever shrunk when the image is too small to grow, and never into the masked area. If neither works, that side uses the full image width or height, which may not be a multiple. |
 | `mask_threshold` | Mask pixels above this value count as masked. Default `0` (any non-zero pixel). |
 
@@ -29,6 +28,7 @@ In the screenshot the mask is the man in the middle. A standing person is taller
 |---|---|
 | `image` | Cropped image. `None` if no image was connected. |
 | `mask` | Cropped mask, in image coordinates. |
+| `crop_box` | Where the crop came from. Connect it to [**RulZ Mask Stitch**](#rulz-mask-stitch) to paste an edited crop back into the full image. With no mask or an empty mask it covers the whole image. |
 
 - **image + mask**: both are cropped to the same box.
 - **mask only**: the mask is cropped, the image output is `None`.
@@ -40,6 +40,39 @@ In the screenshot the mask is the man in the middle. A standing person is taller
 - The border shares hold for the padded box. Clamping to the image, `aspect_limit` and `divisible_by` can
   change them afterwards.
 - Workflows saved before the per-edge fields existed load with their `padding_percent` in uniform mode.
+
+## RulZ Mask Stitch
+
+`RulZMaskStitch`: pastes an edited crop back into the image it was cut from by **RulZ Mask Intelligent Crop**.
+Together they let you edit a person (or anything masked) at full resolution and put the result back:
+**Person Select → Mask Intelligent Crop → your edit → Mask Stitch**.
+
+| Input | Description |
+|---|---|
+| `original` | The image that went into the crop node. |
+| `edited` | The crop after editing. It can be any size (an upscale, a resize to a multiple of 64): it is resized back to the crop box. |
+| `crop_box` | The `crop_box` output of the crop node. A box from a different-sized image stops the run with an error. |
+| `blend` | `mask` (default): paste only where `mask` is, so the background of the crop stays as it was. Without a mask connected, the whole crop is pasted. `whole crop`: paste the whole crop. |
+| `feather_px` | Width of the soft edge, in pixels of the original. 0 to 256, default `16`. `0` is a hard edge. The sides of the crop box that are inside the image also fade out over this width, so no seam shows where the crop ends; sides on the image border don't fade. |
+| `grow_px` | Grows the mask by this many pixels before feathering, or shrinks it when negative. -128 to 128, default `0`. |
+| `resize_method` | How `edited` is resized back to the box when its size changed: `lanczos` (default), `bicubic`, `bilinear`, `area` or `nearest-exact`. |
+| `mask` (optional) | The cropped mask: the `mask` output of the crop node, or an edited version of it. Any size; it is resized to the box. |
+| `combine_list` (optional) | For crops that come as a list, such as one per person from Person Select's `each_mask`. Off (**one per item**, default): one image per crop, each with only that crop's edit. On (**one image**): every crop is pasted into the same image, one after the other. |
+
+| Output | Description |
+|---|---|
+| `image` | The original with the edit pasted in. Outside the crop box nothing changes. |
+| `blend_mask` | Where and how strongly the edit was pasted (1 = fully), in the original's coordinates. Useful to check the feathering. |
+
+- With `feather_px` at `0`, stitching an unedited crop gives back the original exactly.
+- **Batches:** an edit with one frame is pasted into every frame of the original, and a single original takes
+  every frame of an edit. Other mismatched frame counts stop the run with an error.
+- **Lists:** with a list of masks (one person each, for example), the crop and edit run once per item. With
+  `combine_list` off, the stitch does too, and gives one image per item, each with only that item's edit. With it
+  on, every edit is pasted into one image and `blend_mask` covers all of them. `combine_list` needs a single
+  original image. To edit everyone in a photo one at a time and put them all back:
+  **Person Select (each detected) → `each_mask` → Mask Intelligent Crop → your edit → Mask Stitch (combine_list on)**.
+- RGBA originals keep their alpha; an RGB edit is pasted into the colour channels only.
 
 ## RulZ Resize Image Advanced
 
@@ -65,10 +98,11 @@ No dependency on ComfyUI-KJNodes.
 | `divisible_by` | 0 to 512, default `32`. All computed sizes are rounded to the **nearest** multiple (KJ's original rounds down), but never below one multiple. `0` or `1` turns rounding off. In the pad modes (`pad`, `pad_edge`, `pad_edge_pixel`, `pillarbox_blur`) the rounded size is the canvas: the image is fitted inside it and the rest is padding, so the output is exactly that size. |
 | `device` (optional) | `cpu` (default) or `gpu`. |
 | `scale_direction` (optional) | `both` (default) / `downscale_only` / `upscale_only`. Limits `upscale_by` and `total_megapixels` against `image_1`'s own pixel count. `downscale_only`: if the target is larger than `image_1`, the output stays at `image_1`'s pixel count instead (e.g. a 3 MP image with `total_megapixels` = 4 comes out at about 3 MP). `upscale_only`: if the target is smaller than `image_1`, the output stays at `image_1`'s pixel count (the same 3 MP image with `total_megapixels` = 2 comes out at about 3 MP; with 4 it is upscaled to 4 MP). The size is still rounded to `divisible_by`, so it can be a few pixels off `image_1`'s. No effect when `upscale_mode` is `disabled`. It sits at the bottom of the node so saved workflows keep their settings. |
+| `flip_horizontal` (optional) | Off by default. Mirrors `image_1` and its `mask` left to right. The flip comes before the crop or padding, so `crop_position` applies to the mirrored image: `left` keeps the left side of what you see in the output. `image_2` is not affected. |
 
 | Output | Description |
 |---|---|
-| `IMAGE` | The resized image. Batches of more than 64 images are processed 64 at a time. |
+| `image` | The resized image. Batches of more than 64 images are processed 64 at a time. |
 | `width` / `height` | The output size. |
 | `mask` | The resized mask. In the pad modes it is white over the padding when no mask is connected. With no mask connected in the other modes it is an empty 64×64 mask, and a connected all-black 64×64 mask is treated as no mask (ComfyUI's placeholder). |
 
@@ -89,7 +123,10 @@ others) sometimes paint onto skin, and puts believable grain back so the result 
 It measures the image's frequency spectrum, finds the band of detail sizes where the fake pores stick up above
 the natural curve of a real photo, cuts only that band, and refills it with random, non-lattice texture. Larger
 shapes, shading and finer edges are untouched. A separate step (`screen_door`) notches out the exact 2 / 4 / 8 px
-grid that a VAE leaves behind. It needs no extra packages and falls back to the CPU if the GPU runs out of memory.
+grid that a VAE leaves behind. It needs no extra packages. A batch runs in groups of frames sized to the free
+GPU memory, with the same result as in one go (the detected size, the edge-protect medians and the grain levels
+are still measured over the whole batch). If a group runs out of memory the groups get smaller, and only if
+a single frame does not fit does the batch run on the CPU.
 
 | Input | Description |
 |---|---|
@@ -134,7 +171,8 @@ grid that a VAE leaves behind. It needs no extra packages and falls back to the 
 <img alt="RulZ Person Select with the middle of three people clicked and highlighted green" src="https://raw.githubusercontent.com/speedyrulz/ComfyUI-RulZnodes/main/assets/screenshots/person_select.webp" width="420">
 
 `RulZPersonSelect`: an image loader with a clickable preview. SAM 3 finds every person in the image, the node
-tints each one, and the one you click becomes the mask.
+tints each one, and the one you click becomes the mask. In `each detected` mode it needs no click and gives one
+mask per person.
 
 Needs a ComfyUI version with built-in SAM 3 support (the **SAM3 Detect** node) and a SAM 3 or SAM 3.1
 checkpoint in `models/checkpoints`. Nothing else is installed or downloaded. Without SAM 3 support the node
@@ -148,16 +186,25 @@ still appears, and the preview and runs stop with an error that asks you to upda
 | `max_detections` | Most matches to find per prompt part. 1 to 64, default `20`. |
 | `threshold` | Detection confidence. Lower it if someone is not found. 0 to 1, default `0.5`. |
 | `device` | Where SAM 3 runs. `default` is ComfyUI's main GPU. Pick another GPU (listed by name) to click and queue images while a workflow is using the main GPU. |
+| `mode` (optional) | `clicked` (default): the people you clicked. `each detected`: everyone SAM 3 finds for `prompt`, with no clicking. Clicks are ignored in this mode. |
+| `min_area_percent` (optional) | `each detected` only: leave out matches that cover less than this share of the image, such as people far in the background. 0 to 100, default `0.5`. |
 
-**Outputs:** `image` (the first frame, for files with several), `mask` (what you clicked), `others_mask`
-(everything else that was detected, minus what you clicked).
+**Outputs:** `image` (the first frame, for files with several), `mask` (what you clicked; in `each detected`,
+everyone kept), `others_mask` (everything else that was detected, minus `mask`), `filename` (the image's file
+name without folder or extension, e.g. `beach_photo`), `each_mask` (one mask per person, as a list).
+
+- `each_mask` is a list, so the nodes after it run once per person. In `clicked` mode it has one mask per clicked
+  person, in the order they were clicked. In `each detected` mode it has one per match, left to right. Pair it
+  with Mask Stitch's `combine_list` to put the edits back into one image.
+- In `each detected` mode, an image where nothing big enough is found stops the run with an error that suggests
+  lowering `threshold` or `min_area_percent`.
 
 - The selected person is tinted green, the others found blue, and the one under the pointer yellow.
 - **Click** a person to select only them. Clicking the only selected person again deselects them.
 - **Shift-click** (or Ctrl/Cmd-click) adds or removes a person, so several can be selected.
 - Clicking something that was not detected asks SAM 3 for whatever is at that point and selects that. Where two
   people overlap, the click picks the smaller one. A click that finds nothing shows as a red dot.
-- **Clear** removes the selection. The status line next to it says how many were found and selected, or why
+- **Clear selection** removes the selection. The status line next to it says how many were found and selected, or why
   the preview is waiting.
 - The selection is saved with the workflow as click positions, so it is cleared when you change the image.
 - The preview runs SAM 3 when the image or a setting changes: a few seconds the first time while the model

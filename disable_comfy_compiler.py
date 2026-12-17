@@ -44,12 +44,17 @@ class DisableComfyCompiler:
     def INPUT_TYPES(cls):
         return {
             "required": {
-                "model": ("MODEL",),
-                "disable": ("BOOLEAN", {"default": True}),
+                "model": ("MODEL", {"tooltip": "The model to patch. The compiler is switched off only while this model's diffusion forward pass runs."}),
+                "disable": ("BOOLEAN", {"default": True, "tooltip": "On: the ComfyUI compiler and CUDA graphs are off while this model samples. Off: the model passes through unchanged."}),
             }
         }
 
     RETURN_TYPES = ("MODEL",)
+    OUTPUT_TOOLTIPS = ("The model, with the compiler switched off while it samples.",)
+    DESCRIPTION = (
+        "Turns off ComfyUI's compiler and CUDA graphs for the models sampled through this node only, "
+        "the same as the --disable-comfy-compiler launch flag but per workflow."
+    )
     FUNCTION = "patch"
     CATEGORY = "RulZnodes"
 

@@ -123,8 +123,8 @@ class RandomPromptSelector:
     def INPUT_TYPES(cls):
         return {
             "required": {
-                "prompt_file": (_list_text_files(),),
-                "seed": ("INT", {"default": 0, "min": 0, "max": 0xffffffffffffffff, "control_after_generate": True}),
+                "prompt_file": (_list_text_files(), {"tooltip": "A .txt file in the input folder with one prompt per line. Blank lines are skipped; every other line is a prompt. Use the upload button to add a file."}),
+                "seed": ("INT", {"default": 0, "min": 0, "max": 0xffffffffffffffff, "control_after_generate": True, "tooltip": "Picks the line: the same seed and file always give the same line. In sequential mode it is the line number, from 0."}),
             },
             # Optional and last, so workflows saved before they existed load unchanged.
             "optional": {
@@ -143,6 +143,10 @@ class RandomPromptSelector:
         }
 
     # index and total last, so links in workflows saved before they existed stay in place.
+    DESCRIPTION = (
+        "Outputs one line of a text file as a prompt, picked at random or in order by the seed. "
+        "Can also expand {a|b|c} choices and __name__ wildcards."
+    )
     RETURN_TYPES = ("STRING", "INT", "INT")
     RETURN_NAMES = ("prompt", "index", "total")
     OUTPUT_TOOLTIPS = (

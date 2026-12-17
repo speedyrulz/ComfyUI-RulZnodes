@@ -176,7 +176,7 @@ class RulZSaveImage:
                 }),
                 "suffix": ("STRING", {"default": "", "tooltip": "Added after the name, e.g. _edit."}),
                 "subfolder": ("STRING", {"default": "", "tooltip": "Folder inside ComfyUI's output folder, e.g. dataset/v1."}),
-                "format": (FORMATS, {"default": "png"}),
+                "format": (FORMATS, {"default": "png", "tooltip": "File type: png, jpeg (saved as .jpg) or webp."}),
                 "quality": ("INT", {
                     "default": 95, "min": 1, "max": 100,
                     "tooltip": "JPEG and WebP quality. WebP at 100 is lossless. PNG ignores it.",
@@ -201,7 +201,7 @@ class RulZSaveImage:
                     "tooltip": "Put before the caption, e.g. a trigger word. Followed by ', ' unless it ends "
                                "in a space or punctuation. With no caption, it is the whole caption.",
                 }),
-                "caption_extension": (CAPTION_EXTENSIONS, {"default": ".txt"}),
+                "caption_extension": (CAPTION_EXTENSIONS, {"default": ".txt", "tooltip": "File extension of the caption file saved next to each image. Only used when there is a caption or prefix."}),
             },
             "hidden": {"prompt": "PROMPT", "extra_pnginfo": "EXTRA_PNGINFO"},
         }

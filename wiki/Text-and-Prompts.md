@@ -1,26 +1,47 @@
 # Text and prompts
 
-
 ## RulZ Random Prompt Selector
 
 <img alt="RulZ Random Prompt Selector reading prompts.txt with seed 42, its output shown in a Preview as Text node" src="https://raw.githubusercontent.com/speedyrulz/ComfyUI-RulZnodes/main/assets/screenshots/random_prompt_selector.png" width="600">
 
-`RandomPromptSelector`: outputs one line from a text file of prompts, chosen by the seed.
+`RandomPromptSelector`: outputs one line from a text file of prompts, chosen by the seed, either at random or in
+order, and can fill in wildcards.
 
 | Input | Description |
 |---|---|
 | `prompt_file` | The `.txt` file to read, one prompt per line. Lists the `.txt` files at the top level of ComfyUI's `input` folder. |
 | `seed` | Picks the line. The same seed and file always give the same prompt. Adding or removing lines changes which line a seed picks. |
+| `mode` | `random` (default): the seed picks a line at random. `sequential`: the seed is the line number, from 0, wrapping at the end (seed 13 in a 10-line file is line 4). |
+| `wildcards` | Default off. On (**expand**): fills in `{a\|b\|c}` and `__name__` in the chosen line; see below. |
 
-**Output:** `prompt`.
+**Outputs:** `prompt`, `index` (which line, from 0) and `total` (how many prompts the file has). After a run the
+node shows `line n / total`.
 
 - **browse for text file** uploads a file from your computer into ComfyUI's `input` folder and selects it.
   Browsers can't give a node the path of a local file, so the node reads that copy: after editing the original,
   browse for it again to replace the copy. A file with the same name in `input` is overwritten.
-- The file is read as UTF-8 (a byte order mark is fine). Blank lines and spaces around a line are ignored. A
+- The file is read as UTF-8, or as UTF-16 when it starts with a byte order mark (Notepad's "Unicode"). Blank lines and spaces around a line are ignored. A
   file with no prompts stops the run with an error.
-- Set `control after generate` to `randomize` for a new prompt each run, or `fixed` to keep the same one. Editing
-  the file in `input` is picked up on the next run.
+- In `random` mode, set `control after generate` to `randomize` for a new prompt each run, or `fixed` to keep the same one.
+- **To go through the file in order**, set `mode` to `sequential` and `control after generate` to `increment`:
+  each run takes the next line. Set the seed to `0` to start again from the first line. A saved workflow or
+  image keeps its seed, so it reproduces the same line.
+- Editing the file in `input` is picked up on the next run.
+- Workflows saved before 1.22.0 load in `random` mode with wildcards off, and every seed picks the same line as
+  before.
+
+**Wildcards** (with `wildcards` on):
+
+- `{red|blue|green}` becomes one of the options. Options can be empty (`{|shiny }car`) and braces can be nested
+  (`{red|{dark|light} blue}`). Braces without a `|` are left as they are.
+- `__colour__` becomes a random line of `colour.txt`, looked for in `input/wildcards` first and then in `input`.
+  `__animals/pets__` reads `input/wildcards/animals/pets.txt`. A name can't reach outside those folders. A
+  missing or empty file stops the run with an error that names it.
+- A line from a wildcard file can contain choices and wildcards too; they are filled in up to 10 levels deep.
+  A file that names itself stops the run with an error instead of looping.
+- The choices come from the seed after the line is picked, so the same seed gives the same text, and a
+  different seed gives a different mix.
+- Editing a wildcard file is picked up on the next run.
 
 ## RulZ Generate Text
 
@@ -53,7 +74,7 @@ the order prompt, then image, then variation, so a node after this one runs once
 | `max_length` | The most tokens to write per answer. A token is about three quarters of a word. Default `512`. |
 | `sampling` | `on` draws each token at random within the limits below. `off` always takes the likeliest token. |
 | `temperature`, `top_k`, `top_p`, `min_p` | The sampling limits, as in Generate Text. Read only with `sampling` on. |
-| `repetition_penalty`, `presence_penalty` | Make tokens an answer already used less likely. Each answer counts its own tokens. `1.0` and `0` turn them off. |
+| `repetition_penalty`, `presence_penalty` | Make tokens an answer already used less likely. Each answer counts its own tokens. `1.0` turns the repetition penalty off and `0` the presence penalty; a repetition penalty of `0` is an error. |
 | `seed` | The same seed, settings and batch write the same text. A list of seeds asks the prompt once per seed. |
 | `variations` | Answers per prompt, 1 to 64. Needs `sampling` on: with it off every variation would be the same text, so one is written. |
 | `batch_size` | The most answers decoded at once, 1 to 64, default `8`. More answers than this are written in several passes. |
@@ -122,6 +143,7 @@ every run is billed to your Anthropic account.
 | `image` (optional) | A picture or an image batch to ask about. Up to 100 images per request. |
 | `image_mode` (optional) | `all images in one request`, or `one answer per image`, which asks the prompt once per image. |
 | `api_key` (optional) | Your API key. See the warning below. |
+| `cache` (optional) | `off` (default), `read and write` or `refresh`. Keeps answers on disk so an identical request is not sent again; see [Answer cache](#answer-cache). |
 
 **Outputs:** `text` and `thinking` (a summary of what Claude thought, empty when thinking is off). Both are lists
 with one entry per request, so a node after this one runs once per answer. The node status line shows the model
@@ -183,6 +205,7 @@ is billed to your OpenRouter account, except runs on free models (ids ending in 
 | `image_mode` (optional) | `all images in one request`, or `one answer per image`, which asks the prompt once per image. |
 | `data_policy` (optional) | Which providers OpenRouter may use for your prompt and images; see below. Default `no training on data`. |
 | `api_key` (optional) | Your API key. See the warning below. |
+| `cache` (optional) | `off` (default), `read and write` or `refresh`. Keeps answers on disk so an identical request is not sent again; see [Answer cache](#answer-cache). |
 
 **Outputs:** `text` and `thinking` (what the model showed of its thinking, empty when it shows none). Both are lists
 with one entry per request, so a node after this one runs once per answer. The node status line shows the model that
@@ -262,6 +285,7 @@ stops with an error and sends no request.
 | `image_mode` (optional) | `all images in one request`, or `one answer per image`, which asks the prompt once per image. |
 | `server_url` (optional) | Where LLM Suite's API server listens. Default `http://127.0.0.1:1234`. Works with or without a trailing slash or `/v1`. |
 | `api_key` (optional) | The API key of LLM Suite's API server, only needed when you set one there. See the warning below. |
+| `cache` (optional) | `off` (default), `read and write` or `refresh`. Keeps answers on disk so an identical request is not sent again; see [Answer cache](#answer-cache). |
 
 **Outputs:** `text` and `thinking` (what the model showed of its thinking, empty when it shows none). Both are lists
 with one entry per request, so a node after this one runs once per answer. The node status line shows the model that
@@ -319,3 +343,32 @@ variable. The node ignores proxy settings: a call to your own PC never goes thro
   64 MiB: with many large images, send fewer or use `one answer per image`.
 - An empty prompt with no image is an error. A reply cut off at `max_tokens` is returned with a note, and when
   thinking used up all the tokens and no text is left, the note says so.
+
+## Answer cache
+
+**RulZ Claude Vision**, **RulZ OpenRouter Vision** and **RulZ LLM Suite Vision** can keep their answers on disk, so
+running a workflow again (after a restart, a crash or a change further down the graph) does not ask, or bill, for
+answers you already have. Set `cache` on the node:
+
+- `off` (default): every request is sent, as before.
+- `read and write`: a request identical to one answered before gets the stored answer and is not sent. New answers
+  are stored.
+- `refresh`: every request is sent, and its answer replaces the stored one. Use it when you want a fresh answer to
+  the same request.
+
+**What counts as identical:** the same node, model, thinking setting, system prompt, prompt, `max_tokens`, `seed`
+and every image's pixels, plus `temperature` and `data_policy` where the node has them. For LLM Suite the model is
+the one actually loaded (its file), so loading another model gives new answers even with `loaded model` picked.
+Change the `seed` to get a new answer without leaving `read and write`.
+
+- Each request is looked up on its own: in a run with a list of prompts or **one answer per image**, only the new
+  ones are sent.
+- An answer from the cache shows *from cache: nothing sent* at the end of its status line (the rest of the line,
+  tokens and cost included, is from when it was first answered).
+- Only complete answers are stored: not errors, refusals, cancelled requests, or replies cut off at `max_tokens`
+  or without text.
+- When every answer of a run comes from the cache, **RulZ Claude Vision** needs no API key for that run.
+- Answers are kept in `ComfyUI/user/rulznodes/llm_cache`, up to 200 MB; past that the least recently used ones are
+  deleted. Delete the folder to empty the cache. It holds your prompts and the answers in plain text, but no
+  images and no keys.
+
