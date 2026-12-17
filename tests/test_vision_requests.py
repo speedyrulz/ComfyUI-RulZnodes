@@ -820,6 +820,8 @@ def test_cost_text(value, expected):
 
 def test_cost_never_shows_a_tiny_cost_as_zero():
     assert set(orv._cost(1e-13).replace("$", "").replace(".", "")) != {"0"}
+    assert orv._cost(1e-13) == "<$0.00000000001"
+    assert orv._cost(1e-11) == "$0.000000000010"
 
 
 def test_answer_feed_collects_text_thinking_and_usage():

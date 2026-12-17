@@ -23,6 +23,14 @@ from PIL import Image
 from conftest import load
 
 
+def symlink(target, link):
+    """os.symlink, or skip: Windows needs Developer Mode or admin rights for it."""
+    try:
+        symlink(target, link)
+    except (OSError, NotImplementedError) as e:
+        pytest.skip(f"cannot create symlinks here: {e}")
+
+
 def run(coro):
     return asyncio.run(coro)
 
@@ -520,7 +528,7 @@ def test_list_directory_filters_and_sorts_naturally(ib, tmp_path):
             (root / name).write_text("x")
     for d in ("b", "a10", "a2", ".git", "$RECYCLE.BIN"):
         (root / d).mkdir()
-    os.symlink(root / "missing", root / "broken.png")  # unreadable entry must not break the listing
+    symlink(root / "missing", root / "broken.png")  # unreadable entry must not break the listing
     resp = _list(ib, str(root))
     data = body_of(resp)
     assert resp.status == 200
@@ -598,7 +606,7 @@ def test_thumbnail_handles_other_modes_and_exif(ib, tmp_path):
 def test_thumbnail_refuses_what_is_not_an_image_file(ib, tmp_path):
     secret = tmp_path / "secret.txt"
     secret.write_text("top secret")
-    os.symlink(secret, tmp_path / "evil.png")  # an image name pointing at a text file
+    symlink(secret, tmp_path / "evil.png")  # an image name pointing at a text file
     (tmp_path / "dir.png").mkdir()
     (tmp_path / "broken.png").write_bytes(b"not an image")
     for path in ("", str(secret), str(tmp_path / "missing.png"), str(tmp_path / "dir.png"),
@@ -712,7 +720,7 @@ def test_import_refuses_non_images(ib, dirs, tmp_path):
 def test_import_does_not_copy_a_non_image_through_an_image_named_symlink(ib, dirs, tmp_path):
     secret = tmp_path / "secret.txt"
     secret.write_text("top secret")
-    os.symlink(secret, tmp_path / "innocent.png")
+    symlink(secret, tmp_path / "innocent.png")
     result = ib._import_all([str(tmp_path / "innocent.png")])
     leaked = [n for n in os.listdir(dirs["input"])
               if os.path.isfile(os.path.join(dirs["input"], n))
