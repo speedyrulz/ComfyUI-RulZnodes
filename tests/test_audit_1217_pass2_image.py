@@ -154,3 +154,25 @@ def test_to_float_rgb_does_not_convert_rgb(monkeypatch):
 def test_heic_preview_uses_image_utils_extensions():
     assert not hasattr(heic, "HEIF_EXTENSIONS") or heic.HEIF_EXTENSIONS is utils.HEIF_EXTENSIONS
     assert "def _heif_ext" not in open(heic.__file__).read()
+
+
+def test_truncated_file_still_loads_through_comfys_retry(tmp_path, monkeypatch):
+    # ComfyUI's node_helpers.pillow retries in Pillow's lenient mode; the first decode must happen inside it.
+    from PIL import ImageFile
+
+    def pillow(fn, arg):
+        try:
+            return fn(arg)
+        except (OSError, ValueError):
+            old, ImageFile.LOAD_TRUNCATED_IMAGES = ImageFile.LOAD_TRUNCATED_IMAGES, True
+            try:
+                return fn(arg)
+            finally:
+                ImageFile.LOAD_TRUNCATED_IMAGES = old
+    monkeypatch.setattr(utils.node_helpers, "pillow", pillow)
+    buf = io.BytesIO()
+    Image.effect_noise((200, 200), 64).convert("RGB").save(buf, "JPEG", quality=95)
+    path = tmp_path / "cut.jpg"
+    path.write_bytes(buf.getvalue()[: int(len(buf.getvalue()) * 0.6)])
+    image, _mask = utils.decode_image_file(str(path))
+    assert image.shape == (1, 200, 200, 3)

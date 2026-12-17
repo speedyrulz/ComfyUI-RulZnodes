@@ -159,3 +159,17 @@ def test_different_images_are_encoded_separately(make, monkeypatch):
     seen = _encode_spy(mod, monkeypatch)
     ask(image=[torch.rand(2, 8, 8, 3)], image_mode=[mod.IMAGE_MODES[1]], prompt=["a"])
     assert len(seen) == 2 and sent[0] != sent[1]
+
+
+def test_first_put_evicts_nothing_under_the_limit(store, monkeypatch):
+    # The low-water trim is only for a cache that went over the limit, never for the first count of a process.
+    monkeypatch.setattr(cache, "MAX_BYTES", 10_000)
+    i = 0
+    while sum(os.path.getsize(p) for p in _files(store)) < 9_300:  # over the 90% mark, under the limit
+        _put(i)
+        i += 1
+    before = len(_files(store))
+    assert sum(os.path.getsize(p) for p in _files(store)) < 10_000 - 100
+    monkeypatch.setattr(cache, "_known", None)  # a restart
+    _put(200, "y")
+    assert len(_files(store)) == before + 1

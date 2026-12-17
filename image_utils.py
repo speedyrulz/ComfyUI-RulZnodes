@@ -87,7 +87,10 @@ def decode_image_file(path, first_frame_only=False):
         # one is the photo.
         frames = (img,) if img.format == "MPO" else ImageSequence.Iterator(img)
         for frame in frames:
-            # exif_transpose copies the frame even with nothing to rotate; Pillow only rotates for 2..8.
+            # Decode inside ComfyUI's wrapper, which retries a truncated file in its lenient mode
+            # (exif_transpose used to be the first decode). It only copies the frame when there is
+            # nothing to rotate; Pillow rotates only for orientations 2..8.
+            node_helpers.pillow(lambda f: f.load(), frame)
             if frame.getexif().get(0x0112, 1) in (2, 3, 4, 5, 6, 7, 8):
                 frame = node_helpers.pillow(ImageOps.exif_transpose, frame)
 

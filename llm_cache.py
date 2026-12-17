@@ -124,7 +124,9 @@ def put(key, text, thinking, status):
             os.replace(tmp, path)
             tmp = None
             folder, written = cache_dir(), os.path.getsize(path) - replaced
-            if _known is None or _known[0] != folder or _known[1] + written > MAX_BYTES:
+            if _known is None or _known[0] != folder:
+                _known = (folder, _trim())  # first count: evict only what is over the limit
+            elif _known[1] + written > MAX_BYTES:
                 _known = (folder, _trim(int(MAX_BYTES * TRIM_TO)))
             else:
                 _known = (folder, _known[1] + written)
