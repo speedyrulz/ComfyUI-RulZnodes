@@ -61,6 +61,7 @@ const TARGETS = [
   },
 ];
 const SIZES = { S: 3, M: 2, L: 1 }; // thumbnails per row
+const SIZE_LABELS = { S: "Small", M: "Medium", L: "Large" };
 
 const CSS = `
 .rulz-ib { display: flex; flex-direction: column; height: 100%; min-height: 0; box-sizing: border-box;
@@ -88,8 +89,12 @@ const CSS = `
 .rulz-ib-info { color: var(--descrip-text, #999); font-size: 12px; flex: 1; min-width: 0;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .rulz-ib-error { color: var(--error-text, #ff8a8e); white-space: normal; }
+/* Inset for the tiles and folder rows: they sit in scrolling containers that would clip an outer ring. */
 .rulz-ib-item:focus-visible, .rulz-ib-dir:focus-visible { outline: 2px solid var(--p-primary-color, #4a90e2);
   outline-offset: -2px; }
+.rulz-ib button:focus-visible, .rulz-ib select:focus-visible, .rulz-ib input[type=text]:focus-visible {
+  outline: 2px solid var(--p-primary-color, #4a90e2); outline-offset: 2px; }
+.rulz-ib input[type=text]:focus { border-color: var(--p-primary-color, #4a90e2); }
 .rulz-ib-body { flex: 1; min-height: 0; display: flex; align-items: stretch; }
 .rulz-ib-list { flex: 1; min-width: 0; min-height: 0; overflow-y: auto; padding: 8px; display: grid;
   grid-template-columns: repeat(var(--rulz-ib-cols, 1), minmax(0, 1fr)); align-content: start;
@@ -169,6 +174,7 @@ let busy = false;
 
 // ---- DOM -------------------------------------------------------------------
 const pathInput = h("input", { type: "text", placeholder: "Folder path, e.g. D:\\Photos", spellcheck: false });
+pathInput.setAttribute("aria-label", "Folder path");
 const upButton = h("button", { title: "Parent folder" }, "Up");
 const refreshButton = h("button", { title: "Reload this folder" }, "Refresh");
 const dirList = h("div", { className: "rulz-ib-dirs" });
@@ -179,20 +185,26 @@ const sortSelect = h(
   h("option", { value: "name" }, "By name"),
   h("option", { value: "newest" }, "Newest first")
 );
+sortSelect.setAttribute("aria-label", "Thumbnail order");
 const filterInput = h("input", { type: "text", placeholder: "Filter by name", spellcheck: false });
+filterInput.setAttribute("aria-label", "Filter by name");
 const sizeSelect = h(
   "select",
   { title: "Thumbnail size" },
-  ...Object.keys(SIZES).map((k) => h("option", { value: k }, k))
+  // The stored values stay S/M/L (saved in localStorage); only the text is spelled out.
+  ...Object.entries(SIZE_LABELS).map(([k, label]) => h("option", { value: k }, label))
 );
+sizeSelect.setAttribute("aria-label", "Thumbnail size");
 const targetSelect = h(
   "select",
   { title: "The node the selected images are sent to", style: "flex: 1" },
   ...TARGETS.map((t) => h("option", { value: t.type }, `To: ${t.label}`))
 );
+targetSelect.setAttribute("aria-label", "The node the selected images are sent to");
 const allButton = h("button", { title: "Select every image the filter shows" }, "All");
-const noneButton = h("button", {}, "None");
+const noneButton = h("button", { title: "Clear the selection" }, "None");
 const list = h("div", { className: "rulz-ib-list", role: "listbox", ariaMultiSelectable: "true" });
+list.setAttribute("aria-label", "Images in this folder");
 const count = h("div", { className: "rulz-ib-count" });
 const loadButton = h("button", { className: "rulz-ib-load" });
 const root = h(
@@ -291,9 +303,18 @@ function renderDirs(dirs) {
       const el = h("div", { className: "rulz-ib-dir", title: d.path, tabIndex: 0, role: "button" }, `${d.name}/`);
       el.onclick = () => open(d.path);
       el.onkeydown = (e) => {
-        if (e.key !== "Enter" && e.key !== " ") return;
-        e.preventDefault();
-        open(d.path);
+        if (e.ctrlKey || e.metaKey || e.altKey) return; // Ctrl+Enter still queues the workflow
+        if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+          e.preventDefault();
+          e.stopPropagation();
+          (e.key === "ArrowDown" ? el.nextElementSibling : el.previousElementSibling)?.focus();
+        } else if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          e.stopPropagation(); // keep ComfyUI's canvas shortcuts out of the pane
+          open(d.path);
+        } else if (e.key === "Delete" || e.key === "Backspace") {
+          e.stopPropagation(); // the canvas would delete the selected nodes
+        }
       };
       return el;
     })
@@ -426,7 +447,7 @@ async function loadSelected() {
     }
     if (data.errors.length) {
       console.error("[RulZ Image Browser] could not load:", data.errors);
-      toast("error", `Could not load ${data.errors.length} file(s): ${data.errors.slice(0, 3).join("; ")}`);
+      toast("error", `Could not load ${plural(data.errors.length)}: ${data.errors.slice(0, 3).join("; ")}`);
     }
   } catch (e) {
     console.error("[RulZ Image Browser] load failed", e);
@@ -455,19 +476,95 @@ list.addEventListener("click", (e) => {
   const item = e.target.closest?.(".rulz-ib-item");
   if (item) toggleItem(item, e.shiftKey);
 });
-// Keyboard: Enter or Space does what a click does (Shift for a range).
+// Select every image from..to (inclusive) in `shown`.
+function selectRange(from, to) {
+  const [a, b] = from < to ? [from, to] : [to, from];
+  for (let i = a; i <= b; i++) selected.add(shown[i].path);
+}
+
+// Move focus to a thumbnail; with Shift, extend the selection from the anchor to it,
+// as Shift-click does (the anchor then moves there, the same as for a click).
+function focusItem(from, to, shiftKey) {
+  const item = list.children[to];
+  if (!item || item.dataset.index === undefined) return;
+  item.focus();
+  item.scrollIntoView({ block: "nearest" });
+  if (!shiftKey) return;
+  selectRange(anchor >= 0 && anchor < shown.length ? anchor : from, to);
+  anchor = to;
+  applySelection();
+}
+
+// Keyboard in the thumbnail grid: arrows move focus (up and down by a row, which is
+// SIZES[size] thumbnails), Home and End jump to the first and last, Shift with any of
+// them extends the selection; Enter or Space does what a click does (Shift for a
+// range); Ctrl/Cmd+A selects every shown image and Escape clears the selection.
+// The keys handled here, and Delete/Backspace, stop at the pane so ComfyUI's canvas
+// shortcuts (select all nodes, delete the selected nodes) do not also fire. Other
+// keys, such as Ctrl+Enter to queue the workflow, are left alone.
 list.addEventListener("keydown", (e) => {
-  if (e.key !== "Enter" && e.key !== " ") return;
   const item = e.target.closest?.(".rulz-ib-item");
-  if (!item) return;
+  const mod = e.ctrlKey || e.metaKey;
+  const last = shown.length - 1;
+  const cur = item ? Number(item.dataset.index) : -1;
+  const cols = SIZES[size];
+  let to = null; // the thumbnail to move focus to
+  if (mod && e.key.toLowerCase() === "a") {
+    e.preventDefault();
+    e.stopPropagation();
+    allButton.click();
+    return;
+  }
+  if (mod || e.altKey) return;
+  switch (e.key) {
+    case "Enter":
+    case " ":
+      if (!item) return;
+      e.preventDefault();
+      e.stopPropagation();
+      toggleItem(item, e.shiftKey);
+      return;
+    case "Escape":
+      if (!selected.size) return; // nothing to clear: let ComfyUI have the key
+      e.stopPropagation();
+      noneButton.click();
+      return;
+    case "Delete":
+    case "Backspace":
+      e.stopPropagation();
+      return;
+    case "ArrowLeft":
+      to = cur - 1;
+      break;
+    case "ArrowRight":
+      to = cur + 1;
+      break;
+    case "ArrowUp":
+      to = cur < cols ? cur : cur - cols; // the first row has nothing above it
+      break;
+    case "ArrowDown":
+      // From the row above a short last row, land on its last thumbnail.
+      to = cur + cols > last && Math.floor(cur / cols) < Math.floor(last / cols) ? last : cur + cols;
+      break;
+    case "Home":
+      to = 0;
+      break;
+    case "End":
+      to = last;
+      break;
+    default:
+      return;
+  }
   e.preventDefault();
-  toggleItem(item, e.shiftKey);
+  e.stopPropagation();
+  if (!item || last < 0) return;
+  focusItem(cur, Math.min(last, Math.max(0, to)), e.shiftKey);
 });
 // Shift-click would otherwise select the text in between.
 list.addEventListener("mousedown", (e) => e.shiftKey && e.preventDefault());
 
 pathInput.addEventListener("keydown", (e) => {
-  if (e.key === "Enter") open(pathInput.value);
+  if (e.key === "Enter") open(pathInput.value.trim());
   e.stopPropagation(); // keep ComfyUI's canvas shortcuts out of the text box
 });
 upButton.onclick = () => parent !== null && parent !== undefined && open(parent);

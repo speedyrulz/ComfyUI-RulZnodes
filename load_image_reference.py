@@ -18,6 +18,10 @@ def _count_of(value):
         return 1
 
 
+def _slot_tooltip(i):
+    return f"Image file for output image_{i}, from ComfyUI's input folder. Used when count is {i} or more."
+
+
 class LoadImageReferenceHEIC:
     """Several RulZ Load Image (HEIC) loaders in one node, for reference images.
     `count` slots are shown, validated, hashed and loaded; the frontend
@@ -28,11 +32,11 @@ class LoadImageReferenceHEIC:
         files = _list_images()
         # Only image_1 is required, so a workflow with fewer slots in use carries no
         # stale file names for the hidden ones.
-        optional = {name: (files,) for name in SLOT_NAMES[1:]}
+        optional = {name: (files, {"tooltip": _slot_tooltip(i)}) for i, name in enumerate(SLOT_NAMES[1:], start=2)}
         return {
             "required": {
-                "count": ("INT", {"default": 1, "min": 1, "max": MAX_SLOTS, "step": 1}),
-                SLOT_NAMES[0]: (files,),
+                "count": ("INT", {"default": 1, "min": 1, "max": MAX_SLOTS, "step": 1, "tooltip": f"How many images to load, from 1 to {MAX_SLOTS}. Slots above this number are hidden and output nothing."}),
+                SLOT_NAMES[0]: (files, {"tooltip": _slot_tooltip(1)}),
             },
             "optional": optional,
         }
@@ -40,6 +44,13 @@ class LoadImageReferenceHEIC:
     CATEGORY = "RulZnodes"
     RETURN_TYPES = ("IMAGE",) * MAX_SLOTS
     RETURN_NAMES = SLOT_NAMES
+    OUTPUT_TOOLTIPS = tuple(
+        f"The image chosen in {name}. Outputs above count are hidden and give no image." for name in SLOT_NAMES
+    )
+    DESCRIPTION = (
+        "Loads up to 16 images from the input folder, including HEIC and HEIF files, for use as reference images. "
+        "Set count to show that many image slots."
+    )
     FUNCTION = "load_images"
 
     def load_images(self, count=1, **slots):

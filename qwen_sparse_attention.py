@@ -181,7 +181,7 @@ class QwenSparseSageAttention:
     def INPUT_TYPES(cls):
         return {
             "required": {
-                "model": ("MODEL",),
+                "model": ("MODEL", {"tooltip": "A Qwen Image 2.1 model. Any other model keeps running dense attention."}),
                 "tau": ("FLOAT", {"default": 0.99, "min": 0.9, "max": 1.0, "step": 0.001,
                                   "tooltip": "Share of the estimated attention each query block keeps. Lower skips more blocks: faster, less exact."}),
                 "dense_layers": ("STRING", {"default": "0",
@@ -190,6 +190,12 @@ class QwenSparseSageAttention:
         }
 
     RETURN_TYPES = ("MODEL",)
+    OUTPUT_TOOLTIPS = ("The model with sparse attention added.",)
+    DESCRIPTION = (
+        "Speeds up Qwen Image 2.1 sampling by computing attention only for the key blocks that matter, using a "
+        "SageAttention kernel. Other models, and GPUs the kernel does not support (it needs SageAttention 2 and an "
+        "sm89 or sm120 NVIDIA GPU), fall back to dense attention."
+    )
     FUNCTION = "patch"
     CATEGORY = "RulZnodes"
 
