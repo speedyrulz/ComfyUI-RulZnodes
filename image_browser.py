@@ -140,6 +140,9 @@ def _import_one(src, input_dir):
     src = _clean_path(src)
     if not src or not _is_image(src) or not os.path.isfile(src):
         raise FileNotFoundError(f"not an image file: {src}")
+    # copy2 follows links, so a link named x.png must lead to an image file too.
+    if not _is_image(os.path.realpath(src)):
+        raise FileNotFoundError(f"not an image file: {src}")
 
     try:
         inside = os.path.commonpath([input_dir, src]) == input_dir
