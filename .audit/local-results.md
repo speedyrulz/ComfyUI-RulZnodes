@@ -93,3 +93,26 @@ is selected on the canvas.
 - Test 5: the photo was set on the node's file input directly, because the system file picker cannot be driven here.
 - Test 7: the server was stopped first. The system file picker was replaced by a script that hands over a small .txt
   file; the click on **browse for text file** and the failed upload were real.
+
+## Round 2
+
+Commit tested: 47ddf42 (1.28.6; the code is the same as 6b6976e). Same PC, versions and setup as round 1, with a newly
+started server and the browser file reloaded past its cache.
+
+| Test | Result (pass / fail / not run) | Notes |
+|---|---|---|
+| 2b. Keys stay out of the canvas from every control | pass | 13 controls x Delete, Backspace, Ctrl+A = 39 real key presses, reached with Tab. After every one, both canvas nodes were still there and only the same node was selected. |
+
+- Controls: path box, Up, Refresh, both folder rows, sort menu, All, None, filter box, size menu, To: menu, thumbnail 1,
+  send button. One image was selected first, so None and the send button were enabled.
+- Step 4: with a thumbnail focused, Ctrl+Enter queued the workflow and it ran successfully. Esc with a selection cleared
+  it and did not reach ComfyUI; Esc with nothing selected did reach ComfyUI.
+- Step 5: test 1 steps 3 to 8 gave the same results as in round 1.
+- Control check: with the canvas itself focused, Delete still deletes the selected node.
+- Backspace in the path box still edits the text.
+
+Small cosmetic point, not a failure: Ctrl+A on the pane's buttons or menus now does the browser's own "select all", so
+the text of the whole ComfyUI page is highlighted in blue. It was still highlighted after clicking None and a thumbnail.
+The new handler stops the key from reaching ComfyUI but does not cancel the browser's default action. Calling
+`preventDefault()` for Ctrl/Cmd+A when the focus is not in a text box should avoid it (not tried). Whether 1.28.3 also
+highlighted the text was not checked.
