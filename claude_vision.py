@@ -53,6 +53,11 @@ HAIKU_45_MAX_OUTPUT = 64000
 _AUTH_HELP = ("Claude did not accept the credentials (or none were found). Give a valid key in the api_key input, "
               "set the ANTHROPIC_API_KEY environment variable, put the key on the first line of anthropic_api_key.txt "
               "in the RulZnodes folder, or set ANTHROPIC_AUTH_TOKEN / sign in with `ant auth login`.")
+# The oldest anthropic SDK that takes every argument ask_claude sends (`fallbacks` arrived in 0.108.0).
+# Keep it in step with requirements.txt and pyproject.toml.
+MIN_SDK = "0.108.0"
+_OLD_SDK_HELP = ("The installed anthropic package is too old for RulZ Claude Vision (it needs {min} or newer, "
+                 "found {found}). Run: pip install -U anthropic (with ComfyUI's own Python), then restart ComfyUI.")
 
 _MODEL_CACHE = None
 _MODEL_LOCK = threading.Lock()
@@ -302,6 +307,8 @@ def ask_claude(client, model, level, system_prompt, prompt, images, max_tokens):
     except TypeError as e:  # the SDK raises this when it finds no credentials at all
         if "authentication" in str(e).lower():
             raise RuntimeError(_AUTH_HELP) from e
+        if "unexpected keyword argument" in str(e):  # an SDK older than MIN_SDK
+            raise RuntimeError(_OLD_SDK_HELP.format(min=MIN_SDK, found=getattr(anthropic, "__version__", "unknown"))) from e
         raise
     except anthropic.PermissionDeniedError as e:
         raise RuntimeError(f"This API key may not use {model} (permission denied): {getattr(e, 'message', e)}") from e
