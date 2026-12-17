@@ -2,9 +2,9 @@
 
 - Repository: speedyrulz/ComfyUI-RulZnodes
 - Branch: `audit/ui-ux`
-- Base: `main` at `6474724` (1.28.3). The branch bumps the version to 1.28.4.
+- Base: `main` at `b0ee187` (1.28.4). The branch bumps the version to 1.28.5.
 - Written by a cloud session with no GPU, no Windows and no ComfyUI. It checked the Python side with the CPU
-  test suite (392 passed, 2 skipped) and every changed `web/*.js` with `node --check`. Nothing in the
+  test suite (421 passed, 2 skipped) and every changed `web/*.js` with `node --check`. Nothing in the
   ComfyUI frontend was run, so the tests below need a real ComfyUI in a browser.
 
 ## Speed and VRAM
@@ -78,7 +78,7 @@ Covers: the `inputEl` guard and `read_only` (web/resize_image_advanced.js), the 
    `image` (was `IMAGE`) and the resolution text shows on the node.
 4. Turn Vue nodes mode off and repeat steps 2 and 3 in the classic canvas: the read-only resolution box shows
    "Output resolution (run to compute)" before the run.
-5. Load a workflow saved with 1.28.3 or earlier that uses this node with its first output connected. The link is
+5. Load a workflow saved with 1.28.4 or earlier that uses this node with its first output connected. The link is
    still connected after the load.
 
 Pass: no console error in either mode, the output is named `image`, old links survive.
@@ -104,7 +104,7 @@ Covers: the Python tooltip and description changes.
    Each shows a tooltip. Hover the node title of RulZ Disable Comfy Compiler and RulZ Qwen Sparse Sage
    Attention: each has a description.
 2. Run Resize Image Advanced on one image with width 1000, height 0, keep_proportion `pad`, divisible_by 32 on
-   this branch, then on the base commit (`git checkout 6474724`, restart ComfyUI, run the same, check out
+   this branch, then on the base commit (`git checkout b0ee187`, restart ComfyUI, run the same, check out
    `audit/ui-ux` again and restart). The resolution text matches.
 
 Pass: tooltips show, and the two runs give the same resolution.
@@ -122,7 +122,7 @@ When the fixes are done and checked, open a PR from `audit/ui-ux` into `main`. B
 test handoff, leave the PR open until the results are back and every test passes, then merge it. The repo's
 `.claude/ship.json` says how: wait for CI (never merge red), squash merge, PR title in the "Fix X and bump to
 N.N.N" form, and the version bump in `pyproject.toml` is the Comfy Registry release (fetch `main` before merging;
-if another PR took 1.28.4, bump again). Before merging, delete the `.audit` folder from the branch. After the
+if another PR took 1.28.5, bump again). Before merging, delete the `.audit` folder from the branch. After the
 merge, the user wants a summary of the changes posted in the project chat.
 
 ## Results template (copy to .audit/local-results.md)
