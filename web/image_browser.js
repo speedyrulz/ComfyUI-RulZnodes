@@ -620,7 +620,10 @@ loadButton.onclick = loadSelected;
 // would select every node. The list, folder rows and text boxes stop their keys already.
 root.addEventListener("keydown", (e) => {
   const mod = e.ctrlKey || e.metaKey;
-  if (e.key === "Delete" || e.key === "Backspace" || (mod && e.key.toLowerCase() === "a")) e.stopPropagation();
+  const selectAll = mod && e.key.toLowerCase() === "a";
+  if (e.key === "Delete" || e.key === "Backspace" || selectAll) e.stopPropagation();
+  // Outside the text boxes Ctrl+A would otherwise highlight the text of the whole page.
+  if (selectAll && e.target.tagName !== "INPUT") e.preventDefault();
 });
 
 async function firstOpen() {
