@@ -313,8 +313,9 @@ The resulting output resolution is shown on the node.
         if mask is not None:
             if mask.dim() == 2:
                 mask = mask[None]
-            if 1 < mask.shape[0] < B:
-                # ComfyUI's convention: a shorter mask batch cycles over the images.
+            if 1 < mask.shape[0] != B:
+                # ComfyUI's convention: a shorter mask batch cycles over the images, and a longer one is cut to
+                # them (pillarbox_blur would fail on it, the other modes would return more masks than images).
                 mask = mask[torch.arange(B) % mask.shape[0]]
         H2, W2 = (image_2.shape[1], image_2.shape[2]) if image_2 is not None else (None, None)
 
