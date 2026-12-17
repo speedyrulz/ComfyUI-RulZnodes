@@ -231,7 +231,9 @@ def _stitch_one(original, edited, crop_box, blend="mask", feather_px=16, grow_px
     m = _blur(m, feather_px)
     fade_sides = (x0 > 0, y0 > 0, x1 < width, y1 < height)
     m = (m * _edge_fade(bh, bw, feather_px, fade_sides, m.device, m.dtype)).clamp(0.0, 1.0)
-    m, _ = _match_batch(m, original, "mask", "original")
+    # A mask batch longer than a single-frame original (and edit) gives one result per mask frame.
+    m, original = _match_batch(m, original, "mask", "original")
+    edited, original = _match_batch(edited, original, "edited", "original")
 
     out = original.clone()
     region = out[:, y0:y1, x0:x1, :]

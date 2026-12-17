@@ -210,8 +210,8 @@ def _to_pil(frame):
     array = (frame.detach().float().clamp(0, 1) * 255.0).round().to(torch.uint8).cpu().numpy()
     if array.ndim == 2:
         array = array[:, :, None]
-    if array.shape[2] == 1:
-        array = np.repeat(array, 3, axis=2)
+    if array.shape[2] < 3:  # greyscale, or greyscale + alpha
+        array = np.repeat(array[:, :, :1], 3, axis=2)
     return Image.fromarray(array[:, :, :3], "RGB")
 
 
