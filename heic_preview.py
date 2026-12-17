@@ -15,7 +15,8 @@ from PIL import Image, ImageOps
 import folder_paths
 from server import PromptServer
 
-HEIF_EXTENSIONS = (".heic", ".heif")
+from .image_utils import HEIF_EXTENSIONS
+
 VIEW_PATHS = ("/view", "/api/view")
 _cache = {}  # (path, mtime) -> jpeg bytes
 _CACHE_MAX = 16
@@ -45,7 +46,7 @@ async def heic_view_middleware(request, handler):
         # aiohttp has already URL-decoded the query (as ComfyUI's /view uses it);
         # decoding again would turn a literal "%20" in a name into a space.
         filename = request.rel_url.query.get("filename", "")
-        if filename.lower().endswith(HEIF_EXTENSIONS):
+        if filename.lower().endswith(tuple(HEIF_EXTENSIONS)):
             try:
                 subfolder = request.rel_url.query.get("subfolder", "")
                 base = folder_paths.get_directory_by_type(

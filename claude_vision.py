@@ -53,6 +53,11 @@ HAIKU_45_MAX_OUTPUT = 64000
 _AUTH_HELP = ("Claude did not accept the credentials (or none were found). Give a valid key in the api_key input, "
               "set the ANTHROPIC_API_KEY environment variable, put the key on the first line of anthropic_api_key.txt "
               "in the RulZnodes folder, or set ANTHROPIC_AUTH_TOKEN / sign in with `ant auth login`.")
+# The oldest anthropic SDK that takes every argument ask_claude sends (`fallbacks` arrived in 0.108.0).
+# Keep it in step with requirements.txt and pyproject.toml.
+MIN_SDK = "0.108.0"
+_OLD_SDK_HELP = ("The installed anthropic package is too old for RulZ Claude Vision (it needs {min} or newer, "
+                 "found {found}). Run: pip install -U anthropic (with ComfyUI's own Python), then restart ComfyUI.")
 
 _MODEL_CACHE = None
 _MODEL_LOCK = threading.Lock()
@@ -246,6 +251,22 @@ def encode_image(frame):
     return {"type": "image", "source": {"type": "base64", "media_type": media, "data": data}}
 
 
+def run_encoder(encoder=None):
+    """An `encode_image` for one run that reuses the last frame's encoding: a list input repeats its image for
+    every prompt, so the same frame comes again and again. Only the last one is kept, so a run of many different
+    images holds no more encoded data than before.
+
+    `encoder` is how a node calls its own module-global `encode_image` (so a patched one is used); default: this module's."""
+    last = []
+
+    def encode(frame):
+        key = (frame.data_ptr(), tuple(frame.shape), tuple(frame.stride()), frame.dtype, str(frame.device))
+        if not last or last[0][0] != key:
+            last[:] = [(key, (encoder or encode_image)(frame))]
+        return last[0][1]
+    return encode
+
+
 def _status_line(requested, final, level, notes):
     serving = getattr(final, "model", None)
     parts = [str(serving or requested)]
@@ -302,6 +323,8 @@ def ask_claude(client, model, level, system_prompt, prompt, images, max_tokens):
     except TypeError as e:  # the SDK raises this when it finds no credentials at all
         if "authentication" in str(e).lower():
             raise RuntimeError(_AUTH_HELP) from e
+        if "unexpected keyword argument" in str(e):  # an SDK older than MIN_SDK
+            raise RuntimeError(_OLD_SDK_HELP.format(min=MIN_SDK, found=getattr(anthropic, "__version__", "unknown"))) from e
         raise
     except anthropic.PermissionDeniedError as e:
         raise RuntimeError(f"This API key may not use {model} (permission denied): {getattr(e, 'message', e)}") from e
@@ -425,10 +448,11 @@ class RulZClaudeVision:
                 clients.append(_make_client(widget_key))
             return clients[0]
 
+        encode = run_encoder(lambda frame: encode_image(frame))  # the jobs hold every frame for the whole run, so a key cannot be reused by another tensor
         answers, thoughts, statuses = [], [], []
         for text, system, frames, number in jobs:
             def send(text=text, system=system, frames=frames):
-                blocks = [encode_image(frame) for frame in frames]
+                blocks = [encode(frame) for frame in frames]
                 return ask_claude(client(), model_id, level, system, text, blocks, tokens)
 
             answer, thought, status = llm_cache.cached_call(
