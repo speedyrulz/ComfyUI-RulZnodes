@@ -86,3 +86,29 @@ nvvfx.NvVFXError: NvVFX_Load failed: An otherwise unspecified error has occurred
 free(): double free detected in tcache 2
 Aborted (core dumped)
 ```
+
+## Round 2
+
+Run on 2026-12-17.
+
+PC: as round 1 (RTX 4060 Ti 16 GB as the only visible GPU, driver 617.42, Python 3.12.3, torch 2.15.0+cu132, ComfyUI 0.48.0 at `c39f2c16`). What changed: a ComfyUI job was running on the PC's other GPU (RTX 5060 Ti) during the test; the 4060 Ti was at 0 % load with about 2 GB in use by the Windows desktop just before it started | base `<scratch>/base` at aa7b7d8, branch `<worktree>` at 7c8d15d
+
+| Case | Result | Peak VRAM base -> branch | Time base -> branch | Median per-round change |
+| --- | --- | --- | --- | --- |
+| auto_one_chunk | pass, identical | 998.2 -> 740.5 MiB (-26 %) | 477.2 -> 470.7 ms | -1.6 % |
+| manual_one_chunk | pass, identical | 998.3 -> 740.6 MiB (-26 %) | 472.9 -> 494.2 ms | +3.8 % |
+| manual_chunk2 | pass, identical | 231.8 -> 183.0 MiB (-21 %) | 964.2 -> 932.9 ms | -4.9 % |
+| manual_noedge | pass, identical | 868.9 -> 726.8 MiB (-16 %) | 393.1 -> 395.3 ms | +0.9 % |
+
+The script printed `ALL IDENTICAL` and exited with code 0. It was run once, as written (15 rounds, batch 8, 1024 px), and took 82 seconds including start-up. No case was over +5 %, so it was not repeated.
+
+Things to know when reading these numbers:
+
+- **`manual_one_chunk` passes but is still the slowest case against the base.** It is +3.8 % by the pass rule (median per-round change); the two median times in the table are 4.5 % apart. Round 1 had +6.5 % on the combined timings and +8 % as the median per-round change, but with a different method, so the rounds are not directly comparable. This is one run, and the script does not print the spread between rounds.
+- **The one-chunk peaks are not "at or below round 1's branch numbers", by 0.8 MiB.** `auto_one_chunk` was 739.7 and is now 740.5 MiB; `manual_one_chunk` was 739.8 and is now 740.6 MiB (+0.1 %). `manual_noedge` is the same (726.8 MiB). This was counted as a pass because every case is lower than the base.
+- `manual_chunk2` peaks 4.0 MiB higher on the branch than in round 1 (179.0 -> 183.0 MiB), with the same base peak (231.8 MiB). Round 2's script measures the peak with both checkouts in one process, which round 1's did not. Whether that or the code explains these small differences was not checked.
+
+Steps that were wrong or unclear, and what was done instead:
+
+1. The 4060 Ti was picked by its GPU UUID in `CUDA_VISIBLE_DEVICES` instead of a number, because index numbers can differ between tools on a PC with two GPUs. The script's own output confirms it ran on the RTX 4060 Ti.
+2. Nothing else. No code was changed.
