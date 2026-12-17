@@ -21,7 +21,6 @@ function getOrCreateWidget(node) {
   widget.options = widget.options || {};
   widget.options.read_only = true;
   // Display only: never saved with the workflow and never sent to the backend as an input.
-  widget.options = widget.options || {};
   widget.options.serialize = false;
   widget.serialize = false;
   widget.serializeValue = async () => undefined;

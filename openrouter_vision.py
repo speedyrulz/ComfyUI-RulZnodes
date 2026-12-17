@@ -30,7 +30,7 @@ import requests
 import comfy.model_management
 
 from . import llm_cache
-from .claude_vision import IMAGE_MODES, MAX_SEED, _at, encode_image
+from .claude_vision import IMAGE_MODES, MAX_SEED, _at, encode_image, run_encoder
 
 logger = logging.getLogger("RulZnodes.openrouter_vision")
 
@@ -778,11 +778,12 @@ class RulZOpenRouterVision:
                 ready.append((key, _meta_for(model_id)))
             return ready[0]
 
+        encode = run_encoder(lambda frame: encode_image(frame))  # the jobs hold every frame for the whole run, so a key cannot be reused by another tensor
         answers, thoughts, statuses = [], [], []
         for text, system, frames, number in jobs:
             def send(text=text, system=system, frames=frames, number=number):
                 key, meta = setup()
-                blocks = [encode_image(frame) for frame in frames]
+                blocks = [encode(frame) for frame in frames]
                 return ask_openrouter(model_id, meta, key, level, system, text, blocks, tokens, degrees, number, policy)
 
             answer, thought, status = llm_cache.cached_call(

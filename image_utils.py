@@ -55,7 +55,7 @@ def to_float_rgb(img: Image.Image) -> np.ndarray:
         # 32-bit float TIFF, already 0..1; convert("RGB") would clip it to 0..255.
         grey = np.clip(np.asarray(img, dtype=np.float32), 0.0, 1.0)
         return np.repeat(grey[..., None], 3, axis=-1)
-    return np.divide(np.asarray(img.convert("RGB")), np.float32(255), dtype=np.float32)
+    return np.divide(np.asarray(img if img.mode == "RGB" else img.convert("RGB")), np.float32(255), dtype=np.float32)
 
 
 def _mask_of(frame, w, h):
@@ -87,7 +87,9 @@ def decode_image_file(path, first_frame_only=False):
         # one is the photo.
         frames = (img,) if img.format == "MPO" else ImageSequence.Iterator(img)
         for frame in frames:
-            frame = node_helpers.pillow(ImageOps.exif_transpose, frame)
+            # exif_transpose copies the frame even with nothing to rotate; Pillow only rotates for 2..8.
+            if frame.getexif().get(0x0112, 1) in (2, 3, 4, 5, 6, 7, 8):
+                frame = node_helpers.pillow(ImageOps.exif_transpose, frame)
 
             if not output_images:
                 w, h = frame.size
