@@ -42,7 +42,8 @@ import requests
 import comfy.model_management
 
 from . import llm_cache
-from .claude_vision import IMAGE_MODES, MAX_SEED, _at, encode_image
+from .claude_vision import IMAGE_MODES, MAX_SEED, _at, encode_image, run_encoder
+from .openrouter_vision import _read_body, _short
 
 logger = logging.getLogger("RulZnodes.llm_suite_vision")
 
@@ -203,14 +204,6 @@ def get_models(wait=LIST_WAIT):
 
 
 # ---- talking to LLM Suite before the request ----
-
-def _short(text, limit=300):
-    """`text` on one line, tags removed (an HTML error page), and cut to about `limit` characters."""
-    text = re.sub(r"<(script|style)\b.*?</\1>", " ", str(text), flags=re.S | re.I)
-    text = re.sub(r"<[^>]+>", " ", text)
-    text = re.sub(r"\s+", " ", text).strip()
-    return text if len(text) <= limit else text[:limit].rstrip() + "..."
-
 
 def _error_message(text):
     """The message of an OpenAI-shaped error body `text`, or the text itself, short."""
@@ -473,16 +466,6 @@ def _transport_error(exc, base, model):
     if isinstance(exc, requests.RequestException):
         return RuntimeError(f"The connection to RulZ LLM Suite broke while {model} was answering ({type(exc).__name__}).")
     return RuntimeError(f"RulZ LLM Suite Vision failed while talking to LLM Suite ({type(exc).__name__}).")
-
-
-def _read_body(response, cap=8_000_000):
-    """The body of `response` as text, at most `cap` bytes."""
-    data = b""
-    for chunk in response.iter_content(65536):
-        data += chunk
-        if len(data) >= cap:
-            break
-    return data.decode("utf-8", errors="replace")
 
 
 def _stream_worker(q, stop, url, headers, data):
@@ -785,14 +768,24 @@ class RulZLLMSuiteVision:
         key = _checked_key(widget_key)
         entry = pick_model(list_models(base, key), wanted)
         shown, sent = entry["id"], _sent_id(entry)
-        if any(job[2] for job in jobs):
-            _check_vision(base, key, sent, shown)
-        where, note = where_it_runs(base, key, entry)
+        has_images = any(job[2] for job in jobs)
+        placed = []
 
+        def setup():
+            # On the first request actually sent, so a run answered from the cache does not call the server (or fail
+            # when LLM Suite is off). The vision check runs once per run when any job has images, before that send.
+            if not placed:
+                if has_images:
+                    _check_vision(base, key, sent, shown)
+                placed.append(where_it_runs(base, key, entry))
+            return placed[0]
+
+        encode = run_encoder(lambda frame: encode_image(frame))  # the jobs hold every frame for the whole run, so a key cannot be reused by another tensor
         answers, thoughts, statuses = [], [], []
         for text, system, frames, number in jobs:
             def send(text=text, system=system, frames=frames, number=number):
-                blocks = [encode_image(frame) for frame in frames]
+                where, note = setup()
+                blocks = [encode(frame) for frame in frames]
                 return ask_llm_suite(base, sent, shown, key, level, system, text, blocks, tokens, degrees, number,
                                      where, note)
 

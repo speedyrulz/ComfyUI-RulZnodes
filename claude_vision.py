@@ -251,6 +251,22 @@ def encode_image(frame):
     return {"type": "image", "source": {"type": "base64", "media_type": media, "data": data}}
 
 
+def run_encoder(encoder=None):
+    """An `encode_image` for one run that reuses the last frame's encoding: a list input repeats its image for
+    every prompt, so the same frame comes again and again. Only the last one is kept, so a run of many different
+    images holds no more encoded data than before.
+
+    `encoder` is how a node calls its own module-global `encode_image` (so a patched one is used); default: this module's."""
+    last = []
+
+    def encode(frame):
+        key = (frame.data_ptr(), tuple(frame.shape), tuple(frame.stride()), frame.dtype, str(frame.device))
+        if not last or last[0][0] != key:
+            last[:] = [(key, (encoder or encode_image)(frame))]
+        return last[0][1]
+    return encode
+
+
 def _status_line(requested, final, level, notes):
     serving = getattr(final, "model", None)
     parts = [str(serving or requested)]
@@ -432,10 +448,11 @@ class RulZClaudeVision:
                 clients.append(_make_client(widget_key))
             return clients[0]
 
+        encode = run_encoder(lambda frame: encode_image(frame))  # the jobs hold every frame for the whole run, so a key cannot be reused by another tensor
         answers, thoughts, statuses = [], [], []
         for text, system, frames, number in jobs:
             def send(text=text, system=system, frames=frames):
-                blocks = [encode_image(frame) for frame in frames]
+                blocks = [encode(frame) for frame in frames]
                 return ask_claude(client(), model_id, level, system, text, blocks, tokens)
 
             answer, thought, status = llm_cache.cached_call(
