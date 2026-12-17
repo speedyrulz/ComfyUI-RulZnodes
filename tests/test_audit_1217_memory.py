@@ -110,6 +110,25 @@ def test_deskin_peak_memory_is_lower():
     assert planes < 26, f"deskin peaked at {planes:.1f} float planes per frame"
 
 
+def test_deskin_one_chunk_measures_each_amplitude_map_once(monkeypatch):
+    """With one chunk the coring is applied right after the first pass, so the amplitude maps
+    are not computed a second time (that cost about 6 % on the GPU); with several chunks they are.
+    Both give the same result (to float rounding, as before: the FFTs run on other batch sizes)
+    and the same report."""
+    rgb = _skin(2, 64)
+    calls = []
+    real = dk._amplitude
+    monkeypatch.setattr(dk, "_amplitude", lambda c: calls.append(1) or real(c))
+    one = dk.deskin(rgb, period_px=6.0)
+    assert len(calls) == 2                                            # honeycomb + grid, once each
+    calls.clear()
+    two = dk.deskin(rgb, period_px=6.0, chunk=1)
+    assert len(calls) == 8                                            # 2 frames x 2 maps x 2 passes
+    for a, b in zip(one[:3], two[:3]):
+        assert torch.allclose(a, b, atol=1e-6)
+    assert one[3] == two[3]
+
+
 # -- Resize Image Advanced --------------------------------------------------------------------
 
 def _resize(image, mask=None, **overrides):

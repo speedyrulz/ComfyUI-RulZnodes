@@ -494,10 +494,26 @@ def deskin(rgb, mask=None, period_px=None, band_width=1.0, strength=1.0,
     #       ring for ~20 px.
     # Both need a median over the whole batch, so a first pass over the chunks measures
     # (and parks the components) and the last pass applies them.  The amplitude maps are not
-    # parked: the last pass computes them again from the parked components (the same numbers),
-    # which keeps two maps per frame fewer waiting, on the GPU when the batch is one chunk.
+    # parked.  With several chunks the last pass computes them again from the parked components
+    # (the same numbers), which is cheaper than sending them to `home` and back.  With one chunk
+    # the medians are known as soon as the first pass ends, so the coring is applied to the
+    # parked components right then and the maps go before the grain stage, without computing
+    # them twice.
     hcs, grids, grads = (_Parked(one, home) for _ in range(3))
     med_grad = med_hc = med_grid = 0.0
+    held = 0.0
+
+    def core(component, med, amp=None, m=None):
+        """`component` x its amplitude-coring weight, in place (the same numbers as
+        component * keep).  With `m`, also counts how much of the mask is held back."""
+        nonlocal held
+        keep = _core_keep(_amplitude(component) if amp is None else amp, med, edge_protect)
+        if m is not None:
+            out_of = 1 - keep[m > 0.5]
+            if out_of.numel():                                        # a chunk may have no masked pixel
+                held += out_of.mean().item() * out_of.numel()
+        return component.mul_(keep)
+
     if edge_protect > 0:
         s_grad, s_hc, s_grid = (_StrideMedian(tot["selected"]) for _ in range(3))
 
@@ -508,17 +524,28 @@ def deskin(rgb, mask=None, period_px=None, band_width=1.0, strength=1.0,
             s_grad.add(grad, m)
             grads.add(grad)
             honeycomb, grid = components(x)
-            s_hc.add(_amplitude(honeycomb), m)
+            amps[0] = _amplitude(honeycomb)
+            s_hc.add(amps[0], m)
             hcs.add(honeycomb)
             if grid is not None:
-                s_grid.add(_amplitude(grid), m)
+                amps[1] = _amplitude(grid)
+                s_grid.add(amps[1], m)
                 grids.add(grid)
+            if not one:
+                amps[:] = None, None
 
+        amps = [None, None]
         for i, a, b in each():
             measure(i, a, b)
         med_grad, med_hc = s_grad.median(), s_hc.median()
         if screen_door > 0:
             med_grid = s_grid.median()
+        if one:                                                       # core now (see above)
+            if med_hc > 0:
+                core(hcs.get(0), med_hc, amps[0], mask_for(0, *spans[0]))
+            if screen_door > 0 and med_grid > 0:
+                core(grids.get(0), med_grid, amps[1])
+        del amps
 
     # 4. grain ----------------------------------------------------------------
     # The noise fields are drawn whole and normalised over the whole batch.
@@ -531,35 +558,29 @@ def deskin(rgb, mask=None, period_px=None, band_width=1.0, strength=1.0,
         fine, fine_std = _noise_field(gen, B, h, w, spans, dev, lambda f: gaussian_blur(f, 0.5))
 
     outs, removeds = _Parked(one, home), _Parked(one, home)
-    held = 0.0
     tot.update(rms=0.0, area=0.0)
 
     def finish(i, a, b):
-        nonlocal held
         x = src[a:b].to(dev)
         m = mask_for(i, a, b)
         if edge_protect > 0:
             honeycomb = hcs.pop(i).to(dev)
             strong = _strong_edges(grads.pop(i).to(dev), med_grad, k=2 * edge_protect)  # shared by both zones
-            if med_hc > 0:
-                keep = _core_keep(_amplitude(honeycomb), med_hc, edge_protect)
-                out_of = 1 - keep[m > 0.5]
-                if out_of.numel():                                    # a chunk may have no masked pixel
-                    held += out_of.mean().item() * out_of.numel()
-                honeycomb = honeycomb * keep
+            if med_hc > 0 and not one:                                # (one chunk: cored already)
+                honeycomb = core(honeycomb, med_hc, m=m)
             honeycomb = honeycomb * edge_zone(strong, 1.5 / f0)
             grid = None
             if screen_door > 0:
                 grid = grids.pop(i).to(dev)
-                if med_grid > 0:
-                    grid = grid * _core_keep(_amplitude(grid), med_grid, edge_protect)
+                if med_grid > 0 and not one:
+                    grid = core(grid, med_grid)
                 grid = grid * edge_zone(strong, 20.0)
         else:
             honeycomb, grid = components(x)
         # honeycomb is this chunk's own temporary: adding in place gives the same numbers as
         # honeycomb + grid, and letting go of the maps no longer needed lowers this stage's peak.
         removed = honeycomb if grid is None else honeycomb.add_(grid)
-        honeycomb = grid = strong = keep = None
+        honeycomb = grid = strong = None
         filtered = x - removed
         tot["rms"] += ((removed.mean(dim=1, keepdim=True) ** 2) * m).sum().item()
         tot["area"] += m.sum().item()
