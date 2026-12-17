@@ -1,0 +1,2 @@
+# Wiki pages are copied to the GitHub wiki byte for byte by wiki-sync.yml.
+wiki/** -text
