@@ -1,10 +1,10 @@
 # Stability audit: local GPU and ComfyUI tests
 
 - Repository: speedyrulz/ComfyUI-RulZnodes
-- Base: `main` at commit `d038836` (version 1.28.2)
-- Branch: `audit/stability` (version 1.28.3)
+- Base: `main` at commit `b0ee187` (version 1.28.4)
+- Branch: `audit/stability` (version 1.28.5)
 - Written by a cloud session with no GPU, no Windows and no ComfyUI install. All CPU checks pass there:
-  `python -B -m pytest tests -q` gives 442 passed, 2 skipped (base: 374 passed, 2 skipped).
+  `python -B -m pytest tests -q` gives 475 passed, 2 skipped.
 
 The fixes and the CPU tests that cover them are in `tests/test_audit_stability_image.py` (A*),
 `tests/test_audit_stability_edit.py` (B*) and `tests/test_audit_stability_text.py` (C*). This
@@ -19,8 +19,8 @@ ComfyUI start and the ComfyUI frontend.
    test gets a new round added to this document and is handed off the same way.
 3. When everything is settled: delete the `.audit` folder from the branch, check that the PR's CI is
    green, and merge the PR into `main`. Per the repo's `.claude/ship.json`: squash merge, the version
-   bump (1.28.3) is already in the PR and merging publishes it to the Comfy Registry; fetch `main`
-   first and re-bump if another PR took 1.28.3. Never merge with red CI.
+   bump (1.28.5) is already in the PR and merging publishes it to the Comfy Registry; fetch `main`
+   first and re-bump if another PR took 1.28.5. Never merge with red CI.
 4. After the merge, post Jeff a summary of the changes in the project chat (his standing request).
 
 ## Placeholders
@@ -39,7 +39,7 @@ ComfyUI start and the ComfyUI frontend.
 ```bash
 cd <REPO>
 git fetch origin audit/stability && git checkout audit/stability
-git worktree add <BASE> d038836          # the base commit, for before/after comparisons
+git worktree add <BASE> b0ee187          # the base commit, for before/after comparisons
 mkdir -p <OUT>
 nvidia-smi                               # note the GPU, driver and free VRAM
 <PY> -c "import torch,sys;print(sys.version);print(torch.__version__, torch.version.cuda, torch.cuda.get_device_name(0))"
@@ -126,7 +126,7 @@ Restart the ComfyUI instance that loads this checkout (ask the user first; it mu
    or check `http://<host>:<port>/object_info` for 20+ classes with `RulZ` in their display names).
 2. **Qwen Sparse Sage, base vs branch (B2, B11).** Open the user's Qwen Image 2.1 workflow with the
    "RulZ Qwen Sparse Sage Attention" node, fixed seed, 20 steps. Run it once on the base (`git
-   checkout d038836` in the ComfyUI checkout, restart) and once on the branch. Record seconds per
+   checkout b0ee187` in the ComfyUI checkout, restart) and once on the branch. Record seconds per
    step and peak VRAM (ComfyUI log or `nvidia-smi --query-gpu=memory.used --format=csv -l 1`), and
    save both images. Pass: no error; the log still shows the "attention layers sparse at ..." line;
    the two images look the same (pixel diff, if measured, below 1/255 on average); speed and VRAM
@@ -151,7 +151,7 @@ covered by mocked CPU tests. Run them for real only if the user asks.
 # Stability audit: local results
 
 - Branch / commit tested: audit/stability @ <sha>
-- Base commit: d038836
+- Base commit: b0ee187
 - PC: <GPU>, driver <ver>, CUDA <ver>, OS <Windows/WSL version>
 - Python <ver>, torch <ver>, sageattention <ver or missing>, nvidia-vfx <ver or missing>, ComfyUI <commit or version>
 
