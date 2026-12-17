@@ -1,6 +1,7 @@
 """oftlora_loader: the file is split by key prefix, the parts are added in the order OFT, LoRA, LoKr, and zero
 strengths skip work. ComfyUI's loader and patcher are replaced by recording stand-ins."""
 import logging
+import os
 import sys
 import types
 
@@ -464,3 +465,18 @@ def test_node_registration():
     assert list(cls.INPUT_TYPES()["optional"]) == ["strength_lokr"]
     assert cls.CATEGORY == "RulZnodes" and cls.RETURN_TYPES == ("MODEL",)
     assert {"oft + lora", "oft lokr", "lora lokr", "oft lora lokr", "combined adapter"} <= set(cls.SEARCH_ALIASES)
+
+
+def test_file_replaced_under_the_same_name_is_read_again(node, tmp_path):
+    path = str(tmp_path / "retrained.safetensors")
+    node.files[path] = node.files["a.safetensors"]
+    with open(path, "wb") as f:
+        f.write(b"first")
+    node.load(FakeModel(), path, 1, 1)
+    node.load(FakeModel(), path, 0.5, 1)
+    assert node.loads.count(path) == 1
+    with open(path, "wb") as f:
+        f.write(b"retrained")  # another size, and a later time
+    os.utime(path, ns=(os.stat(path).st_mtime_ns + 10**9,) * 2)
+    node.load(FakeModel(), path, 1, 1)
+    assert node.loads.count(path) == 2

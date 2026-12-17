@@ -24,6 +24,15 @@ IMAGE_EXTENSIONS = {
 HEIF_EXTENSIONS = {".heic", ".heif"}
 
 
+def hash_file(digest, path, chunk=1 << 20):
+    """Feed a file to a hashlib object in 1 MB pieces, so a big file is never held in memory whole.
+    Gives the same digest as hashing the whole content at once."""
+    with open(path, "rb") as f:
+        for piece in iter(lambda: f.read(chunk), b""):
+            digest.update(piece)
+    return digest
+
+
 def image_extensions():
     """The extensions the loaders list: HEIC/HEIF only when pillow-heif is installed."""
     return IMAGE_EXTENSIONS | (HEIF_EXTENSIONS if HEIF_AVAILABLE else set())

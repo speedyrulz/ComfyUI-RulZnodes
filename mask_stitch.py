@@ -195,7 +195,9 @@ class RulZMaskStitch:
             n = max(len(v) for v in lists.values())
             image, total = original[0], None
             for i in range(n):
-                image, m = _stitch_one(image, **{k: v[min(i, len(v) - 1)] for k, v in lists.items()})
+                # After the first paste the image is this node's own copy: paste the rest into it
+                # instead of copying the whole image again for every crop.
+                image, m = _stitch_one(image, **{k: v[min(i, len(v) - 1)] for k, v in lists.items()}, inplace=i > 0)
                 total = m if total is None else torch.maximum(total, m)
             return ([image], [total])
         lists["original"] = original
@@ -209,7 +211,9 @@ class RulZMaskStitch:
 
 
 def _stitch_one(original, edited, crop_box, blend="mask", feather_px=16, grow_px=0,
-                resize_method="lanczos", mask=None):
+                resize_method="lanczos", mask=None, inplace=False):
+    """inplace: paste into `original` itself (it must be the caller's own tensor) where its
+    batch already matches the edit's, instead of into a copy."""
     _, height, width, channels = original.shape
     x0, y0, x1, y1 = _check_box(crop_box, height, width)
     bh, bw = y1 - y0, x1 - x0
@@ -221,6 +225,7 @@ def _stitch_one(original, edited, crop_box, blend="mask", feather_px=16, grow_px
         region, edited = _match_batch(region, edited, "original", "edited")
         edited = torch.cat([edited, region], dim=-1)
     edited = edited[..., :channels]
+    source = original
     original, edited = _match_batch(original, edited, "original", "edited")
 
     if blend == "mask" and mask is not None:
@@ -235,7 +240,8 @@ def _stitch_one(original, edited, crop_box, blend="mask", feather_px=16, grow_px
     m, original = _match_batch(m, original, "mask", "original")
     edited, original = _match_batch(edited, original, "edited", "original")
 
-    out = original.clone()
+    # A batch _match_batch expanded is a view of one frame: it always needs its own copy.
+    out = original if inplace and original is source else original.clone()
     region = out[:, y0:y1, x0:x1, :]
     out[:, y0:y1, x0:x1, :] = edited * m[..., None] + region * (1.0 - m[..., None])
 

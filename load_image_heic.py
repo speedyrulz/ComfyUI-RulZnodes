@@ -52,10 +52,7 @@ class LoadImageWithFilenameHEIC:
     @classmethod
     def IS_CHANGED(cls, image):
         image_path = folder_paths.get_annotated_filepath(image)
-        m = hashlib.sha256()
-        with open(image_path, "rb") as f:
-            m.update(f.read())
-        return m.digest().hex()
+        return image_utils.hash_file(hashlib.sha256(), image_path).hexdigest()
 
     @classmethod
     def VALIDATE_INPUTS(cls, image):
