@@ -19,8 +19,8 @@ pillow-heif 1.9.0, numpy 2.5.5, OS Windows 11 Pro (10.0.26200) with WSL Ubuntu 2
 | 1. Grid keyboard | pass | 12 images. All steps as written. End/Home also checked in Large, where the list really scrolls: the target was in view both times. |
 | 2. Keys stay out of the canvas | **fail** (steps 1 to 6 pass, the pass line does not hold) | From thumbnails and folder rows nothing leaks. From the pane's **buttons and menus**, Delete/Backspace delete the selected canvas node, and Ctrl+A (tried on Up) selects the canvas nodes. See Failures. |
 | 3. Focus rings and labels | pass | Every stop shows `solid 2px rgb(74, 144, 226)` with Tab, none after a mouse click on All or a thumbnail. Text boxes also get the coloured border. None's title is "Clear the selection". All five aria-labels present. |
-| 4. Resize in Vue nodes mode | pass | No console error in either mode. Output is `image`. The text box is read-only in both modes. A workflow saved on 6474724 kept its link. See the ComfyUI frontend note below about the resolution text. |
-| 5. Person Select toolbar | pass | sam3.1_multiplex_fp16, 4 people found, about 17 s from upload to result, including the model load. Click: 1 of 4 selected. Clear selection: selection back to `[]`. Titles and both focus rings correct. |
+| 4. Resize in Vue nodes mode | pass, with a caveat | In classic mode the resolution text did not appear after several real clicks on Run, though it did after others. ComfyUI's own text node failed the same way, so the cause looks to be outside this pack (see the frontend note below). No console error in either mode. Output is `image`. The text box is read-only in both modes. A workflow saved on 6474724 kept its link. |
+| 5. Person Select toolbar | pass | sam3.1_multiplex_fp16, 4 people found, about 17 s from upload to result, including the model load. Click: 1 of 4 selected. Clear selection: selection back to `[]`. Titles and both focus rings correct. VRAM in use on the whole card: 1929 MiB before, 2261 MiB after the first detection, at most 2431 MiB seen while selecting and clearing. The first model load was not sampled, so the real peak may be higher. |
 | 6. Tooltips and same output | pass | resolution base: `992 x 640 (0.61 MP), image_1 1234 x 777`; branch: the same. The output pixels are identical too (max difference 0). All 6 input tooltips and both title descriptions show on hover. |
 | 7. Random Prompt upload error | pass | Red toast "Could not upload prompts_test.txt: Failed to fetch". No alert() call, page not blocked. |
 
@@ -55,9 +55,11 @@ is selected on the canvas.
 - **ComfyUI frontend 1.61.17 sometimes does not call a node's `onExecuted`.** In classic mode the resolution text stayed
   empty or old after some successful runs, although the server sent the `executed` event with the right text. It is
   not specific to this pack: ComfyUI's own "Preview as Text" node in the same workflow missed the same runs.
-  With both nodes wired up: 12 of 12 runs queued by script reached both nodes; 4 of 4 runs queued by a real click on
-  Run right after that reached neither. Other real clicks on Run did work. The trigger was not found, and this was not
-  run on the base commit. Example:
+  With both nodes wired up: 12 of 12 runs started by a scripted click on the Run button (`element.click()`) reached
+  both nodes; 4 of 4 runs started by a real mouse click on Run right after that reached neither. Other real clicks on Run did work. The trigger was not found, and this was not
+  run on the base commit. It may also be an effect of this test setup: the app's browser pane was not on screen, so
+  the page ran in the background (down to about 1 FPS at times), and parts of the graphs were built by script. It was
+  not checked in a normal browser window. Example:
 
   ```
   1376: event=1 resize=1 PreviewAny=1 shown=true
