@@ -93,14 +93,19 @@ ComfyUI frontend with sidebar tabs; on an older one the console says the browser
 - The first time it opens it shows the last folder used, or else your home folder.
 - Folders and images whose names start with `.` or `$` are not listed.
 - The folder's images are shown as thumbnails, **By name** or **Newest first**. HEIC / HEIF files are included
-  when `pillow-heif` is installed. The **S** / **M** / **L** menu sets the thumbnail size: three, two or one per
-  row. The pane remembers it.
+  when `pillow-heif` is installed. The **Small** / **Medium** / **Large** menu sets the thumbnail size: three, two
+  or one per row. The pane remembers it.
 - **Filter by name** shows only the images whose names contain the text (upper and lower case alike). Escape
   clears it. The line above says how many of the folder's images it shows.
 - Click a thumbnail to select or deselect it; Shift-click selects the range from the last clicked one.
   **All** selects every image the filter shows and **None** clears the selection. Images stay selected when
   the filter hides them, and are still sent. Opening another folder clears the selection. The counter to the
   right of the thumbnails shows how many are selected; it and the send button stay in view while you scroll.
+- With the keyboard: Tab to a thumbnail, then the arrow keys move between thumbnails (up and down by a row),
+  Home and End go to the first and last, and Enter or Space selects or deselects. Shift with an arrow key, Home or
+  End selects the range, Ctrl+A selects every image the filter shows and Esc clears the selection. In the folder
+  list, the up and down arrows move between folders and Enter opens one. While the focus is anywhere in the pane,
+  these keys, Delete and Backspace do not reach ComfyUI's canvas, so they never select or delete nodes.
 - The **To:** menu picks the node the images go to. The pane remembers it.
 
   | To | Button | What the node gets |

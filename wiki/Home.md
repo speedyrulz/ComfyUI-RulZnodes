@@ -13,16 +13,19 @@ Click a node for its full reference. Pages: [[Image-Loading]], [[Image-Editing]]
 | [**RulZ Load Image (HEIC)**](Image-Loading#rulz-load-image-heic) | Load images, including `.heic` / `.heif`, with a filename output. |
 | [**RulZ Load Image Batch (HEIC)**](Image-Loading#rulz-load-image-batch-heic) | The same loader with a list: each queued run uses the next image. |
 | [**RulZ Load Image (HEIC) - Reference**](Image-Loading#rulz-load-image-heic---reference) | Up to 16 image slots on one node, for reference images. |
-| [**RulZ Image Browser**](Image-Loading#rulz-image-browser) | Sidebar tab (not a node): browse a folder and send images to the batch loader. |
-| [**RulZ Simple Load Image Batch**](Image-Loading#rulz-simple-load-image-batch) | Steps through a folder one image per run and resumes where it stopped. |
+| [**RulZ Image Browser**](Image-Loading#rulz-image-browser) | Sidebar tab (not a node): browse and filter a folder and send images to the batch, reference, single-image or Person Select node. |
+| [**RulZ Simple Load Image Batch**](Image-Loading#rulz-simple-load-image-batch) | Steps through a folder (HEIC too, subfolders optional) one image per run and resumes where it stopped. |
+| [**RulZ Save Image**](Image-Loading#rulz-save-image) | Saves under the loader's file name as PNG, JPEG or WebP, with an optional caption `.txt` for datasets. |
 | [**RulZ Mask Intelligent Crop**](Image-Editing#rulz-mask-intelligent-crop) | Crops to a mask with padding, an aspect limit and divisible-by snapping. |
-| [**RulZ Resize Image Advanced**](Image-Editing#rulz-resize-image-advanced) | Resize Image v2 with megapixel, scale-factor and input-size targets. |
+| [**RulZ Mask Stitch**](Image-Editing#rulz-mask-stitch) | Pastes an edited crop back into the original, resized and feathered; can combine one crop per person into one image. |
+| [**RulZ Resize Image Advanced**](Image-Editing#rulz-resize-image-advanced) | Resize Image v2 with megapixel, scale-factor and input-size targets, and a horizontal flip. |
 | [**RulZ DeskinTexture**](Image-Editing#rulz-deskintexture) | Removes honeycomb skin texture and restores natural grain. |
-| [**RulZ Person Select (SAM3)**](Image-Editing#rulz-person-select-sam3) | Click a person in the preview to get a mask of them and a mask of everyone else. |
+| [**RulZ Person Select (SAM3)**](Image-Editing#rulz-person-select-sam3) | Click a person in the preview to get a mask of them and a mask of everyone else, or get one mask per person with no clicking. |
 | [**RulZ Disable Comfy Compiler**](Model-Tools#rulz-disable-comfy-compiler) | Per-workflow replacement for the `--disable-comfy-compiler` flag. |
 | [**RulZ Qwen Sparse Sage Attention**](Model-Tools#rulz-qwen-sparse-sage-attention) | Block-sparse SageAttention for Qwen Image 2.1, about 23% faster steps at 4 MP. |
 | [**RulZ Load Model, CLIP and VAE**](Model-Tools#rulz-load-model-clip-and-vae) | Load Diffusion Model, Load CLIP and Load VAE in one node. |
-| [**RulZ Random Prompt Selector**](Text-and-Prompts#rulz-random-prompt-selector) | A random line from a text file of prompts, chosen by the seed. |
+| [**RulZ OFT + LoRA + LoKr Loader**](Model-Tools#rulz-oft--lora--lokr-loader) | Loads a RulZ AI Trainer combined file (OFT + LoRA, OFT + LoKr, LoRA + LoKr or all three): rotation first, the rest on top, a strength for each. |
+| [**RulZ Random Prompt Selector**](Text-and-Prompts#rulz-random-prompt-selector) | A line from a text file of prompts, at random or in order, with `{a\|b}` and `__file__` wildcards. |
 | [**RulZ Generate Text**](Text-and-Prompts#rulz-generate-text) | Writes several answers in one pass; eight take about as long as one. |
 | [**RulZ Claude Vision**](Text-and-Prompts#rulz-claude-vision) | Asks Claude about images through the Anthropic API (paid). |
 | [**RulZ OpenRouter Vision**](Text-and-Prompts#rulz-openrouter-vision) | Asks any OpenRouter model about images (paid, except `:free` models). |

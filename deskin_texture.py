@@ -672,7 +672,7 @@ class DeSkinTexture:
     def INPUT_TYPES(cls):
         return {
             "required": {
-                "image": ("IMAGE",),
+                "image": ("IMAGE", {"tooltip": "The image to fix. A batch is processed frame by frame; an alpha channel is kept."}),
                 "detect": (["auto", "manual"], {"default": "auto",
                            "tooltip": "auto: find the pattern's size from the image's spectrum. manual: use period_px."}),
                 "period_px": ("FLOAT", {"default": 8.0, "min": 2.0, "max": 256.0, "step": 0.5,

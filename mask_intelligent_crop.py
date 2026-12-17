@@ -280,8 +280,8 @@ class MaskIntelligentCrop:
                 }),
             },
             "optional": {
-                "image": ("IMAGE",),
-                "mask": ("MASK",),
+                "image": ("IMAGE", {"tooltip": "Optional. The image to crop. Without a mask it passes through uncropped."}),
+                "mask": ("MASK", {"tooltip": "Optional. The masked area decides the crop. Without an image, only the mask is cropped. An empty mask leaves everything uncropped."}),
             },
         }
 
