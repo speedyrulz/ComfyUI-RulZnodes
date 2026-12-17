@@ -1,5 +1,8 @@
 """Shared decoding for the RulZ image loaders: the file types, HEIC/HEIF support and the
 PIL -> tensor conversion."""
+import os
+import struct
+
 import numpy as np
 import torch
 from PIL import Image, ImageOps, ImageSequence
@@ -53,7 +56,7 @@ def to_float_rgb(img: Image.Image) -> np.ndarray:
         return np.repeat(grey[..., None], 3, axis=-1)
     if img.mode == "F":
         # 32-bit float TIFF, already 0..1; convert("RGB") would clip it to 0..255.
-        grey = np.clip(np.asarray(img, dtype=np.float32), 0.0, 1.0)
+        grey = np.clip(np.nan_to_num(np.asarray(img, dtype=np.float32), nan=0.0), 0.0, 1.0)
         return np.repeat(grey[..., None], 3, axis=-1)
     return np.divide(np.asarray(img if img.mode == "RGB" else img.convert("RGB")), np.float32(255), dtype=np.float32)
 
@@ -76,6 +79,8 @@ def decode_image_file(path, first_frame_only=False):
     TIFF) give a batch; frames whose size differs from the first are skipped. A multi-picture
     JPEG (MPO) gives only its main photo.
     """
+    if os.path.splitext(str(path))[1].lower() in HEIF_EXTENSIONS and not HEIF_AVAILABLE:
+        raise RuntimeError(f"HEIC/HEIF images need pillow-heif: pip install pillow-heif ({path})")
     img = node_helpers.pillow(Image.open, path)
     try:
         output_images = []
@@ -86,23 +91,29 @@ def decode_image_file(path, first_frame_only=False):
         # as a second stereo view or a depth map as further frames; only the first
         # one is the photo.
         frames = (img,) if img.format == "MPO" else ImageSequence.Iterator(img)
-        for frame in frames:
-            # Decode inside ComfyUI's wrapper, which retries a truncated file in its lenient mode
-            # (exif_transpose used to be the first decode). It only copies the frame when there is
-            # nothing to rotate; Pillow rotates only for orientations 2..8.
-            node_helpers.pillow(lambda f: f.load(), frame)
-            if frame.getexif().get(0x0112, 1) in (2, 3, 4, 5, 6, 7, 8):
-                frame = node_helpers.pillow(ImageOps.exif_transpose, frame)
+        try:
+            for frame in frames:
+                # Decode inside ComfyUI's wrapper, which retries a truncated file in its lenient mode
+                # (exif_transpose used to be the first decode). It only copies the frame when there is
+                # nothing to rotate; Pillow rotates only for orientations 2..8.
+                node_helpers.pillow(lambda f: f.load(), frame)
+                if frame.getexif().get(0x0112, 1) in (2, 3, 4, 5, 6, 7, 8):
+                    frame = node_helpers.pillow(ImageOps.exif_transpose, frame)
 
+                if not output_images:
+                    w, h = frame.size
+                if frame.size != (w, h):
+                    continue
+
+                output_images.append(torch.from_numpy(to_float_rgb(frame))[None,])
+                output_masks.append(_mask_of(frame, w, h).unsqueeze(0))
+                if first_frame_only:
+                    break  # later frames of an animation are never decoded
+        except (OSError, EOFError, struct.error, IndexError) as e:  # what Pillow raises for a cut-off later frame
             if not output_images:
-                w, h = frame.size
-            if frame.size != (w, h):
-                continue
-
-            output_images.append(torch.from_numpy(to_float_rgb(frame))[None,])
-            output_masks.append(_mask_of(frame, w, h).unsqueeze(0))
-            if first_frame_only:
-                break  # later frames of an animation are never decoded
+                raise  # the first frame must decode
+            print(f"[RulZ image loader] {path} is damaged after frame {len(output_images)}; "
+                  f"keeping the frames read so far ({e})")
     finally:
         img.close()
 

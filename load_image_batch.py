@@ -189,13 +189,20 @@ class LoadImageBatchSimple:
         directory = _resolve_dir(directory)
         if not os.path.isdir(directory):
             return f"Directory not found: {directory}"
-        if not _has_images(directory, recursive):
+        try:
+            has_images = _has_images(directory, recursive)
+        except OSError as e:
+            return f"Cannot read {directory}: {e}"
+        if not has_images:
             return f"No images found in: {directory}"
         return True
 
     def load(self, directory, reset, loop, recursive=False):
         directory = _resolve_dir(directory)
-        files = _list_images(directory, recursive)
+        try:
+            files = _list_images(directory, recursive)
+        except OSError as e:
+            raise RuntimeError(f"Load Image Batch: cannot read the folder '{directory}': {e}") from e
         key = _state_key(directory, recursive)
         total = len(files)
         if total == 0:
@@ -208,7 +215,7 @@ class LoadImageBatchSimple:
                 state = {}
             try:
                 index = 0 if reset else max(0, int(state.get(key, 0)))
-            except (TypeError, ValueError):  # a hand-edited or damaged entry: start from the first image
+            except (TypeError, ValueError, OverflowError):  # a hand-edited or damaged entry: start from the first image
                 index = 0
 
             if index >= total:
@@ -246,8 +253,11 @@ class LoadImageBatchSimple:
         name = os.path.splitext(filename.rsplit("/", 1)[-1])[0]
         print(f"[LoadImageBatchSimple] {index + 1}/{total}: {filename}")
 
+        text = f"{index + 1} / {total}  —  {filename}"
+        if not save_progress:
+            text += "  (progress file unreadable: progress is not saved, see the console)"
         return {
-            "ui": {"text": [f"{index + 1} / {total}  —  {filename}"]},
+            "ui": {"text": [text]},
             "result": (image, filename, total, index, mask, name),
         }
 

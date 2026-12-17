@@ -235,7 +235,7 @@ function setup(node) {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(body),
       });
-      const data = await resp.json();
+      const data = await resp.json().catch(() => null);   // an HTML error page is not JSON
       if (seq !== state.seq) return;
       // Replaced by a newer request from this node; its reply is the one to show.
       if (resp.status === 409 && data?.error === "stale") return;
@@ -245,7 +245,7 @@ function setup(node) {
         scheduleRefresh(BUSY_RETRY_MS);
         return;
       }
-      if (!resp.ok) throw new Error(data?.error ?? `${resp.status} ${resp.statusText}`);
+      if (!resp.ok || !data) throw new Error(data?.error ?? `${resp.status} ${resp.statusText}`);
       const map = await decodeLabels(data.labels);
       if (seq !== state.seq) return;
       state.map = map;

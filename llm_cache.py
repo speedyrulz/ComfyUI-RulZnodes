@@ -77,8 +77,9 @@ def get(key):
 
 
 def complete(text, status):
-    """Whether an answer may be stored: it has text and was not cut off."""
-    return bool(str(text or "").strip()) and "cut off at max_tokens" not in str(status or "")
+    """Whether an answer may be stored: it has text and was not cut off or stopped early."""
+    status = str(status or "")
+    return bool(str(text or "").strip()) and "cut off at max_tokens" not in status and "stopped early:" not in status
 
 
 def _trim(limit=None):

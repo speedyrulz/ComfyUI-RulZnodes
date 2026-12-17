@@ -20,6 +20,7 @@ from PIL import Image, ImageOps
 import folder_paths
 from server import PromptServer
 
+from . import image_utils as _image_utils
 from .image_utils import hash_file, image_extensions, to_float_rgb
 from .load_image_batch import _natural_key
 
@@ -138,6 +139,9 @@ def _import_one(src, input_dir):
     input folder. Mirrors ComfyUI's upload: a file that is already there with the
     same content is reused, a different file with the same name gets " (n)"."""
     src = _clean_path(src)
+    if (src and os.path.splitext(src)[1].lower() in _image_utils.HEIF_EXTENSIONS
+            and not _image_utils.HEIF_AVAILABLE and os.path.isfile(src)):
+        raise RuntimeError("HEIC/HEIF images need pillow-heif: pip install pillow-heif")
     if not src or not _is_image(src) or not os.path.isfile(src):
         raise FileNotFoundError(f"not an image file: {src}")
 
@@ -154,7 +158,7 @@ def _import_one(src, input_dir):
     source_hash = None
     with _import_lock:
         while os.path.exists(dest):
-            if os.path.getsize(src) == os.path.getsize(dest):
+            if os.path.isfile(dest) and os.path.getsize(src) == os.path.getsize(dest):
                 if source_hash is None:
                     source_hash = _sha256(src)
                 if source_hash == _sha256(dest):
@@ -176,8 +180,11 @@ def _import_one(src, input_dir):
 
 
 def _import_all(paths):
-    input_dir = os.path.abspath(folder_paths.get_input_directory())
-    os.makedirs(input_dir, exist_ok=True)
+    try:
+        input_dir = os.path.abspath(folder_paths.get_input_directory())
+        os.makedirs(input_dir, exist_ok=True)
+    except OSError as e:
+        return {"files": [], "errors": [str(e)]}
     files, errors = [], []
     for src in paths:
         try:

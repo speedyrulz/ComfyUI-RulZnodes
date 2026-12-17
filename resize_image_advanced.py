@@ -313,6 +313,16 @@ The resulting output resolution is shown on the node.
         if mask is not None:
             if mask.dim() == 2:
                 mask = mask[None]
+            elif mask.dim() == 4:
+                # [B,1,H,W] or [B,H,W,1] (same as Mask Intelligent Crop)
+                if mask.shape[1] == 1:
+                    mask = mask[:, 0]
+                elif mask.shape[-1] == 1:
+                    mask = mask[..., 0]
+                else:
+                    raise ValueError(f"Resize Image Advanced: unsupported mask shape {tuple(mask.shape)}, connect a MASK ([B,H,W])")
+            elif mask.dim() != 3:
+                raise ValueError(f"Resize Image Advanced: unsupported mask shape {tuple(mask.shape)}, connect a MASK ([B,H,W])")
             if 1 < mask.shape[0] != B:
                 # ComfyUI's convention: a shorter mask batch cycles over the images, and a longer one is cut to
                 # them (pillarbox_blur would fail on it, the other modes would return more masks than images).
@@ -415,9 +425,13 @@ The resulting output resolution is shown on the node.
                 raise ImportError("NVIDIA RTX Video Super Resolution is not available. Please install the nvidia-vfx library and ensure you have a compatible NVIDIA GPU.")
             nvvfx_ctx = nvvfx.VideoSuperRes(nvvfx.effects.QualityLevel.ULTRA)
             nvvfx_sr = nvvfx_ctx.__enter__()
-            nvvfx_sr.output_width = max(8, round(width / 8) * 8)
-            nvvfx_sr.output_height = max(8, round(height / 8) * 8)
-            nvvfx_sr.load()
+            try:
+                nvvfx_sr.output_width = max(8, round(width / 8) * 8)
+                nvvfx_sr.output_height = max(8, round(height / 8) * 8)
+                nvvfx_sr.load()
+            except BaseException:
+                nvvfx_ctx.__exit__(None, None, None)    # the finally below is not reached yet: don't leak the effect
+                raise
 
         def _process_subbatch(in_image, in_mask, pad_left, pad_right, pad_top, pad_bottom):
             out_image = in_image if in_image.device == device else in_image.to(device)
