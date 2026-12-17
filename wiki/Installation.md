@@ -15,7 +15,8 @@ Then restart ComfyUI and hard-refresh the browser. All nodes are in the **RulZno
 
 `requirements.txt` installs `pillow-heif` (HEIC/HEIF support; without it the HEIC loaders handle the usual
 formats only and the console says so) and `anthropic` (only for RulZ Claude Vision). Nothing else is installed
-for you.
+for you. Both have a minimum version (pillow-heif 1.3.0, anthropic 0.108.0), so running the `pip install`
+again after an update also upgrades a copy that is too old.
 
 
 ## Extra requirements
