@@ -27,6 +27,7 @@ CACHE_TOOLTIP = (
 )
 CACHED_NOTE = "from cache: nothing sent"
 MAX_BYTES = 200 * 1024 * 1024
+TRIM_TO = 0.9  # past MAX_BYTES, put() trims to this share of it, so the next walk is about a tenth of the limit away
 KEY_VERSION = 1
 _lock = threading.Lock()
 # (cache folder, bytes in it): counted by the last _trim, plus what put() wrote since. put() walks
@@ -113,14 +114,20 @@ def put(key, text, thinking, status):
     try:
         with _lock:
             os.makedirs(os.path.dirname(path), exist_ok=True)
+            try:
+                replaced = os.path.getsize(path)  # a refresh overwrites: its old bytes are not extra
+            except OSError:
+                replaced = 0
             fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix=".tmp-", suffix=".json")
             with os.fdopen(fd, "w", encoding="utf-8") as f:
                 json.dump({"text": text, "thinking": thinking, "status": status, "saved": time.time()}, f)
             os.replace(tmp, path)
             tmp = None
-            folder, written = cache_dir(), os.path.getsize(path)
-            if _known is None or _known[0] != folder or _known[1] + written > MAX_BYTES:
-                _known = (folder, _trim())
+            folder, written = cache_dir(), os.path.getsize(path) - replaced
+            if _known is None or _known[0] != folder:
+                _known = (folder, _trim())  # first count: evict only what is over the limit
+            elif _known[1] + written > MAX_BYTES:
+                _known = (folder, _trim(int(MAX_BYTES * TRIM_TO)))
             else:
                 _known = (folder, _known[1] + written)
     except OSError as e:

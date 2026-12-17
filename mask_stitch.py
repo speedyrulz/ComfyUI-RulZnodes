@@ -28,7 +28,7 @@ import torch.nn.functional as F
 
 import comfy.utils
 
-from .mask_intelligent_crop import CROP_BOX, _normalize_mask
+from .mask_intelligent_crop import CROP_BOX, _normalize_mask, _resize_mask
 
 BLEND_MODES = ["mask", "whole crop"]
 RESIZE_METHODS = ["lanczos", "bicubic", "bilinear", "area", "nearest-exact"]
@@ -69,12 +69,6 @@ def _resize_image(image, height, width, method):
         return image
     out = comfy.utils.common_upscale(image.movedim(-1, 1), width, height, method, "disabled")
     return out.movedim(1, -1).clamp(0.0, 1.0)
-
-
-def _resize_mask(mask, height, width):
-    if mask.shape[1] == height and mask.shape[2] == width:
-        return mask
-    return F.interpolate(mask.unsqueeze(1), size=(height, width), mode="bilinear", align_corners=False)[:, 0]
 
 
 def _grow(mask, px):
@@ -197,8 +191,9 @@ class RulZMaskStitch:
             for i in range(n):
                 # After the first paste the image is this node's own copy: paste the rest into it
                 # instead of copying the whole image again for every crop.
-                image, m = _stitch_one(image, **{k: v[min(i, len(v) - 1)] for k, v in lists.items()}, inplace=i > 0)
-                total = m if total is None else torch.maximum(total, m)
+                image, m, box = _stitch_one(image, **{k: v[min(i, len(v) - 1)] for k, v in lists.items()},
+                                            inplace=i > 0, box_mask=True)
+                total = _max_into(total, m, box, image.shape[1], image.shape[2])
             return ([image], [total])
         lists["original"] = original
         n = max(len(v) for v in lists.values())
@@ -210,10 +205,23 @@ class RulZMaskStitch:
         return (images, masks)
 
 
+def _max_into(total, m, box, height, width):
+    """Running max of blend masks. Only the crop box can be non-zero, so allocate the full-frame
+    total once and take the max on that slice, instead of a full-frame mask and max per crop."""
+    x0, y0, x1, y1 = box
+    if total is None:
+        total = torch.zeros((m.shape[0], height, width), device=m.device, dtype=m.dtype)
+    elif m.shape[0] > total.shape[0] == 1:
+        total = total.expand(m.shape[0], height, width).clone()  # batch 1 meets batch n: broadcast
+    total[:, y0:y1, x0:x1] = torch.maximum(total[:, y0:y1, x0:x1], m)
+    return total
+
+
 def _stitch_one(original, edited, crop_box, blend="mask", feather_px=16, grow_px=0,
-                resize_method="lanczos", mask=None, inplace=False):
+                resize_method="lanczos", mask=None, inplace=False, box_mask=False):
     """inplace: paste into `original` itself (it must be the caller's own tensor) where its
-    batch already matches the edit's, instead of into a copy."""
+    batch already matches the edit's, instead of into a copy.
+    box_mask: return (out, m, box) with only the crop-box mask, not a full-frame blend mask."""
     _, height, width, channels = original.shape
     x0, y0, x1, y1 = _check_box(crop_box, height, width)
     bh, bw = y1 - y0, x1 - x0
@@ -245,6 +253,8 @@ def _stitch_one(original, edited, crop_box, blend="mask", feather_px=16, grow_px
     region = out[:, y0:y1, x0:x1, :]
     out[:, y0:y1, x0:x1, :] = edited * m[..., None] + region * (1.0 - m[..., None])
 
+    if box_mask:
+        return (out, m, (x0, y0, x1, y1))
     blend_mask = torch.zeros((out.shape[0], height, width), device=out.device, dtype=out.dtype)
     blend_mask[:, y0:y1, x0:x1] = m
     return (out, blend_mask)

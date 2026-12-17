@@ -326,13 +326,18 @@ class MaskIntelligentCrop:
             padding_percent = (padding_top, padding_bottom, padding_left, padding_right)
         box = compute_crop_box(mask, padding_percent, divisible_by, mask_threshold, height, width,
                                padding_reference, ASPECT_LIMITS.get(aspect_limit))
-        mask = _resize_mask(mask, height, width)
+        resized = _resize_mask(mask, height, width)
+        resized_new = resized is not mask
+        mask = resized
         if box is None:
             # Empty mask: return the inputs at full size.
             return (image, mask, make_crop_box(0, 0, width, height, width, height))
 
         x0, y0, x1, y1 = box
         cropped_mask = mask[:, y0:y1, x0:x1]
+        if resized_new:
+            # A view would keep the whole resized frame alive in the output cache.
+            cropped_mask = cropped_mask.clone()
         cropped_image = image[:, y0:y1, x0:x1, :] if image is not None else None
         return (cropped_image, cropped_mask, make_crop_box(x0, y0, x1, y1, width, height))
 
