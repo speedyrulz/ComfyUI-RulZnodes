@@ -116,13 +116,38 @@ Hard to trigger on purpose. If you can (for example by stopping ComfyUI after th
 **browse for text file**), the error shows as a red toast and the page is not blocked by a dialog. Otherwise
 mark it "not run".
 
+## Round 2 (after the round 1 results)
+
+Round 1 (`.audit/local-results.md`) passed tests 1 and 3 to 7. Test 2 failed: Delete/Backspace on the pane's
+buttons and menus deleted the selected canvas node, and Ctrl+A on them selected every node. Fix: one keydown
+handler on the whole pane (`web/image_browser.js`, after `loadButton.onclick`) stops Delete, Backspace and
+Ctrl/Cmd+A from reaching ComfyUI wherever the focus is in the pane. The branch also merged `main` (#52, tests) and
+is now 1.28.6; the merged tests pass on CPU (860 passed, 2 skipped).
+
+Run only this, on the branch head, with the same setup as round 1 (restart ComfyUI and hard-refresh the browser):
+
+### 2b. Keys stay out of the canvas from every control
+1. Add two nodes to the canvas and select one.
+2. In the browser pane, Tab to each of: path box, Up, Refresh, a folder row, sort menu, All, None, filter box,
+   size menu, To: menu, a thumbnail, the send button (select an image first so None and the send button are
+   enabled). On each, press Delete, then Backspace, then Ctrl+A.
+3. After each key, the selected canvas node is still there and no other canvas node got selected. (Delete and
+   Backspace in the two text boxes edit the text, as before.)
+4. With a thumbnail focused, Ctrl+Enter still queues the workflow, and Esc with nothing selected still reaches
+   ComfyUI.
+5. Repeat test 1 steps 3 to 8 quickly to confirm the grid keys still work.
+
+Pass: no canvas node is deleted or selected from any control, and steps 4 and 5 behave as in round 1.
+
+Add the round 2 results to `.audit/local-results.md` under a "## Round 2" heading (same table format, one row).
+
 ## How this audit finishes (shipping rule)
 
 When the fixes are done and checked, open a PR from `audit/ui-ux` into `main`. Because this audit has a local
 test handoff, leave the PR open until the results are back and every test passes, then merge it. The repo's
 `.claude/ship.json` says how: wait for CI (never merge red), squash merge, PR title in the "Fix X and bump to
 N.N.N" form, and the version bump in `pyproject.toml` is the Comfy Registry release (fetch `main` before merging;
-if another PR took 1.28.5, bump again). Before merging, delete the `.audit` folder from the branch. After the
+if another PR took 1.28.6, bump again). Before merging, delete the `.audit` folder from the branch. After the
 merge, the user wants a summary of the changes posted in the project chat.
 
 ## Results template (copy to .audit/local-results.md)

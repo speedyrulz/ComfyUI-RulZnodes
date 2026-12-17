@@ -102,8 +102,8 @@ ComfyUI frontend with sidebar tabs; on an older one the console says the browser
 - With the keyboard: Tab to a thumbnail, then the arrow keys move between thumbnails (up and down by a row),
   Home and End go to the first and last, and Enter or Space selects or deselects. Shift with an arrow key, Home or
   End selects the range, Ctrl+A selects every image the filter shows and Esc clears the selection. In the folder
-  list, the up and down arrows move between folders and Enter opens one. While the focus is in the pane, these keys
-  (and Delete) do not reach ComfyUI's canvas, so they never select or delete nodes.
+  list, the up and down arrows move between folders and Enter opens one. While the focus is anywhere in the pane,
+  these keys, Delete and Backspace do not reach ComfyUI's canvas, so they never select or delete nodes.
 - The **To:** menu picks the node the images go to. The pane remembers it.
 
   | To | Button | What the node gets |

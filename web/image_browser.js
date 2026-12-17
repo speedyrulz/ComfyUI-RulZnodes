@@ -615,6 +615,13 @@ noneButton.onclick = () => {
   applySelection();
 };
 loadButton.onclick = loadSelected;
+// The pane's buttons and menus have no key handlers of their own, so without this
+// Delete/Backspace on them would delete the nodes selected on the canvas and Ctrl+A
+// would select every node. The list, folder rows and text boxes stop their keys already.
+root.addEventListener("keydown", (e) => {
+  const mod = e.ctrlKey || e.metaKey;
+  if (e.key === "Delete" || e.key === "Backspace" || (mod && e.key.toLowerCase() === "a")) e.stopPropagation();
+});
 
 async function firstOpen() {
   // Last folder used, else the home folder, else the list of drives.
