@@ -22,6 +22,7 @@ _MODULES = (
     "llm_suite_vision",
     "load_model_clip_vae",
     "oftlora_loader",
+    "strength_sweep",
 )
 
 NODE_CLASS_MAPPINGS = {}
