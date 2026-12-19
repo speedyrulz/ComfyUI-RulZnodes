@@ -15,6 +15,7 @@ Click a node for its full reference. Pages: [[Image-Loading]], [[Image-Editing]]
 | [**RulZ Load Image (HEIC) - Reference**](Image-Loading#rulz-load-image-heic---reference) | Up to 16 image slots on one node, for reference images. |
 | [**RulZ Image Browser**](Image-Loading#rulz-image-browser) | Sidebar tab (not a node): browse and filter a folder and send images to the batch, reference, single-image or Person Select node, or the folder to Simple Load Image Batch. |
 | [**RulZ Simple Load Image Batch**](Image-Loading#rulz-simple-load-image-batch) | Steps through a folder (HEIC too, subfolders optional) one image per run and resumes where it stopped. |
+| [**RulZ Dataset Check**](Image-Loading#rulz-dataset-check) | Finds blurry, too small and duplicate images in a training dataset and sorts them out, with a report. |
 | [**RulZ Save Image**](Image-Loading#rulz-save-image) | Saves under the loader's file name as PNG, JPEG or WebP, with an optional caption `.txt` for datasets. |
 | [**RulZ Mask Intelligent Crop**](Image-Editing#rulz-mask-intelligent-crop) | Crops to a mask with padding, an aspect limit and divisible-by snapping. |
 | [**RulZ Mask Stitch**](Image-Editing#rulz-mask-stitch) | Pastes an edited crop back into the original, resized and feathered; can combine one crop per person into one image. |

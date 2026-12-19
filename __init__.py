@@ -7,6 +7,7 @@ _MODULES = (
     "load_image_heic",
     "load_image_reference",
     "load_image_batch",
+    "dataset_check",
     "mask_intelligent_crop",
     "mask_stitch",
     "resize_image_advanced",
