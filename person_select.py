@@ -93,7 +93,7 @@ def _request_id(body):
     client = body.get("client")
     try:
         number = int(body.get("seq"))
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):  # OverflowError: JSON Infinity
         return None, 0
     if not isinstance(client, str) or not 0 < len(client) <= 64:
         return None, 0

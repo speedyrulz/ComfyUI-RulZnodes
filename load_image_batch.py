@@ -152,8 +152,8 @@ class LoadImageBatchSimple:
         return {
             "required": {
                 "directory": ("STRING", {"default": "", "tooltip": "Folder to read. Empty = ComfyUI's input folder. ~ and quoted paths work."}),
-                "reset": ("BOOLEAN", {"default": False, "label_on": "restart from first image", "label_off": "resume"}),
-                "loop": ("BOOLEAN", {"default": True, "label_on": "wrap around at end", "label_off": "stay on last image"}),
+                "reset": ("BOOLEAN", {"default": False, "label_on": "restart from first image", "label_off": "resume", "tooltip": "Off: continue from where the last run stopped (progress is remembered per folder). On: load the first image. While it is on, every run loads the first image, so turn it off again after one run."}),
+                "loop": ("BOOLEAN", {"default": True, "label_on": "wrap around at end", "label_off": "stay on last image", "tooltip": "What happens after the last image. On: start again from the first. Off: keep loading the last image."}),
             },
             # Optional and last, so workflows saved before it existed load unchanged.
             "optional": {
@@ -178,6 +178,10 @@ class LoadImageBatchSimple:
     )
     FUNCTION = "load"
     CATEGORY = "RulZnodes"
+    DESCRIPTION = (
+        "Loads the images of a folder one at a time, one per queued run, and remembers where it stopped. "
+        "Queue it several times to go through the whole folder."
+    )
 
     @classmethod
     def IS_CHANGED(cls, directory, reset, loop, recursive=False):

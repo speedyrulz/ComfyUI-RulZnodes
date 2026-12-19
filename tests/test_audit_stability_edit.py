@@ -249,8 +249,14 @@ def test_b2_sage_out_of_memory_is_not_swallowed(monkeypatch):
 
 
 # ---------------------------------------------------------------- Person Select
-def test_b13_cached_float_image_is_not_shared():
+def test_b13_cached_float_image_is_not_shared(monkeypatch):
     """B13: an in-place edit of the returned float image must not change the cache."""
+    for sub in ("ops", "sd"):       # person_select imports them; the shared conftest does not stub them
+        name = f"comfy.{sub}"
+        if name not in sys.modules:
+            monkeypatch.setitem(sys.modules, name, types.ModuleType(name))
+        if not hasattr(sys.modules["comfy"], sub):
+            monkeypatch.setattr(sys.modules["comfy"], sub, sys.modules[name], raising=False)
     ps = load("person_select")
     image = torch.rand(1, 8, 8, 3) * 0.37       # not 8-bit values -> kept as float
     cached = ps._CachedImage(image)

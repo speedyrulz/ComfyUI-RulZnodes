@@ -85,7 +85,19 @@ function clientId() {
   return globalThis.crypto?.randomUUID?.() ?? `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
 }
 
+// The toolbar buttons use inline styles, which cannot express :focus-visible, so the
+// focus ring comes from one stylesheet shared by every node.
+function addStyles() {
+  if (document.getElementById("rulz-ps-style")) return;
+  const style = document.createElement("style");
+  style.id = "rulz-ps-style";
+  style.textContent =
+    ".rulz-ps-btn:focus-visible { outline: 2px solid var(--p-primary-color, #4a90e2); outline-offset: 2px; }";
+  document.head.append(style);
+}
+
 function setup(node) {
+  addStyles();
   const widget = (name) => node.widgets?.find((w) => w.name === name);
   const imageWidget = widget("image");
   const selectionWidget = widget("selection");
@@ -110,9 +122,12 @@ function setup(node) {
   bar.style.cssText = `display:flex;align-items:center;gap:6px;height:${TOOLBAR_HEIGHT - 4}px;flex:none;font:12px sans-serif;`;
   const uploadBtn = document.createElement("button");
   uploadBtn.textContent = "Upload image";
+  uploadBtn.title = "Upload an image to this node";
   const clearBtn = document.createElement("button");
-  clearBtn.textContent = "Clear";
+  clearBtn.textContent = "Clear selection";
+  clearBtn.title = "Deselect every mask";
   for (const b of [uploadBtn, clearBtn]) {
+    b.className = "rulz-ps-btn";
     b.style.cssText =
       "cursor:pointer;padding:4px 8px;flex:none;font-size:12px;white-space:nowrap;border-radius:4px;" +
       "border:1px solid var(--border-color, #444);background:var(--comfy-input-bg, #222);color:var(--input-text, #ddd);";

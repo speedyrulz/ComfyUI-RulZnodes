@@ -218,21 +218,21 @@ class ResizeImageV2Advanced:
             "required": {
                 "image_1": ("IMAGE", {"tooltip": "The image that gets resized."}),
                 "use_input_size": (s.input_size_modes, {"default": "off", "tooltip": "Use image_1's or image_2's width and height as the width/height settings (image_2 is only used for its size). Combined with divisible_by this outputs the closest valid resolution to that image."}),
-                "width": ("INT", {"default": 512, "min": 0, "max": MAX_RESOLUTION, "step": 1}),
-                "height": ("INT", {"default": 512, "min": 0, "max": MAX_RESOLUTION, "step": 1}),
+                "width": ("INT", {"default": 512, "min": 0, "max": MAX_RESOLUTION, "step": 1, "tooltip": "Target width in pixels. 0 means automatic: with resize, pad and total_pixels it follows image_1's aspect ratio from height; with stretch and crop it keeps image_1's own width. If both width and height are 0, the target is image_1's size."}),
+                "height": ("INT", {"default": 512, "min": 0, "max": MAX_RESOLUTION, "step": 1, "tooltip": "Target height in pixels. 0 means automatic: with resize, pad and total_pixels it follows image_1's aspect ratio from width; with stretch and crop it keeps image_1's own height. If both width and height are 0, the target is image_1's size."}),
                 "upscale_mode": (s.upscale_modes, {"default": "disabled", "tooltip": "disabled: use width/height as-is.\nupscale_by: multiply both edges of the target size.\ntotal_megapixels: scale the target size to the nearest total pixel count."}),
                 "upscale_by": ("FLOAT", {"default": 1.0, "min": 0.01, "max": 100.0, "step": 0.01, "tooltip": "Edge multiplier used when upscale_mode is 'upscale_by'."}),
                 "total_megapixels": ("FLOAT", {"default": 1.0, "min": 0.01, "max": 1000.0, "step": 0.01, "tooltip": "Target total pixel count in megapixels (1 MP = 1024*1024 px) used when upscale_mode is 'total_megapixels'."}),
-                "upscale_method": (s.upscale_methods, {"default": "lanczos"}),
-                "keep_proportion": (s.keep_proportion_modes, {"default": "crop"}),
-                "pad_color": ("STRING", {"default": "0, 0, 0", "tooltip": "Color to use for padding."}),
-                "crop_position": (["center", "top", "bottom", "left", "right"], {"default": "center"}),
-                "divisible_by": ("INT", {"default": 32, "min": 0, "max": 512, "step": 1}),
+                "upscale_method": (s.upscale_methods, {"default": "lanczos", "tooltip": "How pixels are interpolated. lanczos runs on the CPU only: with device set to gpu it raises an error. nvidia_rtx_vsr uses NVIDIA RTX Video Super Resolution and needs the nvidia-vfx package and an NVIDIA GPU."}),
+                "keep_proportion": (s.keep_proportion_modes, {"default": "crop", "tooltip": "stretch: scale to width and height exactly, changing the aspect ratio.\nresize: fit inside width and height, keeping the aspect ratio.\npad: fit inside width and height and fill the rest with pad_color.\npad_edge: like pad, but each side is filled with the average colour of that edge row or column.\npad_edge_pixel: like pad, but the outermost pixels are repeated outwards.\ncrop: cut image_1 to the target aspect ratio, then scale it to width and height.\npillarbox_blur: like pad, but the fill is a blurred, darkened copy of the image.\ntotal_pixels: keep image_1's aspect ratio and use the pixel count of width x height."}),
+                "pad_color": ("STRING", {"default": "0, 0, 0", "tooltip": "Colour used for padding when keep_proportion is pad. Color name, hex like #ff8800, or comma-separated values like 255, 128, 0."}),
+                "crop_position": (["center", "top", "bottom", "left", "right"], {"default": "center", "tooltip": "crop: which part of image_1 is kept. The pad modes: which side the image sits against, with the padding on the opposite side. center splits the padding evenly."}),
+                "divisible_by": ("INT", {"default": 32, "min": 0, "max": 512, "step": 1, "tooltip": "Rounds the output width and height to the nearest multiple of this value. 0 or 1 turns the rounding off. With the pad modes the whole canvas is rounded."}),
             },
             "optional": {
                 "image_2": ("IMAGE", {"tooltip": "Optional. Only its width/height are used (when use_input_size = image_2); the output is always a resized image_1."}),
-                "mask": ("MASK",),
-                "device": (["cpu", "gpu"],),
+                "mask": ("MASK", {"tooltip": "Optional. Flipped, cropped, scaled and padded together with image_1. It is scaled to image_1's size first if it differs. An empty 64x64 mask counts as no mask (unless image_1 is 64x64 too)."}),
+                "device": (["cpu", "gpu"], {"tooltip": "Where the resize runs. gpu uses ComfyUI's GPU but cannot be combined with the lanczos upscale_method. nvidia_rtx_vsr always runs on the NVIDIA GPU."}),
                 "scale_direction": (s.scale_directions, {"default": "both", "tooltip": "Limits upscale_by and total_megapixels against image_1's own pixel count.\nboth: scale up or down freely.\ndownscale_only: never larger than image_1; a smaller target is kept, a larger one stays at image_1's pixel count.\nupscale_only: never smaller than image_1; a larger target is kept, a smaller one stays at image_1's pixel count.\nThe result is still rounded to divisible_by."}),
                 # Keep new inputs last: saved workflows store the settings by position.
                 "flip_horizontal": ("BOOLEAN", {"default": False, "tooltip": "Mirror image_1 and its mask left to right. This happens before the crop or padding, so crop_position applies to the mirrored image."}),
@@ -243,7 +243,13 @@ class ResizeImageV2Advanced:
         }
 
     RETURN_TYPES = ("IMAGE", "INT", "INT", "MASK",)
-    RETURN_NAMES = ("IMAGE", "width", "height", "mask",)
+    RETURN_NAMES = ("image", "width", "height", "mask",)
+    OUTPUT_TOOLTIPS = (
+        "The resized image_1.",
+        "Width of the output image in pixels.",
+        "Height of the output image in pixels.",
+        "The mask resized the same way. Without a mask input, the pad modes give a mask that is 1 on the padding and 0 on the image; the other modes give an empty 64x64 mask.",
+    )
     FUNCTION = "resize"
     CATEGORY = "RulZnodes"
     DESCRIPTION = """
@@ -475,11 +481,17 @@ The resulting output resolution is shown on the node.
 
             if upscale_method == "nvidia_rtx_vsr":
                 frames_chw = out_image.movedim(-1, 1).cuda().contiguous()
-                upscaled_frames = []
+                # Each upscaled frame goes straight to the CPU batch (.cpu() copies it out of the
+                # effect's reused buffer): the GPU holds one output frame at a time instead of the
+                # whole upscaled batch twice (the frames, then their stack).
+                upscaled = None
                 for j in range(frames_chw.shape[0]):
-                    dlpack_out = nvvfx_sr.run(frames_chw[j]).image
-                    upscaled_frames.append(torch.from_dlpack(dlpack_out).clone())
-                out_image = torch.stack(upscaled_frames, dim=0).movedim(1, -1).cpu()
+                    frame = torch.from_dlpack(nvvfx_sr.run(frames_chw[j]).image)
+                    if upscaled is None:
+                        upscaled = torch.empty((frames_chw.shape[0],) + tuple(frame.shape), dtype=frame.dtype)
+                    upscaled[j].copy_(frame)
+                del frames_chw
+                out_image = upscaled.movedim(1, -1)
                 # VSR outputs multiples of 8; bring it to the exact size the rest expects.
                 if out_image.shape[1] != height or out_image.shape[2] != width:
                     out_image = common_upscale(out_image.movedim(-1, 1), width, height, "bilinear", crop="disabled").movedim(1, -1)
@@ -512,7 +524,7 @@ The resulting output resolution is shown on the node.
             if per_batch == 0 or B <= per_batch:
                 out_image, out_mask = _process_subbatch(image, mask, pad_left, pad_right, pad_top, pad_bottom)
             else:
-                chunks = []
+                out_image = None            # filled chunk by chunk: no list of chunks plus their cat
                 mask_chunks = []
                 total_batches = (B + per_batch - 1) // per_batch
                 current_batch = 0
@@ -522,21 +534,23 @@ The resulting output resolution is shown on the node.
                     sub_img = image[start_idx:end_idx]
                     sub_mask = None if mask is None else (mask if shared_mask else mask[start_idx:end_idx])
                     sub_out_img, sub_out_mask = _process_subbatch(sub_img, sub_mask, pad_left, pad_right, pad_top, pad_bottom)
-                    chunks.append(sub_out_img.cpu())
+                    if out_image is None:
+                        out_image = torch.empty((B,) + tuple(sub_out_img.shape[1:]), dtype=sub_out_img.dtype)
+                    out_image[start_idx:end_idx] = sub_out_img
+                    del sub_out_img
                     # Includes the mask the pad modes generate when no mask is connected.
                     if sub_out_mask is not None:
                         mask_chunks.append(sub_out_mask.cpu())
                     if unique_id and PromptServer is not None:
                         try:
                             PromptServer.instance.send_progress_text(
-                                f"<tr><td>Resize v2 Adv</td><td>batch {current_batch}/{total_batches} · images {end_idx}/{B}</td></tr>",
+                                f"<tr><td>RulZ Resize Image Advanced</td><td>batch {current_batch}/{total_batches} · images {end_idx}/{B}</td></tr>",
                                 unique_id
                             )
                         except Exception:
                             pass
                     else:
                         logging.info(f"[ResizeImageV2Advanced] batch {current_batch}/{total_batches} · images {end_idx}/{B}")
-                out_image = torch.cat(chunks, dim=0)
                 if not mask_chunks:
                     out_mask = None
                 elif shared_mask and all(m.shape[0] == 1 for m in mask_chunks):

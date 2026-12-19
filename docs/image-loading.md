@@ -85,7 +85,7 @@ has as many outputs as `count`.
 
 A tab in ComfyUI's left sidebar (the **RulZ Image Browser** button) rather than a node in the node menu. It sends
 images from a folder to a RulZ loader node (by default **RulZ Load Image Batch (HEIC)**) without dragging files in
-from a file manager. It needs a
+from a file manager, or points **RulZ Simple Load Image Batch** at the folder itself. It needs a
 ComfyUI frontend with sidebar tabs; on an older one the console says the browser is unavailable.
 
 - Type or paste a folder path and press Enter, or move around with the folder list and **Up**. On Windows,
@@ -93,14 +93,19 @@ ComfyUI frontend with sidebar tabs; on an older one the console says the browser
 - The first time it opens it shows the last folder used, or else your home folder.
 - Folders and images whose names start with `.` or `$` are not listed.
 - The folder's images are shown as thumbnails, **By name** or **Newest first**. HEIC / HEIF files are included
-  when `pillow-heif` is installed. The **S** / **M** / **L** menu sets the thumbnail size: three, two or one per
-  row. The pane remembers it.
+  when `pillow-heif` is installed. The **Small** / **Medium** / **Large** menu sets the thumbnail size: three, two
+  or one per row. The pane remembers it.
 - **Filter by name** shows only the images whose names contain the text (upper and lower case alike). Escape
   clears it. The line above says how many of the folder's images it shows.
 - Click a thumbnail to select or deselect it; Shift-click selects the range from the last clicked one.
   **All** selects every image the filter shows and **None** clears the selection. Images stay selected when
   the filter hides them, and are still sent. Opening another folder clears the selection. The counter to the
   right of the thumbnails shows how many are selected; it and the send button stay in view while you scroll.
+- With the keyboard: Tab to a thumbnail, then the arrow keys move between thumbnails (up and down by a row),
+  Home and End go to the first and last, and Enter or Space selects or deselects. Shift with an arrow key, Home or
+  End selects the range, Ctrl+A selects every image the filter shows and Esc clears the selection. In the folder
+  list, the up and down arrows move between folders and Enter opens one. While the focus is anywhere in the pane,
+  these keys, Delete and Backspace do not reach ComfyUI's canvas, so they never select or delete nodes.
 - The **To:** menu picks the node the images go to. The pane remembers it.
 
   | To | Button | What the node gets |
@@ -109,16 +114,20 @@ ComfyUI frontend with sidebar tabs; on an older one the console says the browser
   | Reference (16 slots) | **Set slots** | The selected images replace its slots, from slot 1, and `count` becomes the number sent. Only the first 16 are sent. |
   | Person Select (SAM3) | **Send** | The first selected image becomes its `image`, which clears its mask selection. |
   | Load Image (HEIC) | **Send** | The first selected image becomes its `image`. |
+  | Simple Load Image Batch | **Use this folder** | Its `directory` becomes the folder you are viewing. Nothing has to be selected and no images are copied. |
 
   "First" means first in the order shown. When the node takes fewer images than are selected, a message says
   how many were not sent.
-- The button sends the selected images in the order shown and then clears the selection. Images from outside ComfyUI's input folder are copied into it. An
+- For the targets that take images, the button sends the selected ones in the order shown and then clears the selection. Images from outside ComfyUI's input folder are copied into it. An
   image that is already in the input folder (or a subfolder of it) is used where it is, and one with the same
   name and content as a file there is not copied again. A different file with the same name is copied as
   `name (1).jpg`.
-- The images go to the selected node of the chosen kind. With none selected they go to the first one in the
+- The images (or the folder) go to the selected node of the chosen kind. With none selected they go to the first one in the
   workflow (subgraphs included), and the message names its node number if there are several. If the workflow
   has none, one is added.
+- **Use this folder** also takes a path you have typed but not opened yet. It leaves the other settings of **RulZ Simple Load Image Batch** alone, so a folder you used
+  before resumes where it stopped. To read subfolders too, turn on `recursive` on the node. If its `directory`
+  comes from a connected node, the button says so and changes nothing.
 - The folder is read on the machine that runs ComfyUI, so with a remote ComfyUI it browses that machine. Any
   browser that can reach your ComfyUI can use this tab's routes to list folders, view thumbnails of any image
   on that machine and copy images into the input folder, where ComfyUI serves them at full size. Keep that in
@@ -132,7 +141,7 @@ ComfyUI frontend with sidebar tabs; on an older one the console says the browser
 
 | Input | Description |
 |---|---|
-| `directory` | Folder to read. Empty (the default) reads ComfyUI's `input` folder. `~` and paths in quotes (Windows **Copy as path**) work. The image count is detected automatically. |
+| `directory` | Folder to read. Empty (the default) reads ComfyUI's `input` folder. `~` and paths in quotes (Windows **Copy as path**) work. **RulZ Image Browser** can fill it in: pick this node in its **To:** menu. The image count is detected automatically. |
 | `reset` | Default off (**resume**): continue from where the last run stopped. On (**restart from first image**): start from the first image. While it is on, every run loads the first image, so turn it off again after one run. |
 | `loop` | Default on (**wrap around at end**): go back to the first image after the last one. Off (**stay on last image**): keep returning the last image. |
 | `recursive` | Default off (**this folder only**). On (**include subfolders**): also reads the images in every subfolder, in natural path order (`a/img2` before `a/img10`, and folder `a` before folder `b`). Folders whose names start with `.` or `$` are skipped. |
@@ -161,6 +170,52 @@ After each run the node shows `current / total — filename`.
 - A folder that doesn't exist or has no images stops the run with an error naming it.
 - `mask`, `name` and `recursive` were added in 1.21.0 after the existing outputs and inputs, so older workflows
   load with their links and settings unchanged.
+
+## RulZ Dataset Check
+
+`RulZDatasetCheck`: checks images for a training dataset before you caption or train on them. It finds images that are
+too small, blurry, or near-copies of another image, and gives the good ones and the rejected ones separately, with a
+report. It deletes and changes nothing.
+
+Put it between a loader and a captioning node. To compare images with each other, they have to arrive together, so use
+**RulZ Load Image Batch (HEIC)** with **output_mode** on (**all images as a list**):
+
+`RulZ Load Image Batch (HEIC) -> RulZ Dataset Check -> a Vision node -> RulZ Save Image`
+
+| Input | Description |
+|---|---|
+| `images` | The images to check. They can differ in size. |
+| `min_side` | Reject an image whose shorter side has fewer pixels than this. Default `512`. `0` turns the check off. |
+| `min_sharpness` | Reject an image whose sharpness score is below this. Default `40`. Higher is stricter, `0` turns the check off. |
+| `duplicates` | Default on (**reject duplicates**): of several images that look the same, keep the best one. |
+| `duplicate_distance` | How much two images may differ and still count as the same. Default `10`, from 0 to 32. Lower is stricter: `0` finds only near-identical copies. |
+| `filename` | Optional. The loader's `filename` output. The names are used in the report and passed on. |
+
+| Output | Description |
+|---|---|
+| `images`, `filename` | The images that passed every check and their names, in the original order. |
+| `rejected`, `rejected_filename` | The images that failed a check and their names. |
+| `report` | Text: a summary, then one line per image with its size, sharpness score and the reason it was rejected. |
+
+- **Finding your threshold:** run it once, read the scores in `report` (connect it to a **Preview as Text** node) and
+  set `min_sharpness` just below the softest image you want to keep. The default rejects only clearly blurred images, so
+  slightly soft ones pass.
+- The score is measured on a copy scaled down to 512 pixels, so a large photo that is only a little soft at full size
+  still counts as sharp. It looks at the sharpest parts of the image, so a sharp subject on a blurred background passes.
+  Very smooth, dark or low-contrast images, such as fog, a plain sky or a night photo, can score low even when they
+  are in focus, so read the report before you throw rejected images away.
+- **Duplicates:** resized, re-saved and slightly brighter or darker copies are found, and so are burst shots with a
+  little camera shake (up to about 2% of the width). Images with the same background but a different subject are
+  kept, and so are images where the subject clearly moved (by 10% of the width or more) and cropped, rotated or
+  mirrored copies. A very small change, or one only at the very edge (the outer 3%), can be missed, for example in
+  screenshots that are almost the same. If images you want are called duplicates, lower `duplicate_distance`. The
+  copy with the most pixels is kept; at the same size the first one, unless another is clearly sharper (at
+  least twice the score). An image that fails another check never counts as the copy to keep.
+- Duplicates are only found among the images of one run. With **RulZ Simple Load Image Batch**, which loads one image
+  per run, only the size and sharpness checks do anything.
+- When nothing is rejected, the nodes after the `rejected` outputs are skipped, and the same goes for the kept outputs
+  when everything is rejected.
+- A batch is checked image by image, and its names become `name_01`, `name_02` and so on.
 
 ## RulZ Save Image
 

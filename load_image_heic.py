@@ -36,12 +36,21 @@ class LoadImageWithFilenameHEIC:
     @classmethod
     def INPUT_TYPES(cls):
         return {
-            "required": {"image": (_list_images(), {"image_upload": True})},
+            "required": {"image": (_list_images(), {"image_upload": True, "tooltip": "An image file in ComfyUI's input folder. Use the upload button to add one. HEIC, HEIF and the usual formats work."})},
         }
 
     CATEGORY = "RulZnodes"
     RETURN_TYPES = ("IMAGE", "MASK", "STRING")
     RETURN_NAMES = ("image", "mask", "filename")
+    OUTPUT_TOOLTIPS = (
+        "The loaded image. An animated file gives one image per frame.",
+        "1 minus the alpha channel, so transparent areas are white. All black when the image has no transparency.",
+        "The file name without folder or extension.",
+    )
+    DESCRIPTION = (
+        "Loads an image from the input folder, including HEIC and HEIF files, and also outputs "
+        "its mask and its file name without the extension."
+    )
     FUNCTION = "load_image"
 
     def load_image(self, image, first_frame_only=False):
@@ -75,6 +84,10 @@ class LoadImageBatchHEIC(LoadImageWithFilenameHEIC):
     each other; in the default mode they hold one item."""
 
     OUTPUT_IS_LIST = (True, True, True)
+    DESCRIPTION = (
+        "Loads images from the input folder, including HEIC and HEIF files. Add several images "
+        "to the node's list: each run loads the next one, or all of them as a list in one run."
+    )
 
     @classmethod
     def INPUT_TYPES(cls):
@@ -83,13 +96,15 @@ class LoadImageBatchHEIC(LoadImageWithFilenameHEIC):
             "output_mode": (
                 "BOOLEAN",
                 {
+                    "tooltip": "Off: each queued run loads one image and then moves to the next in the list. "
+                               "On: one run loads every image in the list and outputs them as lists.",
                     "default": False,
                     "label_off": "one image per run",
                     "label_on": "all images as a list",
                 },
             ),
             # Filled in by the frontend at queue time; hidden there.
-            "image_list": ("STRING", {"default": "", "multiline": False}),
+            "image_list": ("STRING", {"default": "", "multiline": False, "tooltip": "Set by the node when you queue: the file names of the list, one per line. It is hidden; you do not edit it."}),
         }
         return types
 

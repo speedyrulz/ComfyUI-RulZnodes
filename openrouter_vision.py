@@ -349,7 +349,8 @@ def _build_request(model, meta, level, system_prompt, prompt, images, max_tokens
 def _short(text, limit=300):
     """`text` on one line, tags removed (an HTML error page), and cut to about `limit` characters."""
     text = re.sub(r"<(script|style)\b.*?</\1>", " ", str(text), flags=re.S | re.I)
-    text = re.sub(r"<[^>]+>", " ", text)
+    # Only tag-like text (<p>, </div>, <!DOCTYPE ...>): "must be <= 100 and > 0" stays as it is.
+    text = re.sub(r"</?[A-Za-z!][^<>]*>", " ", text)
     text = re.sub(r"\s+", " ", text).strip()
     return text if len(text) <= limit else text[:limit].rstrip() + "..."
 
@@ -580,6 +581,8 @@ def _cost(value):
         return f"${value:.2f}"
     if value >= 0.01:
         return f"${value:.4f}"
+    if value < 1e-11:  # below what 12 decimals can show
+        return "<$0.00000000001"
     return f"${value:.{min(12, 2 - math.floor(math.log10(value)))}f}"
 
 

@@ -116,7 +116,7 @@ function buildGrid(node) {
     img.style.cssText = "position:absolute;inset:0;width:100%;height:100%;object-fit:contain;user-select:none;display:none;";
     img.addEventListener("error", () => {
       img.style.display = "none";
-      empty.textContent = "Cannot show";
+      empty.textContent = "Can't display";
       empty.style.display = "";
     });
     img.addEventListener("load", () => {
