@@ -161,14 +161,20 @@ class RandomPromptSelector:
     def IS_CHANGED(cls, prompt_file, seed, mode="random", wildcards=False):
         # The seed is already part of the cache key; this catches edits to the file.
         m = hashlib.sha256()
-        with open(_file_path(prompt_file), "rb") as f:
-            m.update(f.read())
+        try:
+            with open(_file_path(prompt_file), "rb") as f:
+                m.update(f.read())
+        except OSError:
+            return float("nan")  # select() then gives the clear "was not found" message
         if wildcards:
             _hash_wildcard_files(m)
         return m.hexdigest()
 
     def select(self, prompt_file, seed, mode="random", wildcards=False):
-        prompts = _read_prompts(_file_path(prompt_file))
+        try:
+            prompts = _read_prompts(_file_path(prompt_file))
+        except FileNotFoundError:
+            raise ValueError(f"Random Prompt: {prompt_file} was not found in the input folder") from None
         if not prompts:
             raise ValueError(f"No prompts found in {prompt_file}")
         total = len(prompts)

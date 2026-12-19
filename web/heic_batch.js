@@ -131,8 +131,12 @@ function reportFailures(failed) {
   const detail = `Could not upload ${failed.length} image${failed.length === 1 ? "" : "s"}: ${failed.slice(0, 3).join("; ")}${
     failed.length > 3 ? "; ..." : ""
   }`;
+  showNotice("error", detail);
+}
+
+function showNotice(severity, detail) {
   const toast = app.extensionManager?.toast;
-  if (toast?.add) toast.add({ severity: "error", summary: "RulZ Load Image Batch (HEIC)", detail, life: 8000 });
+  if (toast?.add) toast.add({ severity, summary: "RulZ Load Image Batch (HEIC)", detail, life: 8000 });
   else alert(detail);
 }
 
@@ -225,7 +229,9 @@ app.registerExtension({
       this.onDragDrop = (e) => {
         const files = e?.dataTransfer?.files;
         if (!files?.length) return false;
-        uploadFiles(this, files);
+        uploadFiles(this, files).then((any) => {
+          if (!any) showNotice("warn", "No image files in the drop");
+        });
         return true;
       };
 

@@ -399,7 +399,7 @@ def _api_error(cls, status, message="nope"):
     (lambda a: _api_error(a.BadRequestError, 400, "bad field"), r"refused the request .* invalid: bad field"),
     (lambda a: _api_error(a.InternalServerError, 500, "boom"), r"HTTP 500\): boom"),
     (lambda a: a.APIConnectionError("x"), r"Could not reach the Claude API"),
-    (lambda a: a.APITimeoutError("x"), r"Could not reach the Claude API"),
+    (lambda a: a.APITimeoutError("x"), r"timed out"),
 ])
 def test_ask_claude_maps_errors_to_clear_messages(anthropic, make, match):
     client = _FakeClient(raises=make(anthropic))
@@ -796,7 +796,7 @@ def test_http_error_with_html_or_empty_or_odd_bodies():
 def test_transport_errors_never_use_the_exception_text():
     secret = f"Bearer {KEY}"
     for exc, match in ((orv.requests.ConnectionError(secret), "Could not reach OpenRouter"),
-                       (orv.requests.ReadTimeout(secret), "Could not reach OpenRouter"),
+                       (orv.requests.ReadTimeout(secret), "did not answer for p/m in time"),
                        (orv.requests.exceptions.ChunkedEncodingError(secret), "broke while p/m was answering"),
                        (ValueError(secret), "failed while talking to OpenRouter \\(ValueError\\)")):
         err = orv._transport_error(exc, "p/m")

@@ -23,6 +23,9 @@ import comfy.patcher_extension
 
 from .sparse_sage import BK, mask_to_lut, predict, sage_dense, sageattn, sparse_sageattn, unsupported_reason
 
+# torch.OutOfMemoryError is torch 2.5+; older torch has only the CUDA one.
+_OOM_ERROR = getattr(torch, "OutOfMemoryError", torch.cuda.OutOfMemoryError)
+
 try:
     from comfy.ldm.qwen_image21.model import QwenImage21Transformer2DModel
 except ImportError:  # ComfyUI without Qwen Image 2.1
@@ -49,7 +52,7 @@ def parse_layers(text):
     for part in re.findall(r"\d+\s*-\s*\d+|\d+", text or ""):
         if "-" in part:
             a, b = (int(x) for x in part.split("-"))
-            layers.update(range(min(a, b), max(a, b) + 1))
+            layers.update(range(min(a, b), min(max(a, b), 4095) + 1))   # no model has more layers; a huge end would build a huge set
         else:
             layers.add(int(part))
     return layers
@@ -87,6 +90,7 @@ class SparsePatch:
         self.masks = {}
         self.logged = False
         self.warned = False
+        self.sage_failed = False
 
     @property
     def layout(self):
@@ -102,6 +106,9 @@ class SparsePatch:
         self.logged = False
 
     def forward(self, executor, args, kwargs):
+        if len(args) < 6 or not isinstance(args[5], dict):
+            self.layout = None          # not the call shape this patch knows: run dense
+            return executor(*args, **kwargs)
         x, context, ref_latents, image_slots, transformer_options = args[0], args[2], args[3], args[4], args[5]
         sigmas, schedule = transformer_options.get("sigmas"), transformer_options.get("sample_sigmas")
         # the first step fills the text/reference K/V cache and its target attention stays dense
@@ -131,11 +138,17 @@ class SparsePatch:
         if self.previous is not None:
             return self.previous(func, q, k, v, heads, mask=mask, **kwargs)
         skip_reshape = kwargs.get("skip_reshape", False)
-        if mask is None and sageattn is not None and q.dim() == (4 if skip_reshape else 3) and q.dtype in (torch.float16, torch.bfloat16):
+        if mask is None and sageattn is not None and q.is_cuda and not self.sage_failed and q.dim() == (4 if skip_reshape else 3) and q.dtype in (torch.float16, torch.bfloat16):
             # sageattn pads head dims up to 64 or 128 and raises above 128; other models may have larger ones
             head_dim = q.shape[-1] if skip_reshape else q.shape[-1] // heads
             if 0 < head_dim <= SAGE_MAX_HEAD_DIM:
-                return sage_dense(q, k, v, heads, kwargs.get("skip_output_reshape", False))
+                try:
+                    return sage_dense(q, k, v, heads, kwargs.get("skip_output_reshape", False))
+                except _OOM_ERROR:
+                    raise                        # ComfyUI handles running out of memory; not a reason to drop Sage
+                except Exception as e:
+                    self.sage_failed = True      # this patch uses the model's normal attention from now on
+                    logging.warning(f"RulZ Qwen Sparse Sage: Sage attention failed ({e}), using the normal attention instead")
         return func(q, k, v, heads, mask=mask, **kwargs)
 
     def sparse(self, q, k, v, heads, transformer_options):

@@ -384,7 +384,9 @@ function setup(node) {
   node.onDragDrop = (e) => {
     const files = e?.dataTransfer?.files;
     if (!files?.length) return false;
-    fillSlots(node, 1, files);
+    fillSlots(node, 1, files).then((any) => {
+      if (!any) toast("warn", "No image files in the drop");
+    });
     return true;
   };
 

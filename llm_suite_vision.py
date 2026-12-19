@@ -460,7 +460,10 @@ def _http_error(status, text, model):
 
 def _transport_error(exc, base, model):
     """The RuntimeError for an exception the worker met. Its text is not used: it may name the request."""
-    if isinstance(exc, (requests.ConnectionError, requests.Timeout)):
+    if isinstance(exc, requests.ReadTimeout):  # a ConnectTimeout is a ConnectionError: "lost the connection" below
+        return RuntimeError(f"RulZ LLM Suite at {base} did not answer for {model} in time (timed out after "
+                            f"{TIMEOUT[1]} s). Try again, or lower max_tokens.")
+    if isinstance(exc, requests.ConnectionError):
         return RuntimeError(f"Lost the connection to RulZ LLM Suite at {base} while {model} was answering. "
                             f"Check that LLM Suite is still running.")
     if isinstance(exc, requests.RequestException):

@@ -180,6 +180,9 @@ class RulZMaskStitch:
         }
         if mask is not None:
             lists["mask"] = mask
+        for name, v in (("original", original), *lists.items()):
+            if len(v) == 0:
+                raise ValueError(f"Mask Stitch: no {name} received")
         if combine_list[0]:
             if len(original) != 1:
                 raise ValueError(

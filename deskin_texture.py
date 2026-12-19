@@ -143,8 +143,9 @@ def radial_profile(power, h, w, nbins=100):
     fr = freq_radius(h, w, power.device)
     idx = torch.clamp((fr * (2 * nbins)).long(), 0, nbins - 1)      # bins of 0.5/nbins
     sums = torch.bincount(idx.flatten(), weights=power.flatten(), minlength=nbins)
-    cnts = torch.bincount(idx.flatten(), minlength=nbins).clamp(min=1)
-    prof = (sums / cnts).cpu().numpy()
+    cnts = torch.bincount(idx.flatten(), minlength=nbins)
+    prof = (sums / cnts.clamp(min=1)).cpu().numpy()
+    prof[(cnts == 0).cpu().numpy()] = np.nan                        # no frequency falls in this bin (small images): not data
     centers = (np.arange(nbins) + 0.5) * (0.5 / nbins)
     return centers, prof
 
@@ -163,7 +164,9 @@ def detect_band(lum, region=None):
     power = torch.fft.rfft2(hp * win).abs() ** 2
     f, p = radial_profile(power, h, w)
     logp = np.log(p + 1e-9)
-    valid = (f > 0.03) & (f < 0.48)
+    valid = (f > 0.03) & (f < 0.48) & ~np.isnan(p)
+    if valid.sum() < 4:                                               # too small an image to measure: no pattern found
+        return 0.25, 0.5, -math.inf
     # Fit the natural 1/f^k baseline (straight line in log-log) to the LOWER
     # envelope of the profile; the fake texture is whatever sticks up above it.
     xs, ys = np.log(f[valid]), logp[valid]
@@ -612,8 +615,14 @@ def _prep_mask(mask, B, h, w, device):
     """ComfyUI MASK ([H,W], [B,H,W] or [B,1,H,W]) -> [B,1,H,W] float matching the image."""
     if mask.dim() == 2:
         mask = mask[None]
+    if mask.dim() == 4 and mask.shape[1] != 1:
+        if mask.shape[-1] != 1:
+            raise ValueError(f"DeSkin Texture: unsupported mask shape {tuple(mask.shape)}, connect a MASK ([B,H,W])")
+        mask = mask[..., 0]                                         # [B,H,W,1]
     if mask.dim() == 3:
         mask = mask[:, None]
+    if mask.dim() != 4:
+        raise ValueError(f"DeSkin Texture: unsupported mask shape {tuple(mask.shape)}, connect a MASK ([B,H,W])")
     mask = mask.float().to(device)
     if mask.shape[-2:] != (h, w):
         mask = F.interpolate(mask, size=(h, w), mode="bilinear", align_corners=False)
@@ -663,6 +672,12 @@ def _first_chunk(device, B, h, w, period_px):
     except Exception:                           # no ComfyUI, or an older API
         return cap
     return max(1, min(cap, int(free // need)))
+
+
+def _is_oom_text(e):
+    """cuFFT plan / workspace failures are plain RuntimeErrors, not OutOfMemoryError."""
+    text = str(e)
+    return "CUFFT_ALLOC_FAILED" in text or "out of memory" in text
 
 
 class DeSkinTexture:
@@ -716,8 +731,14 @@ class DeSkinTexture:
     def run(self, image, detect, period_px, band_width, strength, grain, mask_mode, seed,
             auto_threshold=1.3, screen_door=1.0, edge_protect=4.0, mask=None):
         B, h, w, C = image.shape
+        if B == 0:
+            info = "empty image batch, nothing done"
+            return (image, torch.zeros(0, h, w, 3), torch.zeros(0, h, w), info)
+        if C == 2:
+            raise ValueError(f"DeSkin Texture: the image has 2 channels (shape {tuple(image.shape)}). "
+                             "Connect a 1-channel (grey), 3-channel (RGB) or 4-channel (RGBA) image.")
         # On the CPU (with --gpu-only the image arrives on the GPU): frames wait there between stages.
-        rgb = image[..., :3].cpu().permute(0, 3, 1, 2).float()     # [B,3,H,W]
+        rgb = (image.repeat(1, 1, 1, 3) if C == 1 else image[..., :3]).cpu().permute(0, 3, 1, 2).float()     # [B,3,H,W]
         m = _prep_mask(mask.cpu(), B, h, w, rgb.device) if mask is not None else None   # stays off the GPU
 
         manual = detect == "manual"
@@ -732,7 +753,9 @@ class DeSkinTexture:
                     seed=seed, mask_mode=mask_mode, auto_threshold=auto_threshold,
                     edge_protect=edge_protect, screen_door=screen_door,
                     device=device, chunk=chunk)
-            except _OOM_ERROR:
+            except (_OOM_ERROR, RuntimeError) as e:
+                if not isinstance(e, _OOM_ERROR) and not _is_oom_text(e):
+                    raise                                           # some other RuntimeError: not ours to swallow
                 if device.type == "cpu" and chunk <= 1:
                     raise                                           # nothing smaller left to try
             if result is None:
@@ -750,6 +773,8 @@ class DeSkinTexture:
         out, removed, m_used, info = result
 
         out = out.permute(0, 2, 3, 1)
+        if C == 1:                                                  # grey in, grey out
+            out = out[..., :1]
         if C == 4:                                                  # keep alpha
             out = torch.cat([out, image[..., 3:4].cpu()], dim=-1)
         removed_vis = removed.mul_(8).add_(0.5).clamp_(0, 1).permute(0, 2, 3, 1)   # in place: a big batch is gigabytes

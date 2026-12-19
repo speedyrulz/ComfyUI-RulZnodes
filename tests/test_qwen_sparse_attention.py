@@ -117,6 +117,8 @@ def sage(monkeypatch):
     calls = []
     monkeypatch.setattr(qsa, "sageattn", object())
     monkeypatch.setattr(qsa, "sage_dense", lambda *a, **k: calls.append("sage") or "sage-out")
+    # dense Sage is only used for CUDA tensors; the tests run on the CPU
+    monkeypatch.setattr(torch.Tensor, "is_cuda", property(lambda self: True))
     return calls
 
 

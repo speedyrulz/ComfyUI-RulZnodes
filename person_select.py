@@ -557,7 +557,8 @@ class _CachedImage:
 
     def image(self):
         """The image as the loader returns it: float32 [1, H, W, 3]."""
-        return _from_uint8(self.pixels) if self.pixels.dtype == torch.uint8 else self.pixels
+        # float case: a clone, so a downstream in-place edit cannot corrupt the cache
+        return _from_uint8(self.pixels) if self.pixels.dtype == torch.uint8 else self.pixels.clone()
 
     def sam_frame(self, get_image):
         if self.frame is None:

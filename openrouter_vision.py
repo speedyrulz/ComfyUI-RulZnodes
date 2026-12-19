@@ -51,6 +51,9 @@ LIST_RETRY = 300.0
 LIST_TIMEOUT = (5, 15)
 # requests' timeout is per read, not in total: connecting may take 15 s, then a pause of 300 s between two bytes.
 TIMEOUT = (15, 300)
+# Seconds without any answer data (keep-alive comments do not count) before the request is given up. Generous:
+# a reasoning model that hides its thinking sends only keep-alives while it thinks.
+STALL_LIMIT = 900
 # Only before any answer arrived, only on these statuses, at most twice: the wait is Retry-After (up to 30 s) or this.
 RETRY_STATUSES = (408, 429, 502, 503)
 RETRY_WAITS = (2.0, 5.0)
@@ -422,7 +425,10 @@ def _http_error(status, text, model, data_policy):
 
 def _transport_error(exc, model):
     """The RuntimeError for an exception the worker met. Its text is not used: it may name the request."""
-    if isinstance(exc, (requests.ConnectionError, requests.Timeout)):
+    if isinstance(exc, requests.ReadTimeout):  # a ConnectTimeout is a ConnectionError: "could not reach" below
+        return RuntimeError(f"OpenRouter did not answer for {model} in time (timed out after {TIMEOUT[1]} s). "
+                            f"Try again or pick another provider/model.")
+    if isinstance(exc, requests.ConnectionError):
         return RuntimeError(f"Could not reach OpenRouter for {model}. Check the network connection.")
     if isinstance(exc, requests.RequestException):
         return RuntimeError(f"The connection to OpenRouter broke while {model} was answering ({type(exc).__name__}).")
@@ -482,12 +488,18 @@ def _stream_worker(q, stop, url, headers, data):
             q.put(("body", _read_body(response)))
             return
         # Lines are read as bytes: str.splitlines would also split at U+2028 inside the text.
+        last_data = time.monotonic()
         for raw in response.iter_lines(chunk_size=256):
             if stop.is_set():
                 return
             line = raw.decode("utf-8", errors="replace")
             if not line.startswith("data:"):
-                continue  # blank lines, ": OPENROUTER PROCESSING" comments, other SSE fields
+                # blank lines, ": OPENROUTER PROCESSING" comments, other SSE fields: they do not count as progress
+                if time.monotonic() - last_data > STALL_LIMIT:
+                    q.put(("stalled",))
+                    return
+                continue
+            last_data = time.monotonic()
             payload = line[5:].strip()
             if payload == "[DONE]":
                 q.put(("done",))
@@ -583,7 +595,7 @@ def _status_line(requested, answer, label, notes):
     usage = answer.usage
     if isinstance(usage, dict):
         tokens_in, tokens_out = usage.get("prompt_tokens"), usage.get("completion_tokens")
-        if isinstance(tokens_in, (int, float)) and isinstance(tokens_out, (int, float)):
+        if all(isinstance(t, (int, float)) and math.isfinite(t) for t in (tokens_in, tokens_out)):
             parts.append(f"{int(tokens_in)} tokens in, {int(tokens_out)} out")
         cost = _cost(usage.get("cost"))
         if cost:
@@ -627,6 +639,9 @@ def _request(model, key, body, data_policy):
                 break
             elif kind == "http":
                 raise _http_error(event[1], event[2], model, data_policy)
+            elif kind == "stalled":
+                raise RuntimeError(f"OpenRouter sent no answer for {STALL_LIMIT} s from {model}; "
+                                   f"try again or pick another provider/model")
             else:
                 raise _transport_error(event[1], model)
     except RuntimeError as e:

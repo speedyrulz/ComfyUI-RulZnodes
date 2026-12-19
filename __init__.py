@@ -31,12 +31,13 @@ NODE_DISPLAY_NAME_MAPPINGS = {}
 for _name in _MODULES:
     try:
         _module = importlib.import_module(f".{_name}", __name__)
+        _classes, _names = dict(_module.NODE_CLASS_MAPPINGS), dict(_module.NODE_DISPLAY_NAME_MAPPINGS)
+        NODE_CLASS_MAPPINGS.update(_classes)
+        NODE_DISPLAY_NAME_MAPPINGS.update(_names)
     except Exception as e:
         print(f"[RulZnodes] {_name} disabled: {e}")
         traceback.print_exc()
         continue
-    NODE_CLASS_MAPPINGS.update(_module.NODE_CLASS_MAPPINGS)
-    NODE_DISPLAY_NAME_MAPPINGS.update(_module.NODE_DISPLAY_NAME_MAPPINGS)
 
 # Sidebar tab backend (no node class): directory listing, thumbnails and import routes.
 try:
