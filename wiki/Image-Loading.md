@@ -169,6 +169,52 @@ After each run the node shows `current / total — filename`.
 - `mask`, `name` and `recursive` were added in 1.21.0 after the existing outputs and inputs, so older workflows
   load with their links and settings unchanged.
 
+## RulZ Dataset Check
+
+`RulZDatasetCheck`: checks images for a training dataset before you caption or train on them. It finds images that are
+too small, blurry, or near-copies of another image, and gives the good ones and the rejected ones separately, with a
+report. It deletes and changes nothing.
+
+Put it between a loader and a captioning node. To compare images with each other, they have to arrive together, so use
+**RulZ Load Image Batch (HEIC)** with **output_mode** on (**all images as a list**):
+
+`RulZ Load Image Batch (HEIC) -> RulZ Dataset Check -> a Vision node -> RulZ Save Image`
+
+| Input | Description |
+|---|---|
+| `images` | The images to check. They can differ in size. |
+| `min_side` | Reject an image whose shorter side has fewer pixels than this. Default `512`. `0` turns the check off. |
+| `min_sharpness` | Reject an image whose sharpness score is below this. Default `40`. Higher is stricter, `0` turns the check off. |
+| `duplicates` | Default on (**reject duplicates**): of several images that look the same, keep the best one. |
+| `duplicate_distance` | How much two images may differ and still count as the same. Default `10`, from 0 to 32. Lower is stricter: `0` finds only near-identical copies. |
+| `filename` | Optional. The loader's `filename` output. The names are used in the report and passed on. |
+
+| Output | Description |
+|---|---|
+| `images`, `filename` | The images that passed every check and their names, in the original order. |
+| `rejected`, `rejected_filename` | The images that failed a check and their names. |
+| `report` | Text: a summary, then one line per image with its size, sharpness score and the reason it was rejected. |
+
+- **Finding your threshold:** run it once, read the scores in `report` (connect it to a **Preview as Text** node) and
+  set `min_sharpness` just below the softest image you want to keep. The default rejects only clearly blurred images, so
+  slightly soft ones pass.
+- The score is measured on a copy scaled down to 512 pixels, so a large photo that is only a little soft at full size
+  still counts as sharp. It looks at the sharpest parts of the image, so a sharp subject on a blurred background passes.
+  Very smooth, dark or low-contrast images, such as fog, a plain sky or a night photo, can score low even when they
+  are in focus, so read the report before you throw rejected images away.
+- **Duplicates:** resized, re-saved and slightly brighter or darker copies are found, and so are burst shots with a
+  little camera shake (up to about 2% of the width). Images with the same background but a different subject are
+  kept, and so are images where the subject clearly moved (by 10% of the width or more) and cropped, rotated or
+  mirrored copies. A very small change, or one only at the very edge (the outer 3%), can be missed, for example in
+  screenshots that are almost the same. If images you want are called duplicates, lower `duplicate_distance`. The
+  copy with the most pixels is kept; at the same size the first one, unless another is clearly sharper (at
+  least twice the score). An image that fails another check never counts as the copy to keep.
+- Duplicates are only found among the images of one run. With **RulZ Simple Load Image Batch**, which loads one image
+  per run, only the size and sharpness checks do anything.
+- When nothing is rejected, the nodes after the `rejected` outputs are skipped, and the same goes for the kept outputs
+  when everything is rejected.
+- A batch is checked image by image, and its names become `name_01`, `name_02` and so on.
+
 ## RulZ Save Image
 
 `RulZSaveImage`: saves images under a name you choose instead of ComfyUI's running counter, as PNG, JPEG or
