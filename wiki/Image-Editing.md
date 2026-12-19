@@ -241,3 +241,27 @@ name without folder or extension, e.g. `beach_photo`), `each_mask` (one mask per
 - Picking the main GPU by name is the same as `default`. If the saved GPU is not available (for example
   hidden by `--cuda-device`), the node uses the main GPU instead of failing.
 - Cancelling the running workflow still works while a preview runs on the other GPU.
+
+## RulZ Labeled Grid
+
+`RulZLabeledGrid`: puts several images in one grid picture with a label under each. Made for
+[RulZ OFT + LoRA + LoKr Sweep](Model-Tools#rulz-oft--lora--lokr-sweep), but it works with any list of images and texts.
+
+| Input | Description |
+|---|---|
+| `images` | The images. Lists and batches both work, and the images can differ in size. |
+| `columns` | How many images go side by side. `0` (the default) is automatic: one row for up to 4 images, otherwise about as many columns as rows. |
+| `cell_size` | The longest side of each image in the grid, in pixels. Default `1024`. Bigger images are made smaller, smaller ones are never enlarged. `0` keeps the full size. |
+| `gap` | Space in pixels between the images and around the grid. Default `16`. |
+| `theme` | **dark** (default): near-black background, light text. **light**: white background, dark text. |
+| `labels` | Optional. A text for each image, for example the sweep's `label` output or a loader's `filename`. |
+
+**Output:** `image`, one picture.
+
+- Images keep their proportions and are centred in equal-size cells. At full size their pixels are not changed.
+  Transparent areas show the background colour.
+- The label goes under the image, never on it. Its size follows the width of the cell. Long labels wrap, and are cut
+  with `...` after 3 lines.
+- With one label per image or batch, every picture of a batch gets that label. With one label per picture, each gets its
+  own. With any other number, labels are used in order and the remaining pictures have none.
+- A grid of more than 200 megapixels is refused with a message; use a smaller `cell_size`.

@@ -49,10 +49,12 @@ Click a node for its full reference.
 | [**RulZ Resize Image Advanced**](docs/image-editing.md#rulz-resize-image-advanced) | Resize Image v2 with megapixel, scale-factor and input-size targets, and a horizontal flip. |
 | [**RulZ DeskinTexture**](docs/image-editing.md#rulz-deskintexture) | Removes honeycomb skin texture and restores natural grain. |
 | [**RulZ Person Select (SAM3)**](docs/image-editing.md#rulz-person-select-sam3) | Click a person in the preview to get a mask of them and a mask of everyone else, or get one mask per person with no clicking. |
+| [**RulZ Labeled Grid**](docs/image-editing.md#rulz-labeled-grid) | Puts images in one grid picture with a label under each, for example the results of a strength sweep. |
 | [**RulZ Disable Comfy Compiler**](docs/model-tools.md#rulz-disable-comfy-compiler) | Per-workflow replacement for the `--disable-comfy-compiler` flag. |
 | [**RulZ Qwen Sparse Sage Attention**](docs/model-tools.md#rulz-qwen-sparse-sage-attention) | Block-sparse SageAttention for Qwen Image 2.1, about 23% faster steps at 4 MP. |
 | [**RulZ Load Model, CLIP and VAE**](docs/model-tools.md#rulz-load-model-clip-and-vae) | Load Diffusion Model, Load CLIP and Load VAE in one node. |
 | [**RulZ OFT + LoRA + LoKr Loader**](docs/model-tools.md#rulz-oft--lora--lokr-loader) | Loads a RulZ AI Trainer combined file (OFT + LoRA, OFT + LoKr, LoRA + LoKr or all three): rotation first, the rest on top, a strength for each. |
+| [**RulZ OFT + LoRA + LoKr Sweep**](docs/model-tools.md#rulz-oft--lora--lokr-sweep) | Renders one prompt at several strengths of such a file in one queue, all parts together or one at a time. |
 | [**RulZ Random Prompt Selector**](docs/text-and-prompts.md#rulz-random-prompt-selector) | A line from a text file of prompts, at random or in order, with `{a\|b}` and `__file__` wildcards. |
 | [**RulZ Generate Text**](docs/text-and-prompts.md#rulz-generate-text) | Writes several answers in one pass; eight take about as long as one. |
 | [**RulZ Claude Vision**](docs/text-and-prompts.md#rulz-claude-vision) | Asks Claude about images through the Anthropic API (paid). |
