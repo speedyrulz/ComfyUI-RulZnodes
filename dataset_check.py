@@ -217,7 +217,7 @@ class RulZDatasetCheck:
                     "default": 10, "min": 0, "max": 32, "step": 1,
                     "tooltip": "How much two pictures may differ and still count as the same one. "
                                "0 finds only near-identical copies; the default also finds burst shots "
-                               "with a little camera shake. Pictures with a different subject are kept.",
+                               "with a little camera shake. Lower it if pictures you want are called duplicates.",
                 }),
             },
             "optional": {
@@ -293,8 +293,9 @@ class RulZDatasetCheck:
     @staticmethod
     def _find_duplicates(frames, infos, reasons, distance):
         """Among the frames that passed the other checks, reject the ones that look like a better
-        frame that is kept. A frame is only compared with frames already kept, so a chain of
-        look-alikes (A like B, B like C, A not like C) is not merged."""
+        frame that is kept. A frame is only compared with the frame kept for each group, so a chain
+        of look-alikes (A like B, B like C, A not like C) is normally not merged. When a clearly
+        sharper copy takes over a group, the earlier members stay in it without a new comparison."""
         pool = [i for i in range(len(frames)) if not reasons[i]]
         pool.sort(key=lambda i: (-(infos[i]["h"] * infos[i]["w"]), i))
         hashes = np.zeros((len(pool), 8), dtype=np.uint8)

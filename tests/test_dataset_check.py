@@ -75,7 +75,7 @@ def resized(img, h, w):
                          align_corners=False)[0].permute(1, 2, 0).clamp(0, 1)
 
 
-def run(mod, images, names=None, min_side=0, min_sharpness=0.0, duplicates=False, duplicate_distance=6):
+def run(mod, images, names=None, min_side=0, min_sharpness=0.0, duplicates=False, duplicate_distance=10):
     """Call the node the way ComfyUI does with INPUT_IS_LIST: every input is a list."""
     kwargs = {}
     if names is not None:

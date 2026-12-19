@@ -203,9 +203,11 @@ Put it between a loader and a captioning node. To compare images with each other
   Very smooth, dark or low-contrast images, such as fog, a plain sky or a night photo, can score low even when they
   are in focus, so read the report before you throw rejected images away.
 - **Duplicates:** resized, re-saved and slightly brighter or darker copies are found, and so are burst shots with a
-  little camera shake (up to about 2% of the width). Images with the same background but a different or moved subject
-  are kept, and so are cropped, rotated or mirrored copies. A change only at the very edge (the outer 3%) is not
-  seen. The copy with the most pixels is kept; at the same size the first one, unless another is clearly sharper (at
+  little camera shake (up to about 2% of the width). Images with the same background but a different subject are
+  kept, and so are images where the subject clearly moved (by 10% of the width or more) and cropped, rotated or
+  mirrored copies. A very small change, or one only at the very edge (the outer 3%), can be missed, for example in
+  screenshots that are almost the same. If images you want are called duplicates, lower `duplicate_distance`. The
+  copy with the most pixels is kept; at the same size the first one, unless another is clearly sharper (at
   least twice the score). An image that fails another check never counts as the copy to keep.
 - Duplicates are only found among the images of one run. With **RulZ Simple Load Image Batch**, which loads one image
   per run, only the size and sharpness checks do anything.
