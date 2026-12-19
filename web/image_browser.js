@@ -6,6 +6,7 @@ import { setReferenceImages, NODE_NAME as REFERENCE_NODE } from "./heic_referenc
 // "RulZ Image Browser": a sidebar tab that browses a folder on the machine running
 // ComfyUI, shows its images as thumbnails, and sends the selected ones to a RulZ
 // loader node (the batch loader by default), the same as dropping the files on it.
+// For RulZ Simple Load Image Batch it sends the folder instead.
 // The backend is image_browser.py.
 const TAB_ID = "rulzImageBrowser";
 const STORE_DIR = "RulZnodes.imageBrowser.dir";
@@ -26,7 +27,20 @@ function setImageWidget(node, paths) {
   return 1;
 }
 
-// Where "Send" puts the selected images. `send` returns how many the node took.
+// Point a folder-reading node at a folder, the same as typing it in its `directory` box.
+function setDirectoryWidget(node, folder) {
+  if (node.inputs?.some((i) => i.name === "directory" && i.link != null)) {
+    throw new Error("its directory is set by a connected node; disconnect that first");
+  }
+  const widget = node.widgets?.find((w) => w.name === "directory");
+  if (!widget) throw new Error("the node has no directory input");
+  widget.value = folder;
+  widget.callback?.(folder);
+  app.graph?.setDirtyCanvas(true, true);
+}
+
+// Where "Send" puts the selected images. `send` returns how many the node took. A target with
+// `folder` takes the folder being shown instead of the selection.
 const TARGETS = [
   {
     type: BATCH_NODE,
@@ -58,6 +72,14 @@ const TARGETS = [
     verb: "Send",
     max: 1,
     send: setImageWidget,
+  },
+  {
+    type: "LoadImageBatchSimple",
+    label: "Simple Load Image Batch",
+    title: "RulZ Simple Load Image Batch",
+    verb: "Use this folder",
+    folder: true, // takes the folder itself, not the selected images
+    send: setDirectoryWidget,
   },
 ];
 const SIZES = { S: 3, M: 2, L: 1 }; // thumbnails per row
@@ -171,6 +193,7 @@ let target = TARGETS.find((t) => t.type === stored(STORE_TARGET)) ?? TARGETS[0];
 let size = SIZES[stored(STORE_SIZE)] ? stored(STORE_SIZE) : "L";
 let requestId = 0;
 let busy = false;
+let opening = false; // a folder is being loaded, so `dir` is still the previous one
 
 // ---- DOM -------------------------------------------------------------------
 const pathInput = h("input", { type: "text", placeholder: "Folder path, e.g. D:\\Photos", spellcheck: false });
@@ -197,10 +220,10 @@ const sizeSelect = h(
 sizeSelect.setAttribute("aria-label", "Thumbnail size");
 const targetSelect = h(
   "select",
-  { title: "The node the selected images are sent to", style: "flex: 1" },
+  { title: "The node that gets the selected images, or this folder", style: "flex: 1" },
   ...TARGETS.map((t) => h("option", { value: t.type }, `To: ${t.label}`))
 );
-targetSelect.setAttribute("aria-label", "The node the selected images are sent to");
+targetSelect.setAttribute("aria-label", "The node that gets the selected images, or this folder");
 const allButton = h("button", { title: "Select every image the filter shows" }, "All");
 const noneButton = h("button", { title: "Clear the selection" }, "None");
 const list = h("div", { className: "rulz-ib-list", role: "listbox", ariaMultiSelectable: "true" });
@@ -241,11 +264,16 @@ function updateCount() {
   count.replaceChildren(h("b", {}, String(n)), "selected");
   count.title = label;
   loadButton.textContent = busy ? "Loading..." : target.verb;
-  let tip = `Send the ${label} to ${target.title}`;
-  if (target.max === 1) tip += " (it takes one: the first in this order)";
-  else if (target.max) tip += ` (they replace its slots; it takes ${target.max} at most)`;
-  loadButton.title = n ? tip : "Select images first";
-  loadButton.disabled = busy || n === 0;
+  if (target.folder) {
+    loadButton.title = dir ? `Set the folder of ${target.title} to ${dir}` : "Open a folder first";
+    loadButton.disabled = busy || opening || !dir;
+  } else {
+    let tip = `Send the ${label} to ${target.title}`;
+    if (target.max === 1) tip += " (it takes one: the first in this order)";
+    else if (target.max) tip += ` (they replace its slots; it takes ${target.max} at most)`;
+    loadButton.title = n ? tip : "Select images first";
+    loadButton.disabled = busy || n === 0;
+  }
   noneButton.disabled = n === 0;
   allButton.disabled = shown.length === 0 || shown.every((i) => selected.has(i.path));
 }
@@ -345,6 +373,8 @@ async function responseData(resp) {
 // of folder and kept (for the files that still exist) on a refresh.
 async function open(path) {
   const id = ++requestId;
+  opening = true;
+  updateCount();
   setInfo("Loading...");
   let data;
   try {
@@ -352,10 +382,13 @@ async function open(path) {
     data = await responseData(resp);
   } catch (e) {
     if (id !== requestId) return false;
+    opening = false;
+    updateCount();
     setInfo(e.message || String(e), true);
     return false;
   }
   if (id !== requestId) return false; // a newer request has taken over
+  opening = false;
 
   if (data.path !== dir) selected.clear();
   dir = data.path;
@@ -455,6 +488,27 @@ async function loadSelected() {
   } finally {
     busy = false;
     applySelection();
+  }
+}
+
+// For a target that reads a whole folder: give it the folder being shown. The selection is
+// not used, so it stays. A path typed in the box but not opened yet is opened first.
+async function useFolder() {
+  const t = target;
+  if (busy || opening) return;
+  const typed = pathInput.value.trim();
+  if (typed && typed !== dir && !(await open(typed))) return;
+  if (!dir) return;
+  try {
+    const { node, note } = targetNode(t);
+    t.send(node, dir);
+    toast("success", `${t.title} now reads ${dir}${note}.`);
+    if (!images.length) {
+      toast("warn", "This folder has no images of its own. To read its subfolders, turn on \"include subfolders\" on the node.");
+    }
+  } catch (e) {
+    console.error("[RulZ Image Browser] could not set the folder", e);
+    toast("error", `Could not set the folder: ${e.message || e}`);
   }
 }
 
@@ -614,7 +668,7 @@ noneButton.onclick = () => {
   selected.clear();
   applySelection();
 };
-loadButton.onclick = loadSelected;
+loadButton.onclick = () => (target.folder ? useFolder() : loadSelected());
 // The pane's buttons and menus have no key handlers of their own, so without this
 // Delete/Backspace on them would delete the nodes selected on the canvas and Ctrl+A
 // would select every node. The list, folder rows and text boxes stop their keys already.
