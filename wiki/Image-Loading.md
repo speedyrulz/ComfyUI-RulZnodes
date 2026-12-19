@@ -83,7 +83,7 @@ has as many outputs as `count`.
 
 A tab in ComfyUI's left sidebar (the **RulZ Image Browser** button) rather than a node in the node menu. It sends
 images from a folder to a RulZ loader node (by default **RulZ Load Image Batch (HEIC)**) without dragging files in
-from a file manager. It needs a
+from a file manager, or points **RulZ Simple Load Image Batch** at the folder itself. It needs a
 ComfyUI frontend with sidebar tabs; on an older one the console says the browser is unavailable.
 
 - Type or paste a folder path and press Enter, or move around with the folder list and **Up**. On Windows,
@@ -112,16 +112,20 @@ ComfyUI frontend with sidebar tabs; on an older one the console says the browser
   | Reference (16 slots) | **Set slots** | The selected images replace its slots, from slot 1, and `count` becomes the number sent. Only the first 16 are sent. |
   | Person Select (SAM3) | **Send** | The first selected image becomes its `image`, which clears its mask selection. |
   | Load Image (HEIC) | **Send** | The first selected image becomes its `image`. |
+  | Simple Load Image Batch | **Use this folder** | Its `directory` becomes the folder you are viewing. Nothing has to be selected and no images are copied. |
 
   "First" means first in the order shown. When the node takes fewer images than are selected, a message says
   how many were not sent.
-- The button sends the selected images in the order shown and then clears the selection. Images from outside ComfyUI's input folder are copied into it. An
+- For the targets that take images, the button sends the selected ones in the order shown and then clears the selection. Images from outside ComfyUI's input folder are copied into it. An
   image that is already in the input folder (or a subfolder of it) is used where it is, and one with the same
   name and content as a file there is not copied again. A different file with the same name is copied as
   `name (1).jpg`.
-- The images go to the selected node of the chosen kind. With none selected they go to the first one in the
+- The images (or the folder) go to the selected node of the chosen kind. With none selected they go to the first one in the
   workflow (subgraphs included), and the message names its node number if there are several. If the workflow
   has none, one is added.
+- **Use this folder** also takes a path you have typed but not opened yet. It leaves the other settings of **RulZ Simple Load Image Batch** alone, so a folder you used
+  before resumes where it stopped. To read subfolders too, turn on `recursive` on the node. If its `directory`
+  comes from a connected node, the button says so and changes nothing.
 - The folder is read on the machine that runs ComfyUI, so with a remote ComfyUI it browses that machine. Any
   browser that can reach your ComfyUI can use this tab's routes to list folders, view thumbnails of any image
   on that machine and copy images into the input folder, where ComfyUI serves them at full size. Keep that in
@@ -135,7 +139,7 @@ ComfyUI frontend with sidebar tabs; on an older one the console says the browser
 
 | Input | Description |
 |---|---|
-| `directory` | Folder to read. Empty (the default) reads ComfyUI's `input` folder. `~` and paths in quotes (Windows **Copy as path**) work. The image count is detected automatically. |
+| `directory` | Folder to read. Empty (the default) reads ComfyUI's `input` folder. `~` and paths in quotes (Windows **Copy as path**) work. **RulZ Image Browser** can fill it in: pick this node in its **To:** menu. The image count is detected automatically. |
 | `reset` | Default off (**resume**): continue from where the last run stopped. On (**restart from first image**): start from the first image. While it is on, every run loads the first image, so turn it off again after one run. |
 | `loop` | Default on (**wrap around at end**): go back to the first image after the last one. Off (**stay on last image**): keep returning the last image. |
 | `recursive` | Default off (**this folder only**). On (**include subfolders**): also reads the images in every subfolder, in natural path order (`a/img2` before `a/img10`, and folder `a` before folder `b`). Folders whose names start with `.` or `$` are skipped. |
