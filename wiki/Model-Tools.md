@@ -119,6 +119,7 @@ different layers of the model. If the file's metadata names another kind than it
 warning says so. In an `rz_` file, keys with no prefix are
 ignored with a warning. The console reports how many layers each part patched and warns when a part patched none
 (a file for another model) or when the parts patched different layers.
+A file you retrain under the same name is picked up on the next run.
 
 ## RulZ OFT + LoRA + LoKr Sweep
 
@@ -136,7 +137,7 @@ Connect the sweep's `label` output to the grid's `labels` input.
 | `lora_name` | The combined file, from the `loras` folder. |
 | `strength_oft`, `strength_lora`, `strength_lokr` | The strength of each part, as in the loader. Default `1.0`. |
 | `vary` | **all together** (default): each value multiplies the three strengths above. **OFT only**, **LoRA only** or **LoKr only**: each value replaces that one strength and the other two stay as set. |
-| `values` | The values to try, separated by commas, semicolons, spaces or new lines. Default `0, 0.5, 0.75, 1.0`. At most 32, each from -100 to 100. |
+| `values` | The values to try, separated by commas, semicolons or spaces (or new lines, when a text node is connected to it). Default `0, 0.5, 0.75, 1.0`. At most 32, each from -100 to 100. |
 
 | Output | Description |
 |---|---|
@@ -147,7 +148,8 @@ Connect the sweep's `label` output to the grid's `labels` input.
   compare with. With one part only, 0 turns just that part off.
 - Use the same fixed seed for every picture: set the KSampler's seed to **fixed**. One queue already uses one seed for
   all values.
-- Each value takes one full render, so 4 values take about 4 times as long as one. The file itself is read once.
+- Each value takes one full render, so 4 values take about 4 times as long as one. The file itself is read and
+  converted once, for all values.
 - The models are separate: no value carries anything over from the one before, and the input model is not changed.
 - Settings that would give a row of equal pictures stop the run with a message: a part the file does not hold, all
   strengths at 0, or a file made for another model. So do values that are not numbers or are out of range.

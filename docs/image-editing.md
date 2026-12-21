@@ -24,7 +24,7 @@ In the screenshot the mask is the man in the middle. A standing person is taller
 | `padding_reference` | What the percentages are measured against. `crop` (default): the final cropped image, so each border is that share of the output. Two opposite borders together are capped at 90% and scaled down evenly beyond that, so a `uniform` value above 45 acts as 45. `mask`: the mask bounding box. `image`: the full input image. |
 | `aspect_limit` | Limits how elongated the crop gets: `off`, `1:1`, `4:5 / 5:4`, `3:4 / 4:3`, `2:3 / 3:2` (default) or `9:16 / 16:9`. A crop that would be taller than the limit is widened, one that would be wider is heightened, centred on the subject and clamped to the image. The crop is only ever grown, never shrunk. `divisible_by` is applied after the limit, so rounding to it can stretch the crop past the limit by up to one step (192x288 with `2:3` and `divisible_by` 64 gives 192x320). |
 | `divisible_by` | Grow the crop so width and height are multiples of this value (1 to 1024). `1` (default) disables it. The crop is only ever shrunk when the image is too small to grow, and never into the masked area. If neither works, that side uses the full image width or height, which may not be a multiple. |
-| `mask_threshold` | Mask pixels above this value count as masked. Default `0` (any non-zero pixel). |
+| `mask_threshold` | Mask pixels above this value count as masked. Default `0` (any non-zero pixel). At `1`, the top of the range, only fully masked pixels count. |
 
 | Output | Description |
 |---|---|
@@ -74,7 +74,8 @@ Together they let you edit a person (or anything masked) at full resolution and 
   on, every edit is pasted into one image and `blend_mask` covers all of them. `combine_list` needs a single
   original image. To edit everyone in a photo one at a time and put them all back:
   **Person Select (each detected) → `each_mask` → Mask Intelligent Crop → your edit → Mask Stitch (combine_list on)**.
-- RGBA originals keep their alpha; an RGB edit is pasted into the colour channels only.
+- RGBA originals keep their alpha; an RGB edit is pasted into the colour channels only. A greyscale (1-channel)
+  edit is pasted as grey into all three colour channels.
 
 ## RulZ Resize Image Advanced
 
@@ -112,7 +113,9 @@ After a run the node shows `W x H  (MP)  |  image_1 W x H`, plus `|  image_2 W x
 connected. Before the first run it reads *output resolution (run to compute)*.
 
 Everything else (the resize, pad, crop and pillarbox modes, mask handling, the GPU option and the NVIDIA RTX
-VSR method) matches the original. The `nvidia_rtx_vsr` method needs the `nvidia-vfx` library and an NVIDIA RTX
+VSR method) matches the original, with two fixes: a resize never makes a side 0 pixels (a 10 × 4000 strip resized
+to height 100 is 1 pixel wide, not an error), and `pillarbox_blur` darkens only the colour of an RGBA image's fill,
+so an opaque image gets an opaque fill. The `nvidia_rtx_vsr` method needs the `nvidia-vfx` library and an NVIDIA RTX
 GPU.
 
 ## RulZ DeskinTexture
@@ -141,7 +144,7 @@ a single frame does not fit does the batch run on the CPU.
 | `grain` | Random texture put back, as a fraction of what was removed at each spot. `0` = none (waxy), `0.7`-`0.9` = more skin-like. 0 to 2, default `0.5`. |
 | `mask_mode` | Used only with no mask connected. `auto_skin` (default): a rough skin-colour mask. `whole_image`: everything. |
 | `seed` | Grain pattern seed. |
-| `auto_threshold` | `auto` only applies the fix if the pattern is at least this many times the natural level inside the mask. Otherwise the image passes through and `info` names the size it found. 1 to 10, default `1.3`. |
+| `auto_threshold` | `auto` only applies the fix if the pattern is at least this many times the natural level inside the mask. Otherwise the image passes through and `info` names the size it found. An image of only a few pixels cannot be measured: it passes through and `info` says so. 1 to 10, default `1.3`. |
 | `screen_door` | Removes the fine pixel-aligned 2 / 4 / 8 px grid, inside the mask only. `0` = off. 0 to 1, default `1`. |
 | `edge_protect` | Holds the fix back where the removed texture is stronger than this many times its typical level (lips, eyes, hems), and leaves a no-filter zone next to strong edges so silhouettes don't pick up a halo. **Lower values protect more**, but `0` turns it off rather than being the strongest setting. 0 to 20, default `4`. |
 

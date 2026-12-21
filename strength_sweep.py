@@ -109,7 +109,8 @@ class RulZStrengthSweep:
                     "LoKr only: each value replaces that one strength and the other two stay as set."
                 )}),
                 "values": ("STRING", {"default": "0, 0.5, 0.75, 1.0", "multiline": False, "tooltip": (
-                    f"The values to try, separated by commas, semicolons, spaces or new lines. At most "
+                    f"The values to try, separated by commas, semicolons or spaces (or new lines, from a connected "
+                    f"text node). At most "
                     f"{MAX_VALUES}, each from -{STRENGTH_LIMIT:g} to {STRENGTH_LIMIT:g}. One picture is made per value. "
                     "With 'all together' a value of 0 gives the model without the adapter; with one part only "
                     "it turns that part off."

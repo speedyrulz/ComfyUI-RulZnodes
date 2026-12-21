@@ -180,7 +180,10 @@ the other sampling settings are not sent.
 
 - The request is streamed, so the **Cancel** button of ComfyUI stops the node while Claude is still writing.
 - Images are sent as PNG. An image over 8000 pixels on an edge is scaled down to fit, and one whose PNG is over
-  5 MB is sent as JPEG and, if still too big, shrunk until it fits. Alpha is dropped.
+  5 MB is sent as JPEG and, if still too big, shrunk until it fits. Alpha is dropped. In a request of more than 20
+  images, each one is scaled to at most 3000 pixels on an edge, the API's smaller limit for such requests.
+- An API key with spaces, line breaks or characters that are not plain ASCII is refused with an error that says so
+  (copied keys sometimes carry these), instead of failing later as a network error.
 - For Opus 5.5, Fable 5.x, Opus 5 and Sonnet 5.5 the node asks the API to re-run a refused request on a fallback
   model. The status line names the model that answered when it was not the one you picked. A request that is still
   refused raises an error with Claude's reason.
@@ -328,6 +331,12 @@ variable. The node ignores proxy settings: a call to your own PC never goes thro
 3. the first line of `llm_suite_api_key.txt` in the RulZnodes folder (the file is git-ignored);
 4. none: no key is sent.
 
+A key from the environment variable or the key file is sent only to this PC, to the local network (private,
+link-local and Tailscale addresses, and names such as `desktop`, `nas.local` or `pc.lan`) and to the address in
+`RULZ_LLM_SUITE_URL`. A workflow you load can set any `server_url`, so a server on the internet does not get your
+stored key: the node logs a warning and sends none. To use a remote server, set `RULZ_LLM_SUITE_URL` to it, or type
+the key into `api_key`.
+
 > **Warning:** a key typed into `api_key` is saved in the workflow file and in the metadata of every PNG that
 > ComfyUI saves, so anyone you share those with gets your key. Use the environment variable or the key file instead.
 
@@ -369,8 +378,11 @@ Change the `seed` to get a new answer without leaving `read and write`.
   tokens and cost included, is from when it was first answered).
 - Only complete answers are stored: not errors, refusals, cancelled requests, or replies cut off at `max_tokens`
   or without text.
-- When every answer of a run comes from the cache, **RulZ Claude Vision** needs no API key for that run.
+- When every answer of a run comes from the cache, **RulZ Claude Vision** and **RulZ OpenRouter Vision** need no API
+  key for that run. **RulZ LLM Suite Vision** still asks LLM Suite which model is loaded (the model is part of what
+  counts as identical), so LLM Suite must be running, but nothing is generated.
 - Answers are kept in `ComfyUI/user/rulznodes/llm_cache`, up to 200 MB; past that the least recently used ones are
-  deleted. Delete the folder to empty the cache. It holds your prompts and the answers in plain text, but no
-  images and no keys.
+  deleted. Delete the folder to empty the cache. Each file holds one answer, its thinking and its status line in
+  plain text. The prompts and images are not stored, only a hash of the request as the file name, and keys are in
+  neither.
 
