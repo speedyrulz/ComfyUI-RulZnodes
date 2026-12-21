@@ -17,6 +17,8 @@ import tempfile
 import threading
 import time
 
+import numpy as np
+
 import folder_paths
 
 CACHE_MODES = ["off", "read and write", "refresh"]
@@ -44,13 +46,30 @@ def frame_digest(frame):
     array = frame.detach().float().cpu().contiguous().numpy()
     h = hashlib.sha256()
     h.update(repr(tuple(array.shape)).encode())
-    h.update(array.tobytes())
+    h.update(array.reshape(-1).view(np.uint8))  # the pixels as they are: tobytes() would copy the whole frame first
     return h.hexdigest()
 
 
-def make_key(node, frames=(), **fields):
-    """The key of one request: the node, every field that is sent, and each image's digest."""
-    payload = {"v": KEY_VERSION, "node": node, "fields": fields, "images": [frame_digest(f) for f in frames]}
+def run_digests():
+    """A frame_digest for one run that hashes each frame once. A list of prompts over one image looks the
+    image up once per prompt; a 4K frame takes a tenth of a second to hash. Frames are told apart as
+    claude_vision.run_encoder does: the jobs hold every frame for the whole run, so a key cannot be reused by
+    another tensor. Use a new one for every run."""
+    seen = {}
+
+    def digest(frame):
+        key = (frame.data_ptr(), tuple(frame.shape), tuple(frame.stride()), frame.dtype, str(frame.device))
+        if key not in seen:
+            seen[key] = frame_digest(frame)
+        return seen[key]
+    return digest
+
+
+def make_key(node, frames=(), digest=None, **fields):
+    """The key of one request: the node, every field that is sent, and each image's digest (made by `digest`,
+    frame_digest by default)."""
+    digest = digest or frame_digest
+    payload = {"v": KEY_VERSION, "node": node, "fields": fields, "images": [digest(f) for f in frames]}
     return hashlib.sha256(json.dumps(payload, sort_keys=True, default=str).encode("utf-8")).hexdigest()
 
 
@@ -141,11 +160,12 @@ def put(key, text, thinking, status):
                 pass
 
 
-def cached_call(mode, node, frames, fields, call):
-    """Run `call()` -> (text, thinking, status) through the cache according to `mode`."""
+def cached_call(mode, node, frames, fields, call, digest=None):
+    """Run `call()` -> (text, thinking, status) through the cache according to `mode`. `digest`: a
+    run_digests() function shared by the requests of one run, so a repeated frame is hashed once."""
     if mode not in ("read and write", "refresh"):
         return call()
-    key = make_key(node, frames, **fields)
+    key = make_key(node, frames, digest=digest, **fields)
     if mode == "read and write":
         hit = get(key)
         if hit is not None:

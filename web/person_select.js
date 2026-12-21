@@ -134,6 +134,9 @@ function setup(node) {
   }
   const status = document.createElement("span");
   status.style.cssText = "flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;opacity:0.85;";
+  // Screen readers announce each new status ("Found 3 people", errors) without a focus move.
+  status.setAttribute("role", "status");
+  status.setAttribute("aria-live", "polite");
   bar.append(uploadBtn, clearBtn, status);
 
   const stage = document.createElement("div");

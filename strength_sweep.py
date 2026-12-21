@@ -23,7 +23,7 @@ import comfy.lora
 import comfy.model_management
 import folder_paths
 
-from .oftlora_loader import PART_LABELS, PART_ORDER, RulZOFTLoRALoader, _load_part
+from .oftlora_loader import PART_LABELS, PART_ORDER, RulZOFTLoRALoader, prepared_patches
 
 MAX_VALUES = 32
 STRENGTH_LIMIT = 100.0
@@ -153,7 +153,7 @@ class RulZStrengthSweep:
         base = {"oft": strength_oft, "lora": strength_lora, "lokr": strength_lokr}
 
         lora_path = folder_paths.get_full_path_or_raise("loras", lora_name)
-        _layout, file_parts, _metadata = self.loader._file(lora_path)
+        layout, file_parts, metadata = self.loader._file(lora_path)
         held = tuple(p for p in PART_ORDER if p in file_parts)
         self._check_something_to_sweep(vary, base, held)
 
@@ -175,24 +175,25 @@ class RulZStrengthSweep:
                     )
             strengths_list.append(strengths)
             labels.append(label)
-        self._check_file_fits(model, vary, base, held, file_parts)
+        # The model's key map and each part's patches are made once and shared by every value: they do not
+        # depend on the strength.
+        prepared = {}
+        self._check_file_fits(model, vary, base, held, file_parts, prepared)
 
         for strengths in strengths_list:
             comfy.model_management.throw_exception_if_processing_interrupted()
-            (patched,) = self.loader.load(
-                model, lora_name, strengths["oft"], strengths["lora"], strengths["lokr"]
-            )
+            (patched,) = self.loader.apply(model, layout, file_parts, metadata, strengths, prepared)
             models.append(patched)
         return (models, labels)
 
     @staticmethod
-    def _check_file_fits(model, vary, base, held, file_parts):
+    def _check_file_fits(model, vary, base, held, file_parts, prepared=None):
         """The loader only logs a warning when a part patches no layer. In a sweep that would be a row of equal
         pictures, so stop when nothing that varies fits this model."""
+        prepared = {} if prepared is None else prepared
         varied = [_VARY_PART[vary]] if vary != "all together" else [p for p in held if base[p] != 0]
-        key_map = comfy.lora.model_lora_keys_unet(model.model, {})
         for part in varied:
-            if model.clone().add_patches(_load_part(file_parts[part], key_map), 1.0):
+            if model.clone().add_patches(prepared_patches(prepared, model, file_parts, part), 1.0):
                 return
         raise ValueError(
             f"Strength Sweep: the {_parts_text(varied)} part of this file fits no layer of this model, so every "
@@ -258,21 +259,31 @@ def _auto_columns(count):
 
 
 def _fit_prefix(word, font, max_w):
-    """The longest start of `word` (at least one character) that fits in max_w."""
-    for end in range(len(word), 1, -1):
-        if font.getlength(word[:end]) <= max_w:
-            return word[:end]
-    return word[:1]
+    """The longest start of `word` (at least one character) that fits in max_w. A binary search: text gets no
+    narrower as characters are added, and a long word without spaces made the old scan from the end quadratic."""
+    lo, hi = 1, len(word)
+    while lo < hi:
+        mid = (lo + hi + 1) // 2
+        if font.getlength(word[:mid]) <= max_w:
+            lo = mid
+        else:
+            hi = mid - 1
+    return word[:lo]
 
 
 def wrap_label(text, font, max_w, max_lines=MAX_LINES):
     """Break a label into at most `max_lines` lines no wider than max_w; the last line ends with '...' if cut."""
     text = text[:MAX_LABEL_CHARS].replace("\r\n", "\n").replace("\r", "\n").rstrip()
     lines = []
+    # One line more than is shown is enough to know the label is cut, so wrapping stops there.
     for paragraph in text.split("\n"):
+        if len(lines) > max_lines:
+            break
         current = ""
         for word in paragraph.split():
-            while font.getlength(word) > max_w and len(word) > 1:
+            if len(lines) > max_lines:
+                break
+            while font.getlength(word) > max_w and len(word) > 1 and len(lines) <= max_lines:
                 piece = _fit_prefix(word, font, max_w)
                 if current:
                     lines.append(current)

@@ -19,8 +19,20 @@ const GRID_PAD = 4; // px, above and below the grid
 const slotName = (i) => `image_${i}`;
 const buttonName = (i) => `upload_${i}`;
 
+// The loaders find files by extension, so go by the name: an .avif or .svg is
+// "image/..." too, but it would upload and then never load.
 function isImageFile(file) {
-  return file.type.startsWith("image/") || IMAGE_RE.test(file.name);
+  return IMAGE_RE.test(file.name);
+}
+
+function skippedNote(all, files) {
+  const skipped = all.filter((f) => !files.includes(f)).map((f) => f.name);
+  if (!skipped.length) return "";
+  return `Skipped ${skipped.length} file${skipped.length === 1 ? "" : "s"} that ${
+    skipped.length === 1 ? "is not a" : "are not"
+  } PNG, JPEG, WebP, BMP, GIF, TIFF or HEIC image${skipped.length === 1 ? "" : "s"}: ${skipped
+    .slice(0, 3)
+    .join(", ")}${skipped.length > 3 ? ", ..." : ""}`;
 }
 
 // Newer frontends give widgets a `hidden` accessor. Mixing it with the legacy
@@ -279,7 +291,10 @@ export function setReferenceImages(node, paths) {
 // Upload the images in `fileList` (natural filename order) into slots start,
 // start + 1, ... and grow `count` to fit, up to the 16th slot.
 async function fillSlots(node, start, fileList) {
-  const files = [...(fileList ?? [])].filter(isImageFile);
+  const all = [...(fileList ?? [])];
+  const files = all.filter(isImageFile);
+  const skipped = skippedNote(all, files);
+  if (skipped) toast("warn", skipped);
   if (!files.length) return false;
   files.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
   const room = MAX_SLOTS - start + 1;
@@ -384,9 +399,7 @@ function setup(node) {
   node.onDragDrop = (e) => {
     const files = e?.dataTransfer?.files;
     if (!files?.length) return false;
-    fillSlots(node, 1, files).then((any) => {
-      if (!any) toast("warn", "No image files in the drop");
-    });
+    fillSlots(node, 1, files);
     return true;
   };
 

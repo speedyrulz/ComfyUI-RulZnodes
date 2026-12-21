@@ -15,13 +15,13 @@ import threading
 from collections import OrderedDict
 
 from aiohttp import web
-from PIL import Image, ImageOps
+from PIL import Image
 
 import folder_paths
 from server import PromptServer
 
 from . import image_utils as _image_utils
-from .image_utils import hash_file, image_extensions, to_float_rgb
+from .image_utils import exif_turn, hash_file, image_extensions, to_float_rgb
 from .load_image_batch import _natural_key
 
 THUMB_SIZE = 384
@@ -33,6 +33,7 @@ _thumb_lock = threading.Lock()
 _import_lock = threading.Lock()
 
 routes = PromptServer.instance.routes
+
 
 
 def _is_image(name, extensions=None):
@@ -111,10 +112,14 @@ def _make_thumb(path):
     with Image.open(path) as img:
         # JPEGs can decode straight to a smaller size, which is much faster.
         img.draft("RGB", (THUMB_SIZE, THUMB_SIZE))
-        img = ImageOps.exif_transpose(img)
+        # Turn the small thumbnail, not the picture: exif_transpose() decodes and
+        # copies the whole image first, twice the memory of a 48 MP photo.
+        turn = exif_turn(img)
         if img.mode.startswith("I;16"):  # 16-bit greyscale: thumbnail() can't resize these modes
             img = img.convert("I")
         img.thumbnail((THUMB_SIZE, THUMB_SIZE))
+        if turn is not None:
+            img = img.transpose(turn)
         if img.mode.startswith("I") or img.mode == "F":  # 16-bit or float greyscale; convert("RGB") would clip it
             img = Image.fromarray((to_float_rgb(img) * 255.0).astype("uint8"))
         else:
@@ -201,6 +206,23 @@ def _error(status, message):
     return web.json_response({"error": message}, status=status)
 
 
+def _cross_site(request):
+    """True for a request that a page on another site made. ComfyUI refuses those
+    itself unless it runs with --enable-cors-header; these routes can read any
+    folder on the PC, so they refuse them always. Browsers send this header on every
+    request; the pane's own requests are same-origin."""
+    return request.headers.get("Sec-Fetch-Site", "").lower() == "cross-site"
+
+
+def _query_path(request):
+    """The ?path= of a request, cleaned, or None when it can't be a path (a null
+    byte: ~ expansion and Windows paths raise ValueError on one)."""
+    try:
+        return _clean_path(request.rel_url.query.get("path", ""))
+    except ValueError:
+        return None
+
+
 # Every filesystem call, existence checks included, runs in the executor: on an
 # unreachable network path or a sleeping NAS one can block for the SMB timeout,
 # and on the event loop that would stall the whole ComfyUI server.
@@ -218,7 +240,11 @@ def _thumb(path):
 
 @routes.get("/rulz/image_browser/list")
 async def list_directory(request):
-    path = _clean_path(request.rel_url.query.get("path", ""))
+    if _cross_site(request):
+        return _error(403, "Cross-site requests are not allowed")
+    path = _query_path(request)
+    if path is None:
+        return _error(400, "Invalid folder path")
     try:
         loop = asyncio.get_running_loop()
         return web.json_response(await loop.run_in_executor(None, _list, path))
@@ -232,7 +258,9 @@ async def list_directory(request):
 
 @routes.get("/rulz/image_browser/thumb")
 async def thumbnail(request):
-    path = _clean_path(request.rel_url.query.get("path", ""))
+    if _cross_site(request):
+        return web.Response(status=403)
+    path = _query_path(request)
     if not path or not _is_image(path):
         return web.Response(status=404)
     try:
@@ -253,6 +281,8 @@ async def thumbnail(request):
 
 @routes.post("/rulz/image_browser/import")
 async def import_images(request):
+    if _cross_site(request):
+        return _error(403, "Cross-site requests are not allowed")
     try:
         paths = (await request.json()).get("paths")
     except Exception:

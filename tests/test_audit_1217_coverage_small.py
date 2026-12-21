@@ -270,7 +270,8 @@ def test_reference_count_is_clamped_and_bad_input_gives_one(ref, value, expected
 def test_reference_validate_rejects_a_bad_count(ref):
     v = ref.LoadImageReferenceHEIC.VALIDATE_INPUTS
     assert "Invalid count" in v(count="abc", image_1="a.png")
-    assert "Invalid count" in v(count=None, image_1="a.png")
+    # None is a linked count (ComfyUI passes linked inputs as None to VALIDATE_INPUTS): checked at run time
+    assert v(count=None, image_1=None) is True
     assert "from 1 to 16" in v(count=0, image_1="a.png")
     assert "from 1 to 16" in v(count=17, image_1="a.png")
 
@@ -282,7 +283,7 @@ def test_reference_validate_checks_every_visible_slot(ref, dirs):
     assert v(count=2, image_1="a.png", image_2="b.png") is True
     assert "Image 2: no image file selected" in v(count=2, image_1="a.png")
     assert "Image 2: no image file selected" in v(count=2, image_1="a.png", image_2="")
-    assert "Image 1: no image file selected" in v(count=1, image_1=None)
+    assert v(count=1, image_1=None) is True  # a linked slot: checked when it loads
     assert "Image 2: invalid image file: nope.png" in v(count=2, image_1="a.png", image_2="nope.png")
 
 

@@ -586,6 +586,10 @@ def _cached_image(path, image_name):
         loaded = LoadImageWithFilenameHEIC().load_image(image_name, first_frame_only=True)[0]
         cached = _CachedImage(loaded)
         _images[key] = cached
+        if cached.pixels is loaded:
+            # A 16-bit image is cached as this very tensor: hand it out only as a
+            # copy (cached.image()), or an in-place edit downstream changes the cache.
+            loaded = None
     _images.move_to_end(key)
     return cached, loaded
 

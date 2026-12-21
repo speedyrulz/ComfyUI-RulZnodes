@@ -310,9 +310,11 @@ function renderImages() {
       img.src = api.apiURL(`${ROUTE}/thumb?path=${encodeURIComponent(image.path)}&t=${image.mtime}`);
       const item = h(
         "div",
-        { className: "rulz-ib-item", title: image.name, tabIndex: 0, role: "option" },
+        // One Tab stop for the whole grid (see rove); the arrow keys move inside it.
+        { className: "rulz-ib-item", title: image.name, tabIndex: index === 0 ? 0 : -1, role: "option" },
         img,
-        h("div", { className: "rulz-ib-check" }, "\u2713"),
+        // aria-selected already says it is picked; a reader would also say "check mark".
+        h("div", { className: "rulz-ib-check", ariaHidden: "true" }, "\u2713"),
         h("div", { className: "rulz-ib-name" }, image.name)
       );
       item.dataset.index = index;
@@ -327,8 +329,12 @@ function renderImages() {
 
 function renderDirs(dirs) {
   dirList.replaceChildren(
-    ...dirs.map((d) => {
-      const el = h("div", { className: "rulz-ib-dir", title: d.path, tabIndex: 0, role: "button" }, `${d.name}/`);
+    ...dirs.map((d, index) => {
+      const el = h(
+        "div",
+        { className: "rulz-ib-dir", title: d.path, tabIndex: index === 0 ? 0 : -1, role: "button" },
+        `${d.name}/`
+      );
       el.onclick = () => open(d.path);
       el.onkeydown = (e) => {
         if (e.ctrlKey || e.metaKey || e.altKey) return; // Ctrl+Enter still queues the workflow
@@ -616,6 +622,20 @@ list.addEventListener("keydown", (e) => {
 });
 // Shift-click would otherwise select the text in between.
 list.addEventListener("mousedown", (e) => e.shiftKey && e.preventDefault());
+
+// Roving tab stop: only the last focused thumbnail (or folder row) is in the Tab
+// order, so Tab leaves the grid in one step instead of visiting every thumbnail of a
+// big folder, and Shift+Tab back lands where the arrow keys left off.
+function rove(container, selector) {
+  container.addEventListener("focusin", (e) => {
+    const el = e.target.closest?.(selector);
+    if (!el || el.tabIndex === 0) return;
+    for (const other of container.querySelectorAll(`${selector}[tabindex="0"]`)) other.tabIndex = -1;
+    el.tabIndex = 0;
+  });
+}
+rove(list, ".rulz-ib-item");
+rove(dirList, ".rulz-ib-dir");
 
 pathInput.addEventListener("keydown", (e) => {
   if (e.key === "Enter") open(pathInput.value.trim());

@@ -39,10 +39,14 @@ FALLBACK_MODELS = ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5", "
                    "claude-sonnet-5", "claude-opus-4-8", "claude-haiku-4-5"]
 KEY_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "anthropic_api_key.txt")
 
-# The API's limits for one image, and for the images of one request.
+# Limits for one image, and for the images of one request. The API takes 8000 px per edge and 10 MB of base64
+# per image (5 MB on Amazon Bedrock); 5 MB keeps a request of many images small. With more than MANY_IMAGES
+# images in a request the API takes a smaller edge per image; its docs say 3000 px is under that limit everywhere.
 MAX_EDGE = 8000
 MAX_IMAGE_B64 = 5_000_000
 MAX_IMAGES = 100
+MANY_IMAGES = 20
+MANY_IMAGES_EDGE = 3000
 # Models that can re-run a refused request on a fallback model, and the beta that switches that on.
 FALLBACK_BETA = "server-side-fallback-2026-07-01"
 FALLBACK_MODELS_WITH_BETA = ("claude-opus-5-5", "claude-fable-5-2", "claude-fable-5-1", "claude-opus-5", "claude-sonnet-5-5")
@@ -100,6 +104,10 @@ def _make_client(widget_key="", **kwargs):
     anthropic = _import_anthropic()
     key = _resolve_key(widget_key)
     if key:
+        if re.fullmatch(r"[\x21-\x7e]+", key) is None:
+            # Sent as it is, such a key fails as a network error ("could not reach") after the SDK's retries.
+            raise RuntimeError("The Anthropic API key has characters that cannot be sent: spaces, line breaks or "
+                               "characters that are not plain ASCII. Check it was copied whole, with nothing around it.")
         return anthropic.Anthropic(api_key=key, **kwargs)
     return anthropic.Anthropic(**kwargs)
 
@@ -220,9 +228,32 @@ def _to_pil(frame):
     return Image.fromarray(array[:, :, :3], "RGB")
 
 
-def _png(image):
-    buffer = io.BytesIO()
-    image.save(buffer, format="PNG")
+class _TooBig(Exception):
+    pass
+
+
+class _CappedBuffer(io.BytesIO):
+    """A BytesIO that stops the encoder (raises _TooBig) as soon as it holds more than `cap` bytes."""
+
+    def __init__(self, cap):
+        super().__init__()
+        self.cap = cap
+
+    def write(self, data):
+        written = super().write(data)
+        if self.tell() > self.cap:
+            raise _TooBig
+        return written
+
+
+def _png(image, max_b64=None):
+    """Base64 PNG of `image`; None when it would be longer than `max_b64` characters. The encoder stops as soon
+    as the file passes that size, so a photo too big for PNG is not compressed in full only to be thrown away."""
+    buffer = io.BytesIO() if max_b64 is None else _CappedBuffer(max_b64 // 4 * 3)  # n bytes -> 4 * ceil(n / 3) chars
+    try:
+        image.save(buffer, format="PNG")
+    except _TooBig:
+        return None
     return base64.b64encode(buffer.getvalue()).decode("ascii")
 
 
@@ -232,18 +263,19 @@ def _jpeg(image):
     return base64.b64encode(buffer.getvalue()).decode("ascii")
 
 
-def encode_image(frame):
+def encode_image(frame, max_edge=None):
     """An image block for the API from one ComfyUI image: PNG, or JPEG and smaller when the limits need it.
 
-    The API takes at most 8000 pixels per edge and 5 MB of base64 per image.
+    At most `max_edge` (default MAX_EDGE) pixels per edge and MAX_IMAGE_B64 characters of base64 per image.
     """
+    max_edge = MAX_EDGE if max_edge is None else max_edge
     image = _to_pil(frame)
     width, height = image.size
-    if max(width, height) > MAX_EDGE:
-        scale = MAX_EDGE / max(width, height)
+    if max(width, height) > max_edge:
+        scale = max_edge / max(width, height)
         image = image.resize((max(1, int(width * scale)), max(1, int(height * scale))), Image.Resampling.LANCZOS)
-    data, media = _png(image), "image/png"
-    if len(data) > MAX_IMAGE_B64:
+    data, media = _png(image, MAX_IMAGE_B64), "image/png"
+    if data is None:
         data, media = _jpeg(image), "image/jpeg"
         while len(data) > MAX_IMAGE_B64 and min(image.size) > 1:
             image = image.resize((max(1, int(image.width * 0.8)), max(1, int(image.height * 0.8))), Image.Resampling.LANCZOS)
@@ -457,16 +489,19 @@ class RulZClaudeVision:
             return clients[0]
 
         encode = run_encoder(lambda frame: encode_image(frame))  # the jobs hold every frame for the whole run, so a key cannot be reused by another tensor
+        # A request of more than MANY_IMAGES images has a smaller edge limit per image.
+        encode_many = run_encoder(lambda frame: encode_image(frame, max_edge=MANY_IMAGES_EDGE))
+        digest = llm_cache.run_digests()  # each frame hashed once per run, however many prompts reuse it
         answers, thoughts, statuses = [], [], []
         for text, system, frames, number in jobs:
             def send(text=text, system=system, frames=frames):
-                blocks = [encode(frame) for frame in frames]
+                blocks = [(encode_many if len(frames) > MANY_IMAGES else encode)(frame) for frame in frames]
                 return ask_claude(client(), model_id, level, system, text, blocks, tokens)
 
             answer, thought, status = llm_cache.cached_call(
                 cache_mode, "claude", frames,
                 dict(model=model_id, thinking=level, system=system, prompt=text, max_tokens=tokens, seed=number),
-                send)
+                send, digest=digest)
             answers.append(answer)
             thoughts.append(thought)
             statuses.append(status)

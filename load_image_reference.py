@@ -68,12 +68,16 @@ class LoadImageReferenceHEIC:
 
     @classmethod
     def IS_CHANGED(cls, count=1, **slots):
-        count = _count_of(count)
+        # A linked count arrives as None (it is known only at run time): hash every slot, so an edited file in
+        # any of them is seen.
+        count = MAX_SLOTS if count is None else _count_of(count)
         m = hashlib.sha256()
         m.update(str(count).encode())
         for name in SLOT_NAMES[:count]:
             value = slots.get(name)
             m.update(f"\0{name}\0{value}\0".encode("utf-8", "replace"))
+            if not isinstance(value, str) or not value:
+                continue  # linked (None) or empty: no file of its own to hash
             try:
                 hash_file(m, folder_paths.get_annotated_filepath(value))
             except (OSError, TypeError, ValueError, KeyError):
@@ -86,14 +90,19 @@ class LoadImageReferenceHEIC:
     # count and every visible slot are checked here instead.
     @classmethod
     def VALIDATE_INPUTS(cls, count=1, **slots):
+        # A linked input arrives as None: its value is known only at run time, where loading checks it. With a
+        # linked count, the slots that have a file are checked and empty ones are left to the run.
+        linked_count = count is None
         try:
-            n = int(count)
+            n = MAX_SLOTS if linked_count else int(count)
         except (TypeError, ValueError):
             return f"Invalid count: {count}"
         if not 1 <= n <= MAX_SLOTS:
             return f"Count must be from 1 to {MAX_SLOTS}, not {n}"
         for i, name in enumerate(SLOT_NAMES[:n], start=1):
             value = slots.get(name)
+            if value is None and (linked_count or name in slots):
+                continue  # linked, or not known yet
             if not isinstance(value, str) or not value:
                 return f"Image {i}: no image file selected"
             if not folder_paths.exists_annotated_filepath(value):

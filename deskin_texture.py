@@ -467,7 +467,14 @@ def deskin(rgb, mask=None, period_px=None, band_width=1.0, strength=1.0,
         # (The check above guarantees at least one detection.)
         f0 = float(np.median([d[0] for d in dets]))
         sigma = float(np.median([d[1] for d in dets]))
-        ratio = math.exp(float(np.median([d[2] for d in dets])))
+        excess = float(np.median([d[2] for d in dets]))
+        if not math.isfinite(excess):
+            # detect_band found nothing to measure (an image of a few pixels): its
+            # 4 px / 0.00x placeholder is no measurement to suggest a cell size from.
+            return (rgb.clone(), torch.zeros_like(rgb), mask_used(),
+                    info + " | auto: the image is too small to measure a texture - passed through. "
+                           "Use manual with period_px set to the cell size")
+        ratio = math.exp(excess)
         if ratio < auto_threshold:
             return (rgb.clone(), torch.zeros_like(rgb), mask_used(),
                     info + f" | auto: strongest bump is {1/f0:.1f}px at only {ratio:.2f}x natural "
