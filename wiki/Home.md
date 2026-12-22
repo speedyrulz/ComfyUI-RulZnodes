@@ -28,6 +28,7 @@ Click a node for its full reference. Pages: [[Image-Loading]], [[Image-Editing]]
 | [**RulZ Load Model, CLIP and VAE**](Model-Tools#rulz-load-model-clip-and-vae) | Load Diffusion Model, Load CLIP and Load VAE in one node. |
 | [**RulZ OFT + LoRA + LoKr Loader**](Model-Tools#rulz-oft--lora--lokr-loader) | Loads a RulZ AI Trainer combined file (OFT + LoRA, OFT + LoKr, LoRA + LoKr or all three): rotation first, the rest on top, a strength for each. |
 | [**RulZ OFT + LoRA + LoKr Sweep**](Model-Tools#rulz-oft--lora--lokr-sweep) | Renders one prompt at several strengths of such a file in one queue, all parts together or one at a time. |
+| [**RulZ KSampler Step**](Model-Tools#rulz-ksampler-step) | KSampler that can select the next sampler and / or scheduler in the list after each run. |
 | [**RulZ Random Prompt Selector**](Text-and-Prompts#rulz-random-prompt-selector) | A line from a text file of prompts, at random or in order, with `{a\|b}` and `__file__` wildcards. |
 | [**RulZ Generate Text**](Text-and-Prompts#rulz-generate-text) | Writes several answers in one pass; eight take about as long as one. |
 | [**RulZ Claude Vision**](Text-and-Prompts#rulz-claude-vision) | Asks Claude about images through the Anthropic API (paid). |
