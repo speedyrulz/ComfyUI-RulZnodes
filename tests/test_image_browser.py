@@ -123,7 +123,7 @@ console.log(JSON.stringify({{
     # typed but not opened yet: opened first, and nothing is sent when that fails
     ("dir = \"D:/Old\";", True, ["success"]),
     ("dir = \"D:/Old\"; open = async () => false;", False, []),
-    ("images = [];", True, ["success", "warn"]),
+    ("listing = [];", True, ["success", "warn"]),
     ("target.send = () => { throw new Error(\"boom\"); };", False, ["error"]),
 ])
 def test_use_folder_sends_the_folder_and_reports(setup, expect_sent, expect_toasts):
@@ -138,7 +138,7 @@ let busy = false;
 let opening = false;
 const pathInput = {{value: {folder}}};
 let open = async (path) => {{ dir = path; return true; }};
-let images = [{{name: "a.png"}}];
+let listing = [{{name: "a.png"}}];
 let target = {{title: "RulZ Simple Load Image Batch", send(node, f) {{ sent.push([node, f]); }}}};
 function targetNode(t) {{ return {{node: "N", note: ""}}; }}
 {helper}
@@ -166,8 +166,10 @@ def test_folder_button_is_off_while_a_folder_loads():
 const el = () => ({{replaceChildren() {{}}}});
 const h = el, count = el(), loadButton = el(), noneButton = el(), allButton = el(), upButton = el();
 const pathInput = {{value: ""}};
-const selected = new Set(), shown = [], ROUTE = "", STORE_DIR = "";
-let dir = "D:/A", parent = null, images = [], busy = false, opening = false, requestId = 0;
+const selected = new Map(), shown = [], shownPaths = new Set(), ROUTE = "", STORE_DIR = "";
+let dir = "D:/A", parent = null, images = [], listing = [], busy = false, opening = false, requestId = 0;
+let subfolders = false, searching = false, searchId = 0;
+const searchSubfolders = () => {{}};
 let target = {{title: "T", verb: "Use this folder", folder: true}};
 const setInfo = () => {{}}, store = () => {{}}, sortImages = () => {{}}, renderDirs = () => {{}}, showCount = () => {{}};
 const renderImages = () => updateCount();
@@ -201,3 +203,12 @@ def test_simple_batch_target_matches_the_backend():
     mod = load("load_image_batch")
     assert "LoadImageBatchSimple" in mod.NODE_CLASS_MAPPINGS
     assert "directory" in mod.LoadImageBatchSimple.INPUT_TYPES()["required"]
+
+
+def test_thumbnail_rows_fit_their_tiles():
+    """When the list itself scrolls (a fixed height), `auto` grid rows share out only that
+    height, and tall thumbnails then overlap the tiles below them."""
+    source = (Path(__file__).resolve().parents[1] / "web" / "image_browser.js").read_text(encoding="utf-8")
+    rule = source[source.index(".rulz-ib-list {"):]
+    rule = rule[:rule.index("}")]
+    assert "grid-auto-rows: max-content" in rule
