@@ -162,6 +162,15 @@ def _load_part(state_dict, key_map):
     return comfy.lora.load_lora(comfy.lora_convert.convert_lora(state_dict), key_map)
 
 
+def prepared_patches(prepared, model, parts, part):
+    """The patch dict of `part` for `model`, made once per `prepared` dict (with the model's key map)."""
+    if part not in prepared:
+        if "key_map" not in prepared:
+            prepared["key_map"] = comfy.lora.model_lora_keys_unet(model.model, {})
+        prepared[part] = _load_part(parts[part], prepared["key_map"])
+    return prepared[part]
+
+
 class RulZOFTLoRALoader:
     def __init__(self):
         self.loaded = None  # (path, layout, parts, metadata) of the last file
@@ -211,6 +220,15 @@ class RulZOFTLoRALoader:
         "rulz oft lora lokr loader",
     ]
 
+    @classmethod
+    def IS_CHANGED(cls, lora_name=None, **kwargs):
+        # A file retrained under the same name must give a new model, not ComfyUI's cached one.
+        try:
+            st = os.stat(folder_paths.get_full_path_or_raise("loras", lora_name))
+            return f"{st.st_mtime_ns}:{st.st_size}"
+        except Exception:  # a missing file is reported by the run itself
+            return ""
+
     def _file(self, lora_path):
         # The file's time and size are part of the key, so a file retrained under the same name is read again.
         try:
@@ -238,7 +256,16 @@ class RulZOFTLoRALoader:
 
         lora_path = folder_paths.get_full_path_or_raise("loras", lora_name)
         layout, parts, metadata = self._file(lora_path)
+        return self.apply(model, layout, parts, metadata, strengths)
 
+    def apply(self, model, layout, parts, metadata, strengths, prepared=None):
+        """A patched clone of `model` with the parts of a split file at `strengths` ({"oft": s, ...}).
+
+        `prepared` is an optional dict that keeps the model's key map and each part's patches, so more calls with
+        the same model and file (a strength sweep) do not convert the file and map the model's keys again. The
+        patches do not depend on the strength: add_patches takes it separately."""
+        if prepared is None:
+            prepared = {}
         todo = []
         for part in PART_ORDER:
             strength = strengths[part]
@@ -256,14 +283,13 @@ class RulZOFTLoRALoader:
         if not todo:
             return (model,)
 
-        key_map = comfy.lora.model_lora_keys_unet(model.model, {})
         new_model = model.clone()
         # The order is the point: OFT first (it rotates the weight as it is), LoRA and LoKr after (not rotated).
         applied = []
         for part in todo:
             strength = strengths[part]
             label = PART_LABELS[part]
-            patches = _load_part(parts[part], key_map)
+            patches = prepared_patches(prepared, model, parts, part)
             patched = set(new_model.add_patches(patches, strength))
             applied.append((label, patched))
             if not patched:

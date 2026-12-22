@@ -32,6 +32,7 @@
 - Drag several images onto the node, or pick several with **choose images to upload**, to add them to the list.
   They are uploaded to ComfyUI's input folder and added in natural filename order (`img2` before `img10`).
   Dropping more adds them to the end. If an upload fails, an error message names the file and the reason.
+  Files the loader cannot read (an `.avif`, `.svg` or `.txt`, say) are not uploaded; a message names them.
 - The `queue` line shows how many images are available (*drop images here* when the list is empty), and the
   preview shows the first one.
 - Each queued run uses the first image and then moves on: the count drops by 1 and the preview shows the next
@@ -56,7 +57,7 @@ Every slot loads the same way as **RulZ Load Image (HEIC)**.
 
 | Input | Description |
 |---|---|
-| `count` | How many slots to use, 1 to 16, default `1`. Only slots 1 to `count` are shown, checked, hashed and loaded. |
+| `count` | How many slots to use, 1 to 16, default `1`. Only slots 1 to `count` are shown, checked, hashed and loaded. A `count` from a connected node is checked when the run starts; until then every slot with a file is checked. |
 | `image_1` to `image_16` | The file for each slot, picked from the same list as **RulZ Load Image (HEIC)** (PNG, JPEG, WebP, BMP, GIF, TIFF, and HEIC / HEIF when `pillow-heif` is installed). |
 
 **Outputs:** `image_1` to `image_16`, one `IMAGE` per slot. There are no mask or filename outputs. The node only
@@ -68,7 +69,8 @@ has as many outputs as `count`.
   slots in natural filename order (`img2` before `img10`), starting at slot N. `count` grows to fit.
 - Drag images onto a thumbnail to fill from that slot on. Dropping on the node anywhere else fills from slot 1.
   Files beyond slot 16 are ignored and a message says how many. If an upload fails, an error message names the
-  file and the reason.
+  file and the reason. Files the loader cannot read (an `.avif`, `.svg` or `.txt`, say) are not uploaded; a message
+  names them.
 - Uploaded files can be picked in the other slots' dropdowns too.
 - Lowering `count` hides the slots above it and removes their outputs, which drops any links on them. The file
   chosen in a hidden slot is kept, and a hidden slot with a missing file does not stop the run. Raising `count`
@@ -99,7 +101,8 @@ ComfyUI frontend with sidebar tabs; on an older one the console says the browser
   **All** selects every image the filter shows and **None** clears the selection. Images stay selected when
   the filter hides them, and are still sent. Opening another folder clears the selection. The counter to the
   right of the thumbnails shows how many are selected; it and the send button stay in view while you scroll.
-- With the keyboard: Tab to a thumbnail, then the arrow keys move between thumbnails (up and down by a row),
+- With the keyboard: Tab to the thumbnails (one Tab stop for the whole grid, and one for the folder list, so the
+  next Tab leaves it), then the arrow keys move between thumbnails (up and down by a row),
   Home and End go to the first and last, and Enter or Space selects or deselects. Shift with an arrow key, Home or
   End selects the range, Ctrl+A selects every image the filter shows and Esc clears the selection. In the folder
   list, the up and down arrows move between folders and Enter opens one. While the focus is anywhere in the pane,
@@ -129,7 +132,8 @@ ComfyUI frontend with sidebar tabs; on an older one the console says the browser
 - The folder is read on the machine that runs ComfyUI, so with a remote ComfyUI it browses that machine. Any
   browser that can reach your ComfyUI can use this tab's routes to list folders, view thumbnails of any image
   on that machine and copy images into the input folder, where ComfyUI serves them at full size. Keep that in
-  mind if you start ComfyUI with `--listen`.
+  mind if you start ComfyUI with `--listen`. Requests that a page on another website makes are refused, also
+  when ComfyUI runs with `--enable-cors-header` (which turns ComfyUI's own check for them off).
 
 ## RulZ Simple Load Image Batch
 
@@ -158,7 +162,9 @@ After each run the node shows `current / total — filename`.
 - Reads the same files as **RulZ Load Image (HEIC)**: PNG, JPEG (`.jpg`, `.jpeg`, `.jfif`), WebP, BMP, GIF and
   TIFF, plus HEIC / HEIF when `pillow-heif` is installed. They are decoded the same way too: EXIF rotation is
   applied, 16-bit greyscale files keep their full range, and a multi-picture JPEG gives its main photo.
-- Images are taken in natural filename order (`img2` before `img10`).
+- Images are taken in natural filename order (`img2` before `img10`). Files whose names start with `.` are skipped,
+  such as the `._IMG_0042.jpg` files macOS leaves on USB drives and network shares.
+- `directory` and `recursive` can come from a connected node; the folder is then checked when the run starts.
 - Progress is saved per directory in `ComfyUI/user/rulznodes/batch_state.json`, so queueing 5 runs and then 5
   more covers all 10 images, even across a ComfyUI restart or an update of this pack. With `recursive` on, the
   folder keeps a separate place, so switching it does not lose either one. Files added to or removed from the
@@ -230,7 +236,7 @@ the original names, and a vision node's text to `caption` to build a training da
 | `format` | `png` (default), `jpeg` or `webp`. |
 | `quality` | JPEG and WebP quality, 1 to 100, default `95`. WebP at `100` is lossless. PNG ignores it. |
 | `embed_workflow` | Default on: the workflow is stored in the file, as ComfyUI's **Save Image** does, so dropping a PNG on ComfyUI loads it again. It includes any API key typed into a node, so turn it off for files you share. ComfyUI's `--disable-metadata` flag turns it off too. |
-| `on_exists` | `add number` (default): an existing file is kept and the new one is saved as `name (1).png`, `name (2).png`, and so on. `overwrite`: the file (and its caption) is replaced. |
+| `on_exists` | `add number` (default): an existing file is kept and the new one is saved as `name (1).png`, `name (2).png`, and so on. `overwrite`: the file (and its caption) is replaced; when a caption is written, an old caption of the same name with the other extension is deleted. |
 | `caption` (optional) | Text written to a file with the image's name, e.g. `IMG_0042.txt`, in UTF-8. |
 | `caption_prefix` (optional) | Put before the caption, e.g. a trigger word. `ohwx` and `a red fox` give `ohwx, a red fox`; a prefix that ends in a space or punctuation is used as it is. With no caption, the prefix alone is the caption. |
 | `caption_extension` (optional) | `.txt` (default) or `.caption`. |

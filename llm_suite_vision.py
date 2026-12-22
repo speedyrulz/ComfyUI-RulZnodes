@@ -27,6 +27,7 @@ example on a second GPU while ComfyUI renders on the first. It needs no package 
   load failed, and a retry could start another load.
 - Several prompts (a list wired into `prompt`) or `one answer per image` give one request, and one answer, each.
 """
+import ipaddress
 import json
 import logging
 import math
@@ -35,7 +36,7 @@ import queue
 import re
 import threading
 import time
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
 import requests
 
@@ -43,7 +44,7 @@ import comfy.model_management
 
 from . import llm_cache
 from .claude_vision import IMAGE_MODES, MAX_SEED, _at, encode_image, run_encoder
-from .openrouter_vision import _read_body, _short
+from .openrouter_vision import _read_body, _short, is_read_timeout
 
 logger = logging.getLogger("RulZnodes.llm_suite_vision")
 
@@ -70,7 +71,8 @@ POLL = 0.1
 
 _KEY_HELP = ("RulZ LLM Suite did not accept the API key. Give the key in the api_key input, set the "
              "RULZ_LLM_SUITE_API_KEY environment variable, or put the key on the first line of "
-             "llm_suite_api_key.txt in the RulZnodes folder. (LLM Suite: Developer tab, API server.)")
+             "llm_suite_api_key.txt in the RulZnodes folder. (LLM Suite: Developer tab, API server.) A key from the "
+             "environment or the file is only sent to this PC, the local network or the RULZ_LLM_SUITE_URL address.")
 
 _LOCK = threading.Lock()
 _DROPDOWN = None      # the ids for the dropdown from the last fetch; None until a fetch ended
@@ -111,6 +113,38 @@ def _key_from_file():
 def _resolve_key(widget_key=""):
     """The API key to use: the widget, then the environment, then the key file. '' means none."""
     return (widget_key or "").strip() or os.environ.get(KEY_ENV, "").strip() or _key_from_file()
+
+
+# Names that only a home or office network resolves: one label ("desktop"), or a local-only suffix.
+_LOCAL_SUFFIXES = (".localhost", ".local", ".lan", ".home", ".home.arpa", ".internal", ".intranet", ".corp")
+_CGNAT = ipaddress.ip_network("100.64.0.0/10")  # Tailscale and other overlay networks use it
+
+
+def _netloc(base):
+    parts = urlsplit(base)
+    try:
+        port = parts.port or (443 if parts.scheme.lower() == "https" else 80)
+    except ValueError:  # a port out of range: the request reports it
+        port = None
+    return parts.scheme.lower(), (parts.hostname or "").lower(), port
+
+
+def _stored_key_allowed(base):
+    """Whether a key from the environment or llm_suite_api_key.txt may be sent to `base`.
+
+    A workflow can name any server_url, so a stored key goes only to the address set in RULZ_LLM_SUITE_URL (or
+    the default), to this PC and to the local network, never to a host on the internet. The test uses the address
+    alone, without a DNS lookup."""
+    if _netloc(base) == _netloc(_base_url(_default_url())):
+        return True
+    host = _netloc(base)[1]
+    try:
+        ip = ipaddress.ip_address(host.strip("[]").split("%")[0])
+    except ValueError:
+        return host == "localhost" or "." not in host.rstrip(".") or host.rstrip(".").endswith(_LOCAL_SUFFIXES)
+    if getattr(ip, "ipv4_mapped", None) is not None:
+        ip = ip.ipv4_mapped
+    return ip.is_loopback or ip.is_private or ip.is_link_local or (ip.version == 4 and ip in _CGNAT)
 
 
 def _checked_key(widget_key=""):
@@ -460,7 +494,7 @@ def _http_error(status, text, model):
 
 def _transport_error(exc, base, model):
     """The RuntimeError for an exception the worker met. Its text is not used: it may name the request."""
-    if isinstance(exc, requests.ReadTimeout):  # a ConnectTimeout is a ConnectionError: "lost the connection" below
+    if is_read_timeout(exc):  # a ConnectTimeout is a ConnectionError: "lost the connection" below
         return RuntimeError(f"RulZ LLM Suite at {base} did not answer for {model} in time (timed out after "
                             f"{TIMEOUT[1]} s). Try again, or lower max_tokens.")
     if isinstance(exc, requests.ConnectionError):
@@ -769,14 +803,21 @@ class RulZLLMSuiteVision:
             raise ValueError("RulZ LLM Suite Vision needs a prompt or an image: both are empty.")
 
         key = _checked_key(widget_key)
+        if key and not str(widget_key or "").strip() and not _stored_key_allowed(base):
+            # The key came from the environment or the key file, and server_url names a host on the internet.
+            logger.warning("RulZ LLM Suite Vision: not sending the stored API key to %s, which is not this PC, the "
+                           "local network or %s. Type the key in api_key, or set %s to this address.",
+                           base, URL_ENV, URL_ENV)
+            key = ""
         entry = pick_model(list_models(base, key), wanted)
         shown, sent = entry["id"], _sent_id(entry)
         has_images = any(job[2] for job in jobs)
         placed = []
 
         def setup():
-            # On the first request actually sent, so a run answered from the cache does not call the server (or fail
-            # when LLM Suite is off). The vision check runs once per run when any job has images, before that send.
+            # On the first request actually sent, so a run answered from the cache skips these calls. (It still asks
+            # LLM Suite for its model list above: the loaded model is part of the cache key, so LLM Suite must be
+            # running even then.) The vision check runs once per run when any job has images, before that send.
             if not placed:
                 if has_images:
                     _check_vision(base, key, sent, shown)
@@ -784,6 +825,7 @@ class RulZLLMSuiteVision:
             return placed[0]
 
         encode = run_encoder(lambda frame: encode_image(frame))  # the jobs hold every frame for the whole run, so a key cannot be reused by another tensor
+        digest = llm_cache.run_digests()  # each frame hashed once per run, however many prompts reuse it
         answers, thoughts, statuses = [], [], []
         for text, system, frames, number in jobs:
             def send(text=text, system=system, frames=frames, number=number):
@@ -797,7 +839,7 @@ class RulZLLMSuiteVision:
                 cache_mode, "llm_suite", frames,
                 dict(model=sent, thinking=level, system=system, prompt=text, max_tokens=tokens,
                      temperature=degrees, seed=number),
-                send)
+                send, digest=digest)
             answers.append(answer)
             thoughts.append(thought)
             statuses.append(status)

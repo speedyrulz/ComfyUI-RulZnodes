@@ -97,10 +97,27 @@ def _blur(mask, px):
     kernel = kernel / kernel.sum()
     m = mask.unsqueeze(1)
     m = F.pad(m, (radius, radius, 0, 0), mode="replicate")
-    m = F.conv2d(m, kernel.view(1, 1, 1, -1))
+    m = _conv_in_strips(m, kernel.view(1, 1, 1, -1), dim=2)
     m = F.pad(m, (0, 0, radius, radius), mode="replicate")
-    m = F.conv2d(m, kernel.view(1, 1, -1, 1))
+    m = _conv_in_strips(m, kernel.view(1, 1, -1, 1), dim=3)
     return m[:, 0]
+
+
+# On the CPU conv2d unfolds its input to (pixels x kernel taps) first: about 500 MB for
+# a 2000 x 3600 mask with a 33-tap kernel. Each row (horizontal pass) or column
+# (vertical pass) is independent, so strips of them give the same values with a
+# bounded buffer, and run faster too. GPU convolutions keep one call.
+_STRIP_ELEMENTS = 1 << 24
+
+
+def _conv_in_strips(m, weight, dim):
+    if m.device.type != "cpu":
+        return F.conv2d(m, weight)
+    across = m.shape[3] if dim == 2 else m.shape[2]
+    step = max(1, _STRIP_ELEMENTS // max(1, across * weight.numel() * m.shape[0]))
+    if m.shape[dim] <= step:
+        return F.conv2d(m, weight)
+    return torch.cat([F.conv2d(part, weight) for part in m.split(step, dim=dim)], dim=dim)
 
 
 def _edge_fade(height, width, px, fade_sides, device, dtype):
@@ -231,6 +248,9 @@ def _stitch_one(original, edited, crop_box, blend="mask", feather_px=16, grow_px
 
     edited = _resize_image(edited.to(original.device, original.dtype), bh, bw, resize_method)
     # Channels: keep the original's alpha when the edit has none; drop the edit's extra ones.
+    # A greyscale edit is grey in all three colour channels, not just red.
+    if edited.shape[-1] == 1 and channels >= 3:
+        edited = edited.expand(-1, -1, -1, 3)
     if edited.shape[-1] < channels:
         region = original[:, y0:y1, x0:x1, edited.shape[-1]:]
         region, edited = _match_batch(region, edited, "original", "edited")
@@ -253,8 +273,10 @@ def _stitch_one(original, edited, crop_box, blend="mask", feather_px=16, grow_px
 
     # A batch _match_batch expanded is a view of one frame: it always needs its own copy.
     out = original if inplace and original is source else original.clone()
-    region = out[:, y0:y1, x0:x1, :]
-    out[:, y0:y1, x0:x1, :] = edited * m[..., None] + region * (1.0 - m[..., None])
+    # Blend in place: the same sum as edited * m + region * (1 - m), with one full-size
+    # temporary instead of three (about 200 MB less for a 4K crop).
+    m4 = m[..., None]
+    out[:, y0:y1, x0:x1, :].mul_(1.0 - m4).add_(edited * m4)
 
     if box_mask:
         return (out, m, (x0, y0, x1, y1))

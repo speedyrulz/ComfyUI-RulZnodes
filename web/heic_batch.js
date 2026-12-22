@@ -11,8 +11,20 @@ export const NODE_NAME = "LoadImageBatchHEIC";
 const IMAGE_RE = /\.(png|jpe?g|webp|bmp|gif|tiff?|jfif|heic|heif)$/i;
 const ACCEPT = "image/*,.heic,.heif,image/heic,image/heif";
 
+// The loaders find files by extension, so go by the name: an .avif or .svg is
+// "image/..." too, but it would upload and then never load.
 function isImageFile(file) {
-  return file.type.startsWith("image/") || IMAGE_RE.test(file.name);
+  return IMAGE_RE.test(file.name);
+}
+
+function skippedNote(all, files) {
+  const skipped = all.filter((f) => !files.includes(f)).map((f) => f.name);
+  if (!skipped.length) return "";
+  return `Skipped ${skipped.length} file${skipped.length === 1 ? "" : "s"} that ${
+    skipped.length === 1 ? "is not a" : "are not"
+  } PNG, JPEG, WebP, BMP, GIF, TIFF or HEIC image${skipped.length === 1 ? "" : "s"}: ${skipped
+    .slice(0, 3)
+    .join(", ")}${skipped.length > 3 ? ", ..." : ""}`;
 }
 
 function state(node) {
@@ -108,7 +120,10 @@ async function uploadFile(file) {
 }
 
 async function uploadFiles(node, fileList) {
-  const files = [...(fileList ?? [])].filter(isImageFile);
+  const all = [...(fileList ?? [])];
+  const files = all.filter(isImageFile);
+  const skipped = skippedNote(all, files);
+  if (skipped) showNotice("warn", skipped);
   files.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
   const paths = [];
   const failed = [];
@@ -229,9 +244,7 @@ app.registerExtension({
       this.onDragDrop = (e) => {
         const files = e?.dataTransfer?.files;
         if (!files?.length) return false;
-        uploadFiles(this, files).then((any) => {
-          if (!any) showNotice("warn", "No image files in the drop");
-        });
+        uploadFiles(this, files);
         return true;
       };
 

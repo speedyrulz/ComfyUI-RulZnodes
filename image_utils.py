@@ -26,6 +26,23 @@ IMAGE_EXTENSIONS = {
 }
 HEIF_EXTENSIONS = {".heic", ".heif"}
 
+# EXIF orientation -> the turn that shows the picture upright, as ImageOps.exif_transpose.
+EXIF_TURNS = {
+    2: Image.Transpose.FLIP_LEFT_RIGHT,
+    3: Image.Transpose.ROTATE_180,
+    4: Image.Transpose.FLIP_TOP_BOTTOM,
+    5: Image.Transpose.TRANSPOSE,
+    6: Image.Transpose.ROTATE_270,
+    7: Image.Transpose.TRANSVERSE,
+    8: Image.Transpose.ROTATE_90,
+}
+
+
+def exif_turn(img):
+    """The Image.Transpose that stands `img` upright, or None. Reading it does not
+    decode the pixels, so a preview can shrink first and turn the small copy."""
+    return EXIF_TURNS.get(img.getexif().get(0x0112))
+
 
 def hash_file(digest, path, chunk=1 << 20):
     """Feed a file to a hashlib object in 1 MB pieces, so a big file is never held in memory whole.
@@ -61,14 +78,18 @@ def to_float_rgb(img: Image.Image) -> np.ndarray:
     return np.divide(np.asarray(img if img.mode == "RGB" else img.convert("RGB")), np.float32(255), dtype=np.float32)
 
 
+def _invert_alpha(channel):
+    """8-bit alpha channel -> float 1 - alpha, built in one float buffer (the same
+    values as 1.0 - a / 255.0, without its two extra full-size float copies)."""
+    return torch.from_numpy(np.array(channel)).to(torch.float32).div_(255.0).neg_().add_(1.0)
+
+
 def _mask_of(frame, w, h):
     """1 - alpha, so transparent areas are white; all black without transparency."""
     if "A" in frame.getbands():
-        alpha = np.array(frame.getchannel("A")).astype(np.float32) / 255.0
-        return 1.0 - torch.from_numpy(alpha)
+        return _invert_alpha(frame.getchannel("A"))
     if frame.mode in ("P", "L", "RGB") and "transparency" in frame.info:
-        alpha = np.array(frame.convert("RGBA").getchannel("A")).astype(np.float32) / 255.0
-        return 1.0 - torch.from_numpy(alpha)
+        return _invert_alpha(frame.convert("RGBA").getchannel("A"))
     return torch.zeros((h, w), dtype=torch.float32)
 
 

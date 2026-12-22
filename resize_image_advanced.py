@@ -105,7 +105,7 @@ def pad_image(image, left, right, top, bottom, color, pad_mode, mask=None):
     padded_height = H + pad_top + pad_bottom
 
     if pad_mode == "pillarbox_blur":
-        def _gaussian_blur_nchw(img_nchw, sigma_px):
+        def _gaussian_blur_nchw(img_nchw, sigma_px, edge="zeros"):
             if sigma_px <= 0:
                 return img_nchw
             radius = max(1, int(3.0 * float(sigma_px)))
@@ -118,6 +118,10 @@ def pad_image(image, left, right, top, bottom, color, pad_mode, mask=None):
             c = img_nchw.shape[1]
             kx = kx.repeat(c, 1, 1, 1)
             ky = ky.repeat(c, 1, 1, 1)
+            if edge == "replicate":
+                img_nchw = F.pad(img_nchw, (radius, radius, radius, radius), mode="replicate")
+                img_nchw = F.conv2d(img_nchw, kx, groups=c)
+                return F.conv2d(img_nchw, ky, groups=c)
             img_nchw = F.conv2d(img_nchw, kx, padding=(0, radius), groups=c)
             img_nchw = F.conv2d(img_nchw, ky, padding=(radius, 0), groups=c)
             return img_nchw
@@ -147,6 +151,9 @@ def pad_image(image, left, right, top, bottom, color, pad_mode, mask=None):
                 pad_right_fix = max(0, pad_w - pad_left_fix)
                 bg = F.pad(bg, (pad_left_fix, pad_right_fix, pad_top_fix, pad_bottom_fix), mode="replicate")
             sigma = max(1.0, 0.006 * float(min(padded_height, padded_width)))
+            # The zero padding darkens the colour towards the edges (part of the look);
+            # alpha repeats its edges instead, or the fill would fade to see-through there.
+            alpha = _gaussian_blur_nchw(bg[:, 3:4], sigma, edge="replicate") if C >= 4 else None
             bg = _gaussian_blur_nchw(bg, sigma_px=sigma)
             if C >= 3:
                 r, g, bch = bg[:, 0:1], bg[:, 1:2], bg[:, 2:3]
@@ -156,7 +163,14 @@ def pad_image(image, left, right, top, bottom, color, pad_mode, mask=None):
                 rgb = torch.cat([r, g, bch], dim=1)
                 rgb = rgb * (1.0 - desat) + gray * desat
                 bg[:, 0:3, :, :] = rgb
-            bg = torch.clamp(bg * 0.35, 0.0, 1.0)
+            # Darken the colour only: scaling alpha too made the fill of an RGBA
+            # image see-through (alpha about 0.35). RGB images take the old path.
+            if alpha is None:
+                bg = torch.clamp(bg * 0.35, 0.0, 1.0)
+            else:
+                bg[:, :3] *= 0.35
+                bg[:, 3:4] = alpha
+                bg = torch.clamp(bg, 0.0, 1.0)
             out_image[b:b + chunk] = bg.movedim(1, -1)
         out_image[:, pad_top:pad_top + H, pad_left:pad_left + W, :] = image
         out_masks = torch.ones((B, padded_height, padded_width), dtype=image.dtype, device=image.device)
@@ -394,18 +408,19 @@ The resulting output resolution is shown on the node.
             elif width == 0 and height == 0:
                 new_width = W
                 new_height = H
+            # max(1, ...): a thin strip (10 x 4000 px to height 100) would round to 0 px.
             elif width == 0 and height != 0:
                 ratio = height / H
-                new_width = round(W * ratio)
+                new_width = max(1, round(W * ratio))
                 new_height = height
             elif height == 0 and width != 0:
                 ratio = width / W
                 new_width = width
-                new_height = round(H * ratio)
+                new_height = max(1, round(H * ratio))
             else:
                 ratio = min(width / W, height / H)
-                new_width = round(W * ratio)
-                new_height = round(H * ratio)
+                new_width = max(1, round(W * ratio))
+                new_height = max(1, round(H * ratio))
 
             width = new_width
             height = new_height
