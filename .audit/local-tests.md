@@ -6,7 +6,7 @@ LLM Suite, your API keys or your photos.
 
 - Repository: `speedyrulz/ComfyUI-RulZnodes`
 - Base: `main` at `4b80698b06d2cf2dbb13000d0fa48b0daa371b05` (1.31.1)
-- Branch: `audit/repo-1221` (1.31.2), commits `d8b717e` (fixes and tests) and `db6f601` (docs, wiki, version)
+- Branch: `audit/repo-1221` (1.33.1), commits `d8b717e` (fixes and tests) and `db6f601` (docs, wiki, version), then `main` merged in for 1.33.0 (RulZ KSampler Step)
 - Round: 1
 
 ## How this audit finishes (the shipping rule)
@@ -19,7 +19,7 @@ LLM Suite, your API keys or your photos.
 3. When every test passes: delete the `.audit` folder from the branch in its own commit, mark the pull request ready
    for review, and merge it as the repository's `.claude/ship.json` says: **squash** merge into `main`, after the
    `tests.yml` checks pass (CI "wait"). The title follows the repo style, e.g. *Fix audit findings in the LLM, image
-   and model nodes and bump to 1.31.2*. The version bump to 1.31.2 is already on the branch; merging it publishes
+   and model nodes and bump to 1.33.1*. The version bump to 1.33.1 is already on the branch; merging it publishes
    to the Comfy Registry through `publish.yml`.
 4. After the merge, tell the user to pull `main` in their ComfyUI copies and restart ComfyUI (a running ComfyUI
    keeps the old Python code; browsers load the new `web/*.js` on refresh).
