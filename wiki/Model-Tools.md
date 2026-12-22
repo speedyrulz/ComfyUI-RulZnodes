@@ -152,3 +152,29 @@ Connect the sweep's `label` output to the grid's `labels` input.
 - Settings that would give a row of equal pictures stop the run with a message: a part the file does not hold, all
   strengths at 0, or a file made for another model. So do values that are not numbers or are out of range.
 - A file you retrain under the same name is picked up on the next run.
+
+## RulZ KSampler Step
+
+`RulZKSamplerStep`: ComfyUI's **KSampler** with a switch under the sampler and one under the scheduler. On
+**increment**, the next entry in that list is selected after each run, so you can queue several runs and compare them.
+
+| Input | Description |
+|---|---|
+| `sampler_name`, `scheduler` | As on KSampler, with the same lists. |
+| `sampler_after_run` | **fixed** (default): the sampler stays. **increment**: the next one is selected after each run, and after the last one the first. |
+| `scheduler_after_run` | The same for the scheduler. |
+
+The other inputs are those of KSampler.
+
+| Output | Description |
+|---|---|
+| `LATENT` | The denoised latent. |
+| `sampler_name`, `scheduler` | The names this run used, as text, for a label or a file name. |
+
+- To compare fairly, set the seed's **control after generate** to **fixed**. It starts on randomize.
+- The dropdowns move on as soon as a run is queued, as the seed does, so they show the next run's values. The
+  **last run** line on the node shows what the last finished run used, and a saved image's workflow has its own values.
+- With both on **increment**, both move together on each run. To try every combination, step one through its whole
+  list with the other fixed, then change the other and repeat.
+- A dropdown whose input is connected does not move. That includes one shown on the outside of a subgraph.
+- Stepping is done by the ComfyUI page: a workflow sent through the API runs with the values it holds.

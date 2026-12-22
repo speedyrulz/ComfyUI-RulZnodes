@@ -24,6 +24,7 @@ _MODULES = (
     "load_model_clip_vae",
     "oftlora_loader",
     "strength_sweep",
+    "ksampler_step",
 )
 
 NODE_CLASS_MAPPINGS = {}
