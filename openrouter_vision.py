@@ -456,18 +456,19 @@ def _read_body(response, cap=8_000_000):
     return data.decode("utf-8", errors="replace")
 
 
-def _stream_worker(q, stop, url, headers, data):
+def _stream_worker(q, stop, url, headers, data, timeout=None):
     """Worker thread: post the request, retry where allowed, and put events on `q`.
 
     Events: ("http", status, text), ("body", text) for a reply that is not a stream, ("chunk", object),
     ("done",), ("end",) when the stream ended without [DONE], and ("exc", exception). It closes the response
-    itself and stops reading as soon as `stop` is set.
+    itself and stops reading as soon as `stop` is set. `timeout` is for requests; None means TIMEOUT.
+    RulZ Grok Vision uses this worker too.
     """
     response = None
     try:
         attempt = 0
         while True:
-            response = requests.post(url, data=data, headers=headers, stream=True, timeout=TIMEOUT,
+            response = requests.post(url, data=data, headers=headers, stream=True, timeout=timeout or TIMEOUT,
                                      allow_redirects=False)
             if stop.is_set():
                 return

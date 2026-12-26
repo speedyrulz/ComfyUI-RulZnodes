@@ -30,6 +30,7 @@ Some nodes need more than the install above:
 | RulZ Resize Image Advanced (`nvidia_rtx_vsr` method only) | The `nvidia-vfx` library and an NVIDIA RTX GPU. |
 | RulZ Generate Text | A ComfyUI version with the built-in **Generate Text** node and a text encoder that writes text. Its speed needs an NVIDIA GPU. |
 | RulZ Claude Vision | An Anthropic API key. |
+| RulZ Grok Vision | An xAI API key. |
 | RulZ OpenRouter Vision | An OpenRouter API key. |
 | RulZ LLM Suite Vision | RulZ LLM Suite running with its API server on and a model loaded (a vision model with its mmproj file for images). |
 

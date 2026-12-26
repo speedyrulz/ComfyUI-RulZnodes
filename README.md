@@ -60,6 +60,7 @@ Click a node for its full reference.
 | [**RulZ Random Prompt Selector**](docs/text-and-prompts.md#rulz-random-prompt-selector) | A line from a text file of prompts, at random or in order, with `{a\|b}` and `__file__` wildcards. |
 | [**RulZ Generate Text**](docs/text-and-prompts.md#rulz-generate-text) | Writes several answers in one pass; eight take about as long as one. |
 | [**RulZ Claude Vision**](docs/text-and-prompts.md#rulz-claude-vision) | Asks Claude about images through the Anthropic API (paid). |
+| [**RulZ Grok Vision**](docs/text-and-prompts.md#rulz-grok-vision) | Asks Grok about images through the xAI API (paid). |
 | [**RulZ OpenRouter Vision**](docs/text-and-prompts.md#rulz-openrouter-vision) | Asks any OpenRouter model about images (paid, except `:free` models). |
 | [**RulZ LLM Suite Vision**](docs/text-and-prompts.md#rulz-llm-suite-vision) | Asks the model already loaded in RulZ LLM Suite about images (free, local). |
 
@@ -74,6 +75,7 @@ Some nodes need more than the install above:
 | RulZ Resize Image Advanced (`nvidia_rtx_vsr` method only) | The `nvidia-vfx` library and an NVIDIA RTX GPU. |
 | RulZ Generate Text | A ComfyUI version with the built-in **Generate Text** node and a text encoder that writes text. Its speed needs an NVIDIA GPU. |
 | RulZ Claude Vision | An Anthropic API key. |
+| RulZ Grok Vision | An xAI API key. |
 | RulZ OpenRouter Vision | An OpenRouter API key. |
 | RulZ LLM Suite Vision | RulZ LLM Suite running with its API server on and a model loaded (a vision model with its mmproj file for images). |
 

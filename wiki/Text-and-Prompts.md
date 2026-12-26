@@ -184,6 +184,69 @@ the other sampling settings are not sent.
   refused raises an error with Claude's reason.
 - An empty prompt with no image is an error. A reply cut off at `max_tokens` is returned with a note.
 
+## RulZ Grok Vision
+
+`RulZGrokVision`: asks Grok about an image (or several) through the xAI API. It is **RulZ Claude Vision** for Grok,
+with the same inputs and outputs. It sends an optional image or image batch, a system prompt and a prompt, and returns
+Grok's reply and, when the model shows it, a summary of its thinking. This node costs money: every run is billed to
+your xAI account. It needs no extra Python package.
+
+| Input | Description |
+|---|---|
+| `model` | Which Grok model answers. The list is fetched from your account once per ComfyUI run when a key is set at startup (environment variable or key file), otherwise a built-in list is shown. A workflow saved with a model that is not in the list still runs. Default `grok-4.7`. |
+| `thinking` | `off`, `low`, `medium`, `high`, `xhigh` or `max`. Default `medium`. Sent the way each model accepts it; see below. |
+| `system_prompt` | Standing instructions for Grok. Can stay empty. |
+| `prompt` | What to ask. Wire a list to ask several things, one answer each. |
+| `max_tokens` | The most tokens Grok may write in its answer. Default `16000`. Unlike on the Claude node, thinking is not counted. It is still billed, so use `thinking` to limit it. |
+| `seed` | Not sent to Grok. It only lets you force the node to run again. |
+| `image` (optional) | A picture or an image batch to ask about. Up to 100 images per request. |
+| `image_mode` (optional) | `all images in one request`, or `one answer per image`, which asks the prompt once per image. |
+| `api_key` (optional) | Your API key. See the warning below. |
+| `cache` (optional) | `off` (default), `read and write` or `refresh`. Keeps answers on disk so an identical request is not sent again; see [Answer cache](#answer-cache). |
+
+**Outputs:** `text` and `thinking` (a summary of what Grok thought, empty when the model shows none; xAI documents it
+for Grok 4.7). Both are lists with one entry per request, so a node after this one runs once per answer. The node
+status line shows the model that answered, the thinking level in effect, the tokens used, the cost in dollars and any
+note.
+
+**API key.** The node looks in this order and uses the first it finds:
+
+1. the `api_key` input;
+2. the `XAI_API_KEY` environment variable;
+3. the first line of `xai_api_key.txt` in the RulZnodes folder (the file is git-ignored).
+
+Without a key the node stops with an error before anything is sent. Create a key at
+[console.x.ai](https://console.x.ai).
+
+> **Warning:** a key typed into `api_key` is saved in the workflow file and in the metadata of every PNG that
+> ComfyUI saves, so anyone you share those with gets your key. Use the environment variable or the key file instead.
+
+**Thinking by model.** When the node has to change the level, the status line says so. When the model list came from
+your account, the levels it gives for a model are used instead of this table:
+
+| Model | `off` | Other levels |
+|---|---|---|
+| Grok 4.7, 4.6 and any newer model | Cannot be turned off: runs at `low` | As set; `max` is lowered to `xhigh` |
+| Grok 4.5 | Cannot be turned off: runs at `low` | As set; `xhigh` and `max` are lowered to `high` |
+| Grok 4.3 | Thinking off | As set; `max` is lowered to `xhigh` |
+| Grok 4.20 multi-agent | Runs at `low` | The level sets how many agents work on the answer, all of them billed; `max` is lowered to `xhigh` |
+| Grok 4.20 reasoning, and models older than 4.20 | Not sent: the model decides | Not sent: the model decides |
+| Grok 4.20 non-reasoning | No thinking | No thinking |
+
+**How it works:**
+
+- The request is streamed, so the **Cancel** button of ComfyUI stops the node at once, also while it waits for Grok
+  to start. What Grok wrote until then may still be billed.
+- Requests are sent with `store: false`, so xAI does not keep them for later retrieval (otherwise it does for 30
+  days).
+- A request is tried again, up to twice, only when xAI answers 408, 429, 502 or 503 before any text arrives. After a
+  lost connection it is not tried again, because the request may already have been billed.
+- Images are sent as PNG. An image over 8000 pixels on an edge is scaled down to fit, and one whose PNG is over
+  5 MB is sent as JPEG and, if still too big, shrunk until it fits. One smaller than xAI takes (8 pixels per edge,
+  512 pixels in all) is enlarged. Alpha is dropped.
+- An empty prompt with no image is an error. A reply cut off at `max_tokens` is returned with a note. A request that
+  Grok declines raises an error with its reason.
+
 ## RulZ OpenRouter Vision
 
 `RulZOpenRouterVision`: asks any model on [OpenRouter](https://openrouter.ai/models) about an image (or several).
@@ -346,7 +409,7 @@ variable. The node ignores proxy settings: a call to your own PC never goes thro
 
 ## Answer cache
 
-**RulZ Claude Vision**, **RulZ OpenRouter Vision** and **RulZ LLM Suite Vision** can keep their answers on disk, so
+**RulZ Claude Vision**, **RulZ Grok Vision**, **RulZ OpenRouter Vision** and **RulZ LLM Suite Vision** can keep their answers on disk, so
 running a workflow again (after a restart, a crash or a change further down the graph) does not ask, or bill, for
 answers you already have. Set `cache` on the node:
 
@@ -367,7 +430,7 @@ Change the `seed` to get a new answer without leaving `read and write`.
   tokens and cost included, is from when it was first answered).
 - Only complete answers are stored: not errors, refusals, cancelled requests, or replies cut off at `max_tokens`
   or without text.
-- When every answer of a run comes from the cache, **RulZ Claude Vision** needs no API key for that run.
+- When every answer of a run comes from the cache, the node needs no API key for that run.
 - Answers are kept in `ComfyUI/user/rulznodes/llm_cache`, up to 200 MB; past that the least recently used ones are
   deleted. Delete the folder to empty the cache. It holds your prompts and the answers in plain text, but no
   images and no keys.
