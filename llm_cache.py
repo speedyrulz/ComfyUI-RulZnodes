@@ -1,4 +1,4 @@
-"""Answer cache for the RulZ vision nodes (Claude, OpenRouter, LLM Suite).
+"""Answer cache for the RulZ vision nodes (Claude, Grok, OpenRouter, LLM Suite).
 
 With `cache` = "read and write", an answer is stored on disk under a key made of every
 setting that is sent (model, thinking, prompts, max tokens, temperature, seed, ...) and
