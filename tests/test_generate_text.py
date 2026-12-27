@@ -1043,7 +1043,7 @@ def test_generate_rows_checks_for_cancel_after_every_batch(monkeypatch):
 
     def check():
         # the check the planner makes between batches (the sampler checks too, on every step)
-        if sys._getframe(1).f_code.co_name == "generate_rows":
+        if sys._getframe(1).f_code.co_name == "_write_rows":
             count.append(1)
             if len(count) == 2:
                 raise Cancelled()
@@ -1081,7 +1081,9 @@ class NodeClip:
 
     def tokenize(self, text, **kw):
         self.tokenized.append((text, kw))
-        return [[(len(self.tokenized), 1.0)]]
+        # each picture is an item of the row, as ComfyUI's tokenizers put it there
+        pictures = [] if kw.get("image") is None else [({"type": "image", "data": kw["image"]}, 1.0)]
+        return [pictures + [(len(self.tokenized), 1.0)]]
 
     def decode(self, ids):
         return self.text_for.get(tuple(ids), " ".join(map(str, ids)))

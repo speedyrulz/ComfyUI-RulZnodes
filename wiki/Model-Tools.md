@@ -99,11 +99,18 @@ each part with ComfyUI's own loader and adds the patches in the order OFT, LoRA,
 `W' = W + strength_oft * (R - I)^T W + strength_lora * delta_lora + strength_lokr * kron(w1, w2)`, with only the
 terms whose part the file holds: the rotation acts on the base weight, and the added changes are not rotated.
 
+An OFT strength of 0.5 applies half of the rotation's change and -1 takes the change away instead of adding it.
+ComfyUI's own OFT code multiplies by the strength twice (0.5 gives a quarter, and -1 the same as 1), and so did this
+node up to 1.34.0. Pictures made with that version and an OFT strength other than 0 or 1 therefore change: type the
+old strength times itself to get the same rotation again (0.7 becomes 0.49). Up to 1.34.0 the rotation was also left
+out, with a line `ERROR oft` in the console, on the layers that ComfyUI patches while sampling (Dynamic VRAM, or a
+model that does not fit in VRAM) when the model runs in bf16 or fp16.
+
 | Input | Description |
 |---|---|
 | `model` | The diffusion model. |
 | `lora_name` | The combined file, from the `loras` folder. |
-| `strength_oft` | How strongly to apply the rotation. Default `1.0`; can be negative. |
+| `strength_oft` | How strongly to apply the rotation: `0.5` applies half of its change. Default `1.0`; can be negative. |
 | `strength_lora` | How strongly to apply the LoRA part. Default `1.0`; can be negative. |
 | `strength_lokr` | Optional. How strongly to apply the LoKr part. Default `1.0`; can be negative. Workflows made for 1.17.0 have no such input and still run. |
 
@@ -178,3 +185,7 @@ The other inputs are those of KSampler.
   list with the other fixed, then change the other and repeat.
 - A dropdown whose input is connected does not move. That includes one shown on the outside of a subgraph.
 - Stepping is done by the ComfyUI page: a workflow sent through the API runs with the values it holds.
+- Changing a switch on the node alone does not sample again: a queued run always says **fixed** for both, so ComfyUI reuses the
+  finished result when nothing else changed. The saved workflow and the workflow in an image keep your setting; a
+  file made with **Export (API)** says **fixed**. This does not hold for a switch that is connected or shown on the
+  outside of a subgraph: its value is sent as it is, and it does not step the dropdown.

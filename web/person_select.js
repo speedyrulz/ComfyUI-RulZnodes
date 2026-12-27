@@ -16,6 +16,9 @@ const TOOLBAR_HEIGHT = 30;
 // While a workflow keeps the main GPU busy, ask again this often in case the
 // "queue empty" status event arrives before the busy reply does.
 const BUSY_RETRY_MS = 4000;
+// The file types the node lists.
+const IMAGE_RE = /\.(png|jpe?g|webp|bmp|gif|tiff?|jfif|heic|heif)$/i;
+const CANNOT_DISPLAY = "Could not display this image. To click on it, use a PNG or JPEG copy.";
 
 const COLOR_SELECTED = [40, 230, 120, 120];
 const COLOR_HOVER = [255, 215, 60, 110];
@@ -38,15 +41,45 @@ function hideWidget(widget) {
   widget.computeSize = () => [0, -4];
 }
 
-function viewUrl(name) {
+function viewRoute(name) {
   const slash = name.lastIndexOf("/");
   const params = new URLSearchParams({
     filename: slash < 0 ? name : name.slice(slash + 1),
     subfolder: slash < 0 ? "" : name.slice(0, slash),
     type: "input",
   });
-  return api.apiURL(`/view?${params}`);
+  return `/view?${params}`;
 }
+
+// The picture's URL, with the file's version as the server reports it. A file replaced under
+// the same name gets a new URL; an unchanged one still comes from the browser's cache.
+async function viewUrl(name) {
+  const route = viewRoute(name);
+  let version = null;
+  try {
+    const resp = await api.fetchApi(route, {
+      method: "HEAD",
+      cache: "no-store",
+      signal: AbortSignal.timeout?.(5000),
+    });
+    if (resp.ok) version = resp.headers.get("ETag") ?? resp.headers.get("Last-Modified");
+  } catch {
+    // no answer (in time): the picture's own request will show what is wrong
+  }
+  return api.apiURL(version ? `${route}&v=${encodeURIComponent(version)}` : route);
+}
+
+// ComfyUI records the workflow for undo on mouse up. A click changes the selection after that
+// (and an upload ends later still), so record it again, as ComfyUI's own widgets do.
+function recordForUndo() {
+  const tracker = app.extensionManager?.workflow?.activeWorkflow?.changeTracker;
+  if (tracker?.captureCanvasState) tracker.captureCanvasState();
+  else tracker?.checkState?.(); // older frontends
+}
+
+// Nodes that still look up their picture's URL. The browser opens only about six connections to
+// ComfyUI and a preview can hold one for a minute, so previews wait until the pictures have been asked for.
+const lookingUp = new Set();
 
 async function uploadFile(file) {
   const body = new FormData();
@@ -112,8 +145,13 @@ function setup(node) {
     hover: 0,
     seq: 0,
     client: clientId(),
+    request: null, // AbortController of the newest preview request
     waiting: false,
     autoHeight: MIN_HEIGHT,
+    fitHeight: true, // set the node's height to suit the next picture
+    pictureSeq: 0,
+    pictureUrl: null, // null: a new picture's URL is being looked up
+    pictureFailed: false,
   };
 
   const root = document.createElement("div");
@@ -225,6 +263,7 @@ function setup(node) {
   }
 
   function describe(count) {
+    if (state.pictureFailed) return CANNOT_DISPLAY;
     const n = state.selected.size;
     if (!count) return "Nothing found. Try a lower threshold, or click the image.";
     return n ? `${n} selected of ${count}. Shift-click for more.` : `${count} found. Click one to select it.`;
@@ -242,6 +281,12 @@ function setup(node) {
     const seq = ++state.seq;
     state.waiting = false;
     setStatus(state.map ? "Updating..." : "Finding people (first run loads SAM 3)...");
+    // The older request's answer would not be shown, and while it waits it holds one of the few
+    // connections the browser opens to ComfyUI.
+    state.request?.abort();
+    const request = (state.request = new AbortController());
+    for (let i = 0; lookingUp.size && i < 100; i++) await new Promise((r) => setTimeout(r, 30));
+    if (seq !== state.seq) return;
     const body = { image, sam3_model: model, points: getPoints(), client: state.client, seq };
     for (const name of ["prompt", "max_detections", "threshold", "device"]) body[name] = widget(name)?.value;
     try {
@@ -249,6 +294,8 @@ function setup(node) {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(body),
+        signal: request.signal,
+        timeoutMs: null, // newer frontends give up after a minute; loading SAM 3 can take longer
       });
       const data = await resp.json().catch(() => null);   // an HTML error page is not JSON
       if (seq !== state.seq) return;
@@ -267,7 +314,8 @@ function setup(node) {
       state.selected = new Set(data.selected);
       state.pointLabels = data.point_labels;
       draw();
-      setStatus(describe(data.count));
+      setStatus(describe(data.count), state.pictureFailed);
+      showPicture(); // the file may have been replaced since: these masks are for the new one
     } catch (e) {
       if (seq !== state.seq) return;
       setStatus(String(e?.message ?? e), true);
@@ -280,39 +328,76 @@ function setup(node) {
     timer = setTimeout(refresh, delay);
   };
 
-  function showImage() {
+  // Load the picture, unless the current version of it is already there.
+  async function showPicture() {
     const name = imageWidget?.value;
+    const seq = ++state.pictureSeq;
+    if (name && !state.pictureUrl) lookingUp.add(node);
+    const url = name ? await viewUrl(name) : "";
+    if (seq !== state.pictureSeq) return;
+    lookingUp.delete(node);
+    if (url === state.pictureUrl) return;
+    state.pictureUrl = url;
+    state.pictureFailed = false;
+    if (url) img.src = url;
+    else img.removeAttribute("src");
+  }
+
+  function showImage() {
     state.map = null;
     state.selected = new Set();
     state.pointLabels = [];
     draw();
-    if (!name) {
-      img.removeAttribute("src");
-      return;
-    }
-    img.src = viewUrl(name);
+    state.pictureUrl = null;
+    state.pictureFailed = false;
+    showPicture();
   }
 
   img.addEventListener("load", () => {
-    // Give the node a height that suits the image, once per image.
-    const width = Math.max(node.size[0] - 20, 100);
-    state.autoHeight = Math.min(MAX_AUTO_HEIGHT, Math.max(MIN_HEIGHT, (width * img.naturalHeight) / img.naturalWidth + TOOLBAR_HEIGHT));
-    node.setSize([node.size[0], node.computeSize()[1]]);
+    if (!state.pictureUrl) return; // the previous picture, just replaced
+    // Give the node a height that suits the image, once per picked image. A saved workflow
+    // keeps the height it was saved with, as long as everything fits.
+    let height = 0;
+    if (state.fitHeight) {
+      const width = Math.max(node.size[0] - 20, 100);
+      state.autoHeight = Math.min(MAX_AUTO_HEIGHT, Math.max(MIN_HEIGHT, (width * img.naturalHeight) / img.naturalWidth + TOOLBAR_HEIGHT));
+    } else {
+      height = node.size[1];
+    }
+    node.setSize([node.size[0], Math.max(height, node.computeSize()[1])]);
     state.autoHeight = MIN_HEIGHT;
+    state.fitHeight = false;
     app.graph.setDirtyCanvas(true, true);
     requestAnimationFrame(layout);
   });
-  img.addEventListener("error", () => setStatus("Could not display this image.", true));
+  img.addEventListener("error", () => {
+    if (!state.pictureUrl) return;
+    // Most browsers show no TIFF. ComfyUI converts a picture when asked for a preview (a JPEG: its
+    // WebP takes seconds for a photo and stops at 16383 pixels).
+    if (!img.src.includes("&preview=")) {
+      img.src += "&preview=jpeg;90";
+      return;
+    }
+    state.pictureFailed = true;
+    if (!status.style.color) setStatus(CANNOT_DISPLAY, true); // keep the server's error: it says more
+  });
 
   // The user picked or uploaded a different image: its old selection is meaningless.
   function imageChanged() {
     setPoints([]);
+    state.fitHeight = true;
     showImage();
     scheduleRefresh(0);
   }
 
-  async function upload(file) {
-    if (!file) return;
+  // Uploads the first image of `files` and shows it.
+  async function upload(files) {
+    if (!files?.length) return;
+    const file = [...files].find((f) => IMAGE_RE.test(f.name) || (f.type?.startsWith("image/") && !f.type.includes("svg")));
+    if (!file) {
+      setStatus(`${files[0].name} is not a PNG, JPEG, WebP, BMP, GIF, TIFF or HEIC image.`, true);
+      return;
+    }
     try {
       setStatus(`Uploading ${file.name}...`);
       const name = await uploadFile(file);
@@ -320,6 +405,7 @@ function setup(node) {
       if (Array.isArray(values) && !values.includes(name)) values.push(name);
       imageWidget.value = name;
       imageChanged();
+      recordForUndo();
     } catch (e) {
       setStatus(`Upload failed: ${e?.message ?? e}`, true);
     }
@@ -376,33 +462,39 @@ function setup(node) {
       state.selected = new Set(state.pointLabels.filter((i) => i >= 0));
       draw();
     }
+    recordForUndo();
     scheduleRefresh(0);
   });
 
   uploadBtn.addEventListener("click", () => fileInput.click());
   fileInput.addEventListener("change", () => {
-    upload(fileInput.files?.[0]);
+    upload(fileInput.files);
     fileInput.value = "";
   });
   clearBtn.addEventListener("click", () => {
     setPoints([]);
+    // Show it at once: during a workflow run the server's answer can take minutes.
+    state.selected = new Set();
+    state.pointLabels = [];
+    draw();
+    recordForUndo();
     scheduleRefresh(0);
   });
   root.addEventListener("dragover", (e) => {
     if (e.dataTransfer?.types?.includes?.("Files")) e.preventDefault();
   });
   root.addEventListener("drop", (e) => {
-    const file = e.dataTransfer?.files?.[0];
-    if (!file) return;
+    const files = e.dataTransfer?.files;
+    if (!files?.length) return;
     e.preventDefault();
     e.stopPropagation();
-    upload(file);
+    upload(files);
   });
   node.onDragOver = (e) => !!e?.dataTransfer?.types?.includes?.("Files");
   node.onDragDrop = (e) => {
-    const file = e?.dataTransfer?.files?.[0];
-    if (!file) return false;
-    upload(file);
+    const files = e?.dataTransfer?.files;
+    if (!files?.length) return false;
+    upload(files);
     return true;
   };
 
@@ -435,15 +527,19 @@ function setup(node) {
     resizeObserver.disconnect();
     clearTimeout(timer);
     state.seq++;
+    state.pictureSeq++;
+    lookingUp.delete(node);
+    state.request?.abort();
     return onRemoved?.apply(this, arguments);
   };
 
-  // Called on creation and again after a saved workflow's values are restored.
-  node._rulzPersonSelectReload = () => {
+  // Called on creation and again after a saved workflow's values and size are restored.
+  node._rulzPersonSelectReload = (restored = true) => {
+    state.fitHeight = !restored;
     showImage();
     scheduleRefresh();
   };
-  node._rulzPersonSelectReload();
+  node._rulzPersonSelectReload(false);
 }
 
 // GPU numbers change with ComfyUI's launch flags, so the list names GPUs only.
@@ -455,6 +551,14 @@ function fixDeviceValue(node) {
   if (!w || !Array.isArray(values) || values.includes(w.value)) return;
   const name = String(w.value ?? "").replace(/^cuda:\d+\s*-\s*/, "");
   w.value = values.includes(name) ? name : "default";
+}
+
+// Workflows saved before the node had a mode can load with an empty one, and ComfyUI
+// refuses to queue that.
+function fixModeValue(node) {
+  const w = node.widgets?.find((x) => x.name === "mode");
+  const values = w?.options?.values;
+  if (w && Array.isArray(values) && !values.includes(w.value)) w.value = "clicked";
 }
 
 app.registerExtension({
@@ -473,6 +577,7 @@ app.registerExtension({
     nodeType.prototype.onConfigure = function () {
       const r = onConfigure?.apply(this, arguments);
       fixDeviceValue(this);
+      fixModeValue(this);
       this._rulzPersonSelectReload?.();
       return r;
     };

@@ -1,3 +1,4 @@
+import bisect
 import json
 import datetime
 import tempfile
@@ -9,7 +10,7 @@ from PIL import Image
 
 import folder_paths
 
-from .image_utils import decode_image_file, image_extensions
+from .image_utils import decode_image_file, image_extensions, say
 
 # Folders whose names start with these are not walked in recursive mode (hidden and
 # Windows system folders such as $RECYCLE.BIN), as in the Image Browser.
@@ -22,6 +23,14 @@ _SKIP_PREFIXES = (".", "$")
 STATE_FILE = os.path.join(folder_paths.get_user_directory(), "rulznodes", "batch_state.json")
 _LEGACY_STATE_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "batch_state.json")
 _lock = threading.Lock()
+# Positions that could not be written to STATE_FILE. They are used until a write works again,
+# so a folder that cannot be written to does not give the same image on every run.
+_unsaved = {}
+# The positions as last written, for a run in which STATE_FILE cannot be read.
+_known = {}
+# Positions counted without knowing the saved place (STATE_FILE could not be read since the start). They are used
+# only until the file can be read again: then a place in the file counts more.
+_blind = {}
 
 
 def _load_state():
@@ -38,17 +47,18 @@ def _load_state():
         corrupt = path + ".corrupt-" + datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
         try:
             os.replace(path, corrupt)
-            print(f"[LoadImageBatchSimple] invalid progress {path} moved to {corrupt}: {e}")
+            say(f"[LoadImageBatchSimple] invalid progress {path} moved to {corrupt}: {e}")
             return {}
         except OSError as move_error:
-            print(f"[LoadImageBatchSimple] could not move invalid progress {path} to {corrupt}: {move_error}")
+            say(f"[LoadImageBatchSimple] could not move invalid progress {path} to {corrupt}: {move_error}")
             return None
     except OSError as e:
-        print(f"[LoadImageBatchSimple] could not read progress {path}; not saving progress: {e}")
+        say(f"[LoadImageBatchSimple] could not read progress {path}; not saving progress: {e}")
         return None
 
 
 def _save_state(state):
+    """Write the progress file; returns whether that worked."""
     tmp = None
     try:
         folder = os.path.dirname(STATE_FILE)
@@ -59,9 +69,11 @@ def _save_state(state):
             f.flush()
             os.fsync(f.fileno())
         os.replace(tmp, STATE_FILE)
+        return True
     except OSError as e:
         # Losing the bookmark is better than failing the run.
-        print(f"[LoadImageBatchSimple] could not save progress to {STATE_FILE}: {e}")
+        say(f"[LoadImageBatchSimple] could not save progress to {STATE_FILE}: {e}")
+        return False
     finally:
         if tmp is not None and os.path.exists(tmp):
             try:
@@ -70,13 +82,26 @@ def _save_state(state):
                 pass
 
 
+def _typed_folder(text):
+    """A folder path as typed or pasted -> absolute path, "" for none. ~ works, and so do quotes around
+    the path (Windows "Copy as path" adds them). A folder's own name can end in a space or a quote, so
+    the text is first tried as it is, then without one pair of quotes, before all of them are dropped."""
+    bare = text.strip()
+    plain = bare.strip("\"'").strip()
+    if not plain:
+        return ""
+    unquoted = bare[1:-1] if bare[0] == bare[-1] and bare[0] in "\"'" else bare
+    for exact in (text, unquoted):
+        if exact != plain:
+            path = os.path.abspath(os.path.expanduser(exact))
+            if os.path.isdir(path):
+                return path
+    return os.path.abspath(os.path.expanduser(plain))
+
+
 def _resolve_dir(directory):
-    """The directory as typed -> absolute path. Accepts ~ and surrounding quotes
-    (Windows "Copy as path" adds them). Empty means ComfyUI's input folder."""
-    directory = directory.strip().strip("\"'").strip()
-    if not directory:
-        return folder_paths.get_input_directory()
-    return os.path.abspath(os.path.expanduser(directory))
+    """The directory as typed -> absolute path. Empty means ComfyUI's input folder."""
+    return _typed_folder(directory) or folder_paths.get_input_directory()
 
 
 def _natural_key(name):
@@ -136,6 +161,39 @@ def _state_key(directory, recursive):
     return directory + "|recursive" if recursive else directory
 
 
+def _start_index(files, saved, names, sort_key):
+    """Position in `files` of the image to load now.
+
+    `saved` is the position stored after the last run, `names` the file names stored with it (none in
+    progress saved by older versions). A position alone points at the wrong image once finished files
+    are taken out of the folder or new ones added, so the names decide when there are any: go on after
+    the last image; when that one is gone (deleted, moved, renamed), with the one that was to follow it;
+    when both are gone, with the first one that sorts after the last image."""
+    try:
+        index = max(0, int(saved))
+    except (TypeError, ValueError, OverflowError):  # a hand-edited or damaged entry: start from the first image
+        return 0
+    # Names that belong to another position are old: an older version of the pack, or somebody editing
+    # the file, has changed the position since.
+    if not isinstance(names, dict) or names.get("index") != saved or not isinstance(names.get("last"), str):
+        return index
+    last, following = names["last"], names.get("next")
+    finished = index == 0  # the last run was at the end of the list and wrapped around
+    if last in files:
+        after = files.index(last) + 1
+        return 0 if finished and after >= len(files) else after
+    if finished:
+        return 0
+    if following in files:
+        return files.index(following)
+    after = bisect.bisect_left(files, sort_key(last), key=sort_key)
+    if after == len(files):
+        some = names.get("some")
+        if not isinstance(some, list) or not any(name in files for name in some):
+            return 0  # another set of files, or all of them renamed
+    return after
+
+
 def _load_image(path):
     """(image [1, H, W, 3], mask [1, H, W]): the first frame, decoded like the HEIC loaders."""
     return decode_image_file(path, first_frame_only=True)
@@ -190,11 +248,13 @@ class LoadImageBatchSimple:
 
     @classmethod
     def VALIDATE_INPUTS(cls, directory, reset, loop, recursive=False):
+        if directory is None:  # it comes from a connected node, so load() checks it
+            return True
         directory = _resolve_dir(directory)
         if not os.path.isdir(directory):
             return f"Directory not found: {directory}"
         try:
-            has_images = _has_images(directory, recursive)
+            has_images = _has_images(directory, recursive is None or recursive)  # None: connected
         except OSError as e:
             return f"Cannot read {directory}: {e}"
         if not has_images:
@@ -210,17 +270,25 @@ class LoadImageBatchSimple:
         key = _state_key(directory, recursive)
         total = len(files)
         if total == 0:
-            raise FileNotFoundError(f"No images found in {directory}")
+            found = "No images found in" if os.path.isdir(directory) else "Directory not found:"
+            raise FileNotFoundError(f"{found} {directory}")
+
+        names_key = key + "|names"
 
         with _lock:
             state = _load_state()
             save_progress = state is not None
             if state is None:
-                state = {}
-            try:
-                index = 0 if reset else max(0, int(state.get(key, 0)))
-            except (TypeError, ValueError, OverflowError):  # a hand-edited or damaged entry: start from the first image
-                index = 0
+                blind = key not in _known and key not in _unsaved
+                state = {**_blind, **_known, **_unsaved}
+            else:
+                blind = False
+                state = {**_blind, **state, **_unsaved}
+                _blind.clear()
+            index = 0
+            if not reset:
+                index = _start_index(files, state.get(key, 0), state.get(names_key),
+                                     _path_key if recursive else _natural_key)
 
             if index >= total:
                 if loop:
@@ -241,13 +309,28 @@ class LoadImageBatchSimple:
             next_index = index + 1
             if next_index >= total and loop:
                 next_index = 0
-            state[key] = next_index
+            position = {
+                key: next_index,
+                names_key: {
+                    "index": next_index,
+                    "last": filename,
+                    "some": files[::max(1, total // 16)],  # to tell another set of files from a few deleted ones
+                    "next": files[next_index] if next_index < total else None,
+                },
+            }
+            save_progress = save_progress and _save_state({**state, **position})
             if save_progress:
-                _save_state(state)
+                _unsaved.clear()
+                _known.clear()
+                _known.update(state, **position)
+            elif blind:
+                _blind.update(position)
+            else:
+                _unsaved.update(position)
 
             if load_error is not None:
                 # the index the next run will really use (without loop it stays on the last image)
-                moves_on = save_progress and not reset and min(next_index, total - 1) != index
+                moves_on = not reset and min(next_index, total - 1) != index
                 raise RuntimeError(
                     f"Could not load image {index + 1}/{total} '{filename}': {load_error}. "
                     + ("The next run moves on to the next image." if moves_on
@@ -255,11 +338,11 @@ class LoadImageBatchSimple:
                 ) from load_error
 
         name = os.path.splitext(filename.rsplit("/", 1)[-1])[0]
-        print(f"[LoadImageBatchSimple] {index + 1}/{total}: {filename}")
+        say(f"[LoadImageBatchSimple] {index + 1}/{total}: {filename}")
 
         text = f"{index + 1} / {total}  —  {filename}"
         if not save_progress:
-            text += "  (progress file unreadable: progress is not saved, see the console)"
+            text += "  (progress is not saved, only kept until ComfyUI restarts; see the console)"
         return {
             "ui": {"text": [text]},
             "result": (image, filename, total, index, mask, name),

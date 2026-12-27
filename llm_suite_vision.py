@@ -22,9 +22,9 @@ example on a second GPU while ComfyUI renders on the first. It needs no package 
   `medium` and `high` also set `reasoning_effort`. `model default` sends nothing.
 - The status line says which GPU the model runs on (from LLM Suite's load settings, best effort) and warns when it is
   the GPU ComfyUI itself uses.
-- The request is streamed and run in a worker thread, so the Cancel button of ComfyUI works at once; closing the
-  connection makes LLM Suite stop the generation. A request is never tried again: a 503 from LLM Suite means a model
-  load failed, and a retry could start another load.
+- The request is streamed and run in a worker thread, so the Cancel button of ComfyUI works at once. It also ends the
+  connection, which makes LLM Suite stop, also while it still reads the prompt. A request is never tried again: a 503
+  from LLM Suite means a model load failed, and a retry could start another load.
 - Several prompts (a list wired into `prompt`) or `one answer per image` give one request, and one answer, each.
 """
 import json
@@ -41,7 +41,7 @@ import requests
 
 import comfy.model_management
 
-from . import llm_cache
+from . import llm_cache, llm_common
 from .claude_vision import IMAGE_MODES, MAX_SEED, _at, encode_image, run_encoder
 from .openrouter_vision import _read_body, _short
 
@@ -64,8 +64,16 @@ LIST_MAX_AGE = 10.0
 LIST_TIMEOUT = (1.5, 3.0)
 # Calls made at the start of a run (model list, /props, load settings).
 CALL_TIMEOUT = (5, 15)
-# requests' timeout is per read: a big image prompt on a slow GPU may take a while before the first byte.
+# The question which model is loaded that IS_CHANGED asks before every queued prompt: LLM Suite on this PC answers in
+# milliseconds, and one that is off must not hold up the queue.
+CHANGED_TIMEOUT = (1.0, 1.0)
+# requests' timeout is per step: connecting and each piece of the upload, then the pause between two bytes of the
+# reply. A big image prompt on a slow GPU may take a while before the first byte.
 TIMEOUT = (5, 600)
+# Seconds with nothing but keep-alive pings before the request is given up. They end the read timeout's wait each
+# time, so a server that hangs behind them would keep the node waiting for good. Generous: a long prompt on a slow GPU
+# or CPU is silent too.
+STALL_LIMIT = 1800
 POLL = 0.1
 
 _KEY_HELP = ("RulZ LLM Suite did not accept the API key. Give the key in the api_key input, set the "
@@ -77,6 +85,9 @@ _DROPDOWN = None      # the ids for the dropdown from the last fetch; None until
 _FETCHED_AT = 0.0     # time.monotonic() of the last finished fetch
 _INFLIGHT = None      # an Event while a fetch runs
 _LAST_OK = False      # whether the last fetch reached LLM Suite
+_NO_ANSWER = {}       # when IS_CHANGED last got no answer, by server address
+NO_ANSWER_FOR = 1.0   # covers the nodes of one queued workflow, which are asked one after the other
+_LAST_LOADED = {}     # what IS_CHANGED saw last: the name of the loaded model, by server address
 
 
 # ---- the address and the key ----
@@ -98,14 +109,7 @@ def _base_url(value):
 
 def _key_from_file():
     """First non-empty line of llm_suite_api_key.txt next to this module, or ''."""
-    try:
-        with open(KEY_FILE, "r", encoding="utf-8-sig") as f:
-            for line in f:
-                if line.strip():
-                    return line.strip()
-    except OSError:
-        pass
-    return ""
+    return llm_common.read_key_file(KEY_FILE)
 
 
 def _resolve_key(widget_key=""):
@@ -306,6 +310,24 @@ def _sent_id(entry):
     return path if isinstance(path, str) and path.strip() else entry["id"]
 
 
+def _loaded_now(base, key):
+    """The name of the model `loaded model` means at `base` right now. When that cannot be told, the last one seen
+    there: an LLM Suite that was closed (or unloaded its model) to free memory must not make the node drop the
+    answer it has and fail."""
+    if time.monotonic() - _NO_ANSWER.get(base, -NO_ANSWER_FOR) < NO_ANSWER_FOR:
+        return _LAST_LOADED.get(base, "")  # just asked for another node: do not wait for every one of them
+    try:
+        response = _session().get(f"{base}/v1/models", headers=_headers(key), timeout=CHANGED_TIMEOUT,
+                                  allow_redirects=False)
+        if response.status_code == 200:
+            _LAST_LOADED[base] = _sent_id(pick_model(response.json(), LOADED_MODEL))
+    except requests.RequestException:
+        _NO_ANSWER[base] = time.monotonic()
+    except Exception as e:  # not running, no model loaded, several loaded: the run itself says so
+        logger.debug("RulZ LLM Suite Vision: could not ask which model is loaded (%s)", type(e).__name__)
+    return _LAST_LOADED.get(base, "")
+
+
 def _check_vision(base, key, model, shown):
     """Raise when /props says the model has no vision. Any problem with the check itself is ignored."""
     try:
@@ -475,13 +497,13 @@ def _stream_worker(q, stop, url, headers, data):
     """Worker thread: post the request once and put events on `q`.
 
     Events: ("head", headers), ("http", status, text), ("body", text) for a reply that is not a stream,
-    ("chunk", object), ("done",), ("end",) when the stream ended without [DONE], and ("exc", exception). It closes
-    the response itself and stops reading as soon as `stop` is set.
+    ("chunk", object), ("done",), ("end",) when the stream ended without [DONE], ("stalled",) when only keep-alive
+    pings came for STALL_LIMIT seconds, and ("exc", exception). It closes the response itself and ends as soon as
+    `stop` (an llm_common.StopSignal) is set.
     """
     response = None
     try:
-        response = _session().post(url, data=data, headers=headers, stream=True, timeout=TIMEOUT,
-                                   allow_redirects=False)
+        response = stop.post(_session(), url, headers, data, TIMEOUT)
         if stop.is_set():
             return
         if response.status_code != 200:
@@ -492,12 +514,18 @@ def _stream_worker(q, stop, url, headers, data):
             q.put(("body", _read_body(response)))
             return
         # Lines are read as bytes: str.splitlines would also split at U+2028 inside the text.
-        for raw in response.iter_lines(chunk_size=256):
+        last_data = time.monotonic()
+        for raw in llm_common.read_lines(response):
             if stop.is_set():
                 return
             line = raw.decode("utf-8", errors="replace")
             if not line.startswith("data:"):
-                continue  # blank lines, comments, other SSE fields
+                # blank lines, comments (llama-server's keep-alive pings), other SSE fields
+                if time.monotonic() - last_data > STALL_LIMIT:
+                    q.put(("stalled",))
+                    return
+                continue
+            last_data = time.monotonic()
             payload = line[5:].strip()
             if payload == "[DONE]":
                 q.put(("done",))
@@ -597,7 +625,7 @@ def _request(base, model, key, body):
     headers = _headers(key, {"Content-Type": "application/json", "Accept": "text/event-stream",
                              "Accept-Encoding": "identity"})
     data = json.dumps(body).encode("utf-8")
-    q, stop = queue.Queue(), threading.Event()
+    q, stop = queue.Queue(), llm_common.StopSignal()
     answer, complete = _Answer(model), False
     try:
         comfy.model_management.throw_exception_if_processing_interrupted()
@@ -628,8 +656,14 @@ def _request(base, model, key, body):
                 answer.feed(reply, "message")
                 complete = True
                 break
+            elif answer.finish is not None:
+                break  # the connection broke after the end of the answer: only token counts are missing
             elif kind == "http":
                 raise _http_error(event[1], event[2], model)
+            elif kind == "stalled":
+                raise RuntimeError(f"RulZ LLM Suite sent only keep-alive pings and no answer from {model} for "
+                                   f"{STALL_LIMIT / 60:g} minutes. Check in LLM Suite that the model still works, "
+                                   f"then run again.")
             else:
                 raise _transport_error(event[1], base, model)
     except RuntimeError as e:
@@ -644,6 +678,22 @@ def _request(base, model, key, body):
     return answer
 
 
+def _split_thinking(text, level):
+    """(thinking, answer) of a reply whose thinking came inside the text, else ('', text)."""
+    stripped = text.lstrip()
+    if stripped.startswith("<think>"):
+        # Without a closing tag the model was cut off (or stopped) while it was thinking: there is no answer yet.
+        thoughts, _tag, rest = stripped[len("<think>"):].partition("</think>")
+        return thoughts.strip(), rest.lstrip()
+    # Some chat templates put the opening tag in the prompt, so only the closing one comes back. An answer may also
+    # quote that tag, so it only counts when thinking was asked for and it is the one tag, alone on its line.
+    if level in ("on", "low", "medium", "high") and "<think>" not in text and text.count("</think>") == 1:
+        parts = re.split(r"^[ \t]*</think>[ \t]*\r?$", text, flags=re.M)
+        if len(parts) == 2:
+            return parts[0].strip(), parts[1].lstrip()
+    return "", text
+
+
 def ask_llm_suite(base, sent, model, key, level, system_prompt, prompt, images, max_tokens, temperature, seed, where,
                   note):
     """One request for the model named `sent` in the request and `model` in messages. Returns (text, thinking, status)."""
@@ -652,11 +702,7 @@ def ask_llm_suite(base, sent, model, key, level, system_prompt, prompt, images, 
 
     text, thoughts, notes = "".join(answer.text), "".join(answer.thinking), []
     if not thoughts:
-        stripped = text.lstrip()
-        end = stripped.find("</think>")
-        if stripped.startswith("<think>") and end != -1:
-            thoughts = stripped[len("<think>"):end].strip()
-            text = stripped[end + len("</think>"):].lstrip()
+        thoughts, text = _split_thinking(text, level)
     if answer.finish == "length":
         notes.append("cut off at max_tokens")
         if not text.strip():
@@ -720,11 +766,24 @@ class RulZLLMSuiteVision:
     def VALIDATE_INPUTS(cls, model=None):
         # Naming `model` here makes ComfyUI skip its dropdown check for that input only, so a workflow saved with a
         # model that is not in today's list still runs. No **kwargs: with them ComfyUI would skip the checks of every
-        # input. A linked model arrives as None.
-        value = model[0] if isinstance(model, list) and model else model
+        # input. A linked model arrives as (None,).
+        value = model[0] if isinstance(model, (list, tuple)) and model else model
         if value is None or (isinstance(value, str) and value.strip()):
             return True
         return "Pick a model, or 'loaded model'."
+
+    @classmethod
+    def IS_CHANGED(cls, model=None, server_url=None, api_key=None, **_other):
+        # The text 'loaded model' stays the same when another model is loaded in LLM Suite, so without this ComfyUI
+        # would keep showing the old model's answer. Every input comes as a list, a linked one as (None,).
+        url = _at(server_url, 0, "")
+        if _at(model, 0) != LOADED_MODEL or url is None:
+            return ""
+        try:
+            base, key = _base_url(url), _checked_key(str(_at(api_key, 0, "") or ""))  # the same key as the run
+        except (ValueError, RuntimeError):  # the run itself says what is wrong with them
+            return ""
+        return _loaded_now(base, key)
 
     RETURN_TYPES = ("STRING", "STRING")
     RETURN_NAMES = ("text", "thinking")
@@ -750,7 +809,7 @@ class RulZLLMSuiteVision:
 
         # One job per item of the list inputs, paired by position (a shorter list repeats its last item),
         # and per image when asked.
-        jobs = []
+        jobs, empty = [], set()  # empty: the jobs whose connected image batch holds no image
         paired = (prompt, image, system_prompt, seed)
         for i in range(max(1, *(len(values or []) for values in paired))):
             text = str(_at(prompt, i, "") or "").strip()
@@ -764,6 +823,8 @@ class RulZLLMSuiteVision:
                 if len(frames) > MAX_IMAGES:
                     raise ValueError(f"RulZ LLM Suite Vision takes at most {MAX_IMAGES} images in one request and {len(frames)} were given. "
                                      f"Use image_mode 'one answer per image' or send fewer.")
+                if picture is not None and not frames:
+                    empty.add(len(jobs))
                 jobs.append((text, system, frames, number))
         if any(not job[0] and not job[2] for job in jobs):
             raise ValueError("RulZ LLM Suite Vision needs a prompt or an image: both are empty.")
@@ -785,12 +846,13 @@ class RulZLLMSuiteVision:
 
         encode = run_encoder(lambda frame: encode_image(frame))  # the jobs hold every frame for the whole run, so a key cannot be reused by another tensor
         answers, thoughts, statuses = [], [], []
-        for text, system, frames, number in jobs:
-            def send(text=text, system=system, frames=frames, number=number):
+        for index, (text, system, frames, number) in enumerate(jobs):
+            def send(index=index, text=text, system=system, frames=frames, number=number):
                 where, note = setup()
-                blocks = [encode(frame) for frame in frames]
-                return ask_llm_suite(base, sent, shown, key, level, system, text, blocks, tokens, degrees, number,
-                                     where, note)
+                with llm_common.request_number(index, len(jobs), cache_mode):
+                    blocks = [encode(frame) for frame in frames]
+                    return ask_llm_suite(base, sent, shown, key, level, system, text, blocks, tokens, degrees, number,
+                                         where, note)
 
             # The model actually loaded is part of the key, so another model never gets this answer.
             answer, thought, status = llm_cache.cached_call(
@@ -800,6 +862,8 @@ class RulZLLMSuiteVision:
                 send)
             answers.append(answer)
             thoughts.append(thought)
+            if index in empty:
+                status = llm_common.add_note(status, llm_common.EMPTY_BATCH_NOTE)
             statuses.append(status)
             logger.info("RulZ LLM Suite Vision: %s", status)
         return {"ui": {"text": ["\n".join(statuses)], "generated": answers}, "result": (answers, thoughts)}

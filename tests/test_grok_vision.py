@@ -1,4 +1,4 @@
-"""Grok Vision: model list, thinking levels, requests, answers and errors, with the network faked (`requests.get/post`)."""
+"""Grok Vision: model list, thinking levels, requests, answers and errors, with the network faked."""
 import base64
 import io
 import json
@@ -22,7 +22,7 @@ KEY = "xai-test-SECRET-0123456789"
 def _clean(monkeypatch, tmp_path):
     monkeypatch.delenv("XAI_API_KEY", raising=False)
     monkeypatch.setattr(gv, "KEY_FILE", str(tmp_path / "no_such_key.txt"))
-    monkeypatch.setattr(gv, "_MODEL_CACHE", None)
+    monkeypatch.setattr(gv, "_MODELS", load("llm_common").ModelList(gv._fetch_models))
     monkeypatch.setattr(gv, "_META", {})
     monkeypatch.setattr(orv, "RETRY_WAITS", (0.0, 0.0))
 
@@ -73,7 +73,6 @@ def test_model_list_falls_back_without_key_or_on_error(monkeypatch, caplog):
 
     monkeypatch.setattr(gv.requests, "get", lambda *a, **k: pytest.fail("no key: nothing may be sent"))
     assert gv.get_models() == gv.FALLBACK_MODELS
-    monkeypatch.setattr(gv, "_MODEL_CACHE", None)
     monkeypatch.setattr(gv.requests, "get", get)
     monkeypatch.setenv("XAI_API_KEY", KEY)
     with caplog.at_level("INFO"):
@@ -83,7 +82,7 @@ def test_model_list_falls_back_without_key_or_on_error(monkeypatch, caplog):
 
 def test_same_inputs_and_outputs_as_the_claude_node(monkeypatch):
     claude = load("claude_vision")
-    monkeypatch.setattr(claude, "_MODEL_CACHE", ["claude-x"])
+    monkeypatch.setattr(claude, "get_models", lambda *args: ["claude-x"])
     ours, theirs = gv.RulZGrokVision.INPUT_TYPES(), claude.RulZClaudeVision.INPUT_TYPES()
     for group in ("required", "optional"):
         assert list(ours[group]) == list(theirs[group])
@@ -138,17 +137,17 @@ def _done(**kw):
 
 @pytest.fixture
 def post(monkeypatch):
-    """Fake requests.post answering from a list (the last answer repeats)."""
+    """Fake POST answering from a list (the last answer repeats)."""
     state = types.SimpleNamespace(calls=[], responses=[_sse(_done())])
 
-    def fake_post(url, data=None, headers=None, **kwargs):
-        state.calls.append(types.SimpleNamespace(url=url, body=json.loads(data), headers=headers, kwargs=kwargs))
+    def fake_post(_session, url, data=None, headers=None, **kwargs):
+        state.calls.append(types.SimpleNamespace(url=url, body=json.load(data), headers=headers, kwargs=kwargs))
         item = state.responses[min(len(state.calls), len(state.responses)) - 1]
         if isinstance(item, Exception):
             raise item
         return item
 
-    monkeypatch.setattr(gv.requests, "post", fake_post)
+    monkeypatch.setattr(gv.requests.Session, "post", fake_post)
     return state
 
 
@@ -272,7 +271,7 @@ def test_cancel_works_while_waiting_for_the_first_byte(monkeypatch):
         if waiting.is_set():
             raise conftest.InterruptProcessingException()
 
-    monkeypatch.setattr(gv.requests, "post", slow_post)
+    monkeypatch.setattr(gv.requests.Session, "post", slow_post)
     monkeypatch.setattr(gv.comfy.model_management, "throw_exception_if_processing_interrupted", check)
     try:
         with pytest.raises(conftest.InterruptProcessingException):
