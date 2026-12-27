@@ -777,7 +777,7 @@ def test_prepare_fast_choices(monkeypatch):
     monkeypatch.setattr(gt, "_graph_refusal", lambda c, m, d: "no graphs here")
     got, flags, note = gt._prepare_fast(clip)
     assert flags == {"fixed_kv": True, "graph_dynamic_vbar_blocks": False, "prefetch_dynamic_vbars": False}
-    assert note == "fixed-cache decode without graphs: no graphs here"
+    assert note == "fixed-cache decode without graphs (a bit slower, same quality): no graphs here"
 
     monkeypatch.setattr(gt, "_graph_refusal", lambda c, m, d: "")
     monkeypatch.setattr(gt, "_layout", lambda m: "units")
@@ -1076,7 +1076,7 @@ def test_generate_rows_checks_for_cancel_after_every_batch(monkeypatch):
 
     def check():
         # the check the planner makes between batches (the sampler checks too, on every step)
-        if sys._getframe(1).f_code.co_name == "generate_rows":
+        if sys._getframe(1).f_code.co_name == "_write_rows":
             count.append(1)
             if len(count) == 2:
                 raise Cancelled()
@@ -1114,7 +1114,9 @@ class NodeClip:
 
     def tokenize(self, text, **kw):
         self.tokenized.append((text, kw))
-        return [[(len(self.tokenized), 1.0)]]
+        # each picture is an item of the row, as ComfyUI's tokenizers put it there
+        pictures = [] if kw.get("image") is None else [({"type": "image", "data": kw["image"]}, 1.0)]
+        return [pictures + [(len(self.tokenized), 1.0)]]
 
     def decode(self, ids):
         return self.text_for.get(tuple(ids), " ".join(map(str, ids)))

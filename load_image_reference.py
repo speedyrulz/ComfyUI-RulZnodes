@@ -1,5 +1,7 @@
 import hashlib
 
+import comfy.model_management
+import comfy.utils
 import folder_paths
 
 from .image_utils import hash_file
@@ -56,14 +58,17 @@ class LoadImageReferenceHEIC:
     def load_images(self, count=1, **slots):
         count = _count_of(count)
         loader = LoadImageWithFilenameHEIC()
+        progress = comfy.utils.ProgressBar(count)
         out = []
         for i, name in enumerate(SLOT_NAMES, start=1):
             if i > count:
                 out.append(None)
                 continue
+            comfy.model_management.throw_exception_if_processing_interrupted()
             # Same loading as the single node (frames, EXIF, MPO, 16-bit); its mask
             # and filename are not used here.
             out.append(loader.load_image(slots[name])[0])
+            progress.update(1)
         return tuple(out)
 
     @classmethod
@@ -104,9 +109,9 @@ class LoadImageReferenceHEIC:
             if value is None and (linked_count or name in slots):
                 continue  # linked, or not known yet
             if not isinstance(value, str) or not value:
-                return f"Image {i}: no image file selected"
+                return f"Image {i}: no image file selected. Pick or upload one, or lower count."
             if not folder_paths.exists_annotated_filepath(value):
-                return f"Image {i}: invalid image file: {value}"
+                return f"Image {i}: '{value}' was not found in ComfyUI's input folder. Pick another file or upload it again."
         return True
 
 

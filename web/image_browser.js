@@ -86,7 +86,8 @@ const SIZES = { S: 3, M: 2, L: 1 }; // thumbnails per row
 const SIZE_LABELS = { S: "Small", M: "Medium", L: "Large" };
 
 const CSS = `
-.rulz-ib { display: flex; flex-direction: column; height: 100%; min-height: 0; box-sizing: border-box;
+/* Surfaces and text follow ComfyUI's theme. The RulZ red is for the main button, the selection and the focus ring. */
+.rulz-ib { --rulz-accent: #ed000d; --rulz-accent-fg: #fff; display: flex; flex-direction: column; height: 100%; min-height: 0; box-sizing: border-box;
   color: var(--fg-color, #ddd); font-size: 13px; }
 .rulz-ib * { box-sizing: border-box; }
 .rulz-ib-head { padding: 8px; display: flex; flex-direction: column; gap: 6px;
@@ -108,15 +109,21 @@ const CSS = `
 .rulz-ib-dir { padding: 3px 8px; cursor: pointer; white-space: nowrap; overflow: hidden;
   text-overflow: ellipsis; }
 .rulz-ib-dir:hover { background: var(--comfy-input-bg, #333); }
-.rulz-ib-info { color: var(--descrip-text, #999); font-size: 12px; flex: 1; min-width: 0;
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.rulz-ib-error { color: var(--error-text, #ff8a8e); white-space: normal; }
+.rulz-ib-info { color: var(--descrip-text, #999); font-size: 12px; min-height: 16px;
+  overflow-wrap: anywhere; }
+/* ComfyUI's error red alone is too dark for small text (about 3:1), so it is mixed with the text colour. */
+.rulz-ib-error { color: var(--fg-color, #ddd);
+  color: color-mix(in srgb, var(--error-text, #ff8a8e) 50%, var(--fg-color, #ddd)); }
 /* Inset for the tiles and folder rows: they sit in scrolling containers that would clip an outer ring. */
-.rulz-ib-item:focus-visible, .rulz-ib-dir:focus-visible { outline: 2px solid var(--p-primary-color, #4a90e2);
-  outline-offset: -2px; }
+.rulz-ib-dir:focus-visible { outline: 2px solid var(--rulz-accent); outline-offset: -2px; }
+/* Over the picture and inside the selection border, in black and white, so it shows on every picture and also on
+   a selected one. */
+.rulz-ib-item:focus-visible { outline: none; }
+.rulz-ib-item:focus-visible::after { content: ""; position: absolute; inset: 0; pointer-events: none;
+  border-radius: 4px; box-shadow: inset 0 0 0 2px #fff, inset 0 0 0 4px #000; }
 .rulz-ib button:focus-visible, .rulz-ib select:focus-visible, .rulz-ib input[type=text]:focus-visible {
-  outline: 2px solid var(--p-primary-color, #4a90e2); outline-offset: 2px; }
-.rulz-ib input[type=text]:focus { border-color: var(--p-primary-color, #4a90e2); }
+  outline: 2px solid var(--rulz-accent); outline-offset: 2px; }
+.rulz-ib input[type=text]:focus { border-color: var(--rulz-accent); }
 .rulz-ib-body { flex: 1; min-height: 0; display: flex; align-items: stretch; }
 .rulz-ib-list { flex: 1; min-width: 0; min-height: 0; overflow-y: auto; padding: 8px; display: grid;
   grid-template-columns: repeat(var(--rulz-ib-cols, 1), minmax(0, 1fr)); align-content: start;
@@ -129,24 +136,30 @@ const CSS = `
 .rulz-ib-item { position: relative; flex: none; border: 2px solid transparent; border-radius: 6px;
   overflow: hidden; cursor: pointer; background: var(--comfy-input-bg, #222); user-select: none; }
 .rulz-ib-item:hover { border-color: var(--border-color, #666); }
-.rulz-ib-item.selected { border-color: var(--p-primary-color, #4a90e2); }
+.rulz-ib-item.selected { border-color: var(--rulz-accent); }
 .rulz-ib-item img { display: block; width: 100%; height: auto; min-height: var(--rulz-ib-min, 120px);
   max-height: var(--rulz-ib-max, 340px); object-fit: contain; pointer-events: none; }
 .rulz-ib-item img.loaded { min-height: 0; }
-.rulz-ib-item img.failed { visibility: hidden; height: 40px; min-height: 0; }
+.rulz-ib-item img.failed { display: none; }
+.rulz-ib-nopreview { height: 40px; display: flex; align-items: center; justify-content: center; font-size: 12px;
+  color: var(--descrip-text, #999); }
 .rulz-ib-name { padding: 3px 6px; font-size: 11px; white-space: nowrap; overflow: hidden;
   text-overflow: ellipsis; }
 .rulz-ib-check { position: absolute; top: 6px; right: 6px; width: 22px; height: 22px; border-radius: 50%;
   display: none; align-items: center; justify-content: center; font-size: 13px; font-weight: 700;
-  background: var(--p-primary-color, #4a90e2); color: var(--p-primary-contrast-color, #fff); }
+  background: var(--rulz-accent); color: var(--rulz-accent-fg); }
 .rulz-ib-item.selected .rulz-ib-check { display: flex; }
 .rulz-ib-list.small .rulz-ib-check { top: 3px; right: 3px; width: 18px; height: 18px; font-size: 11px; }
 .rulz-ib-count { padding: 6px 2px; border-radius: 6px; background: var(--comfy-input-bg, #222);
   font-size: 11px; line-height: 1.3; color: var(--descrip-text, #999); }
 .rulz-ib-count b { display: block; font-size: 22px; line-height: 1.1; color: var(--fg-color, #ddd); }
 .rulz-ib button.rulz-ib-load { padding: 12px 2px; font-size: 13px; font-weight: 600; white-space: normal;
-  background: var(--p-primary-color, #4a90e2); color: var(--p-primary-contrast-color, #fff);
+  background: var(--rulz-accent); color: var(--rulz-accent-fg);
   border-color: transparent; }
+.rulz-ib button.rulz-ib-load:hover:not(:disabled) { filter: none;
+  background: color-mix(in srgb, var(--rulz-accent) 86%, #000); }
+.rulz-ib button.rulz-ib-load:disabled { opacity: 1; color: var(--fg-color, #ddd);
+  background: color-mix(in srgb, var(--rulz-accent) 35%, var(--comfy-menu-bg, #171718)); }
 `;
 
 function h(tag, props = {}, ...children) {
@@ -171,10 +184,19 @@ function store(key, value) {
   }
 }
 
+// api.fetchApi, with a message people can use when ComfyUI does not answer (the browser says "Failed to fetch").
+async function ask(route, options) {
+  try {
+    return await api.fetchApi(route, options);
+  } catch {
+    throw new Error("No answer from ComfyUI. Check that it is running, then try again.");
+  }
+}
+
 function toast(severity, detail) {
   const add = app.extensionManager?.toast?.add;
   if (add) {
-    add.call(app.extensionManager.toast, { severity, summary: "RulZ Image Browser", detail, life: 5000 });
+    add.call(app.extensionManager.toast, { severity, summary: "RulZ Image Browser", detail, life: severity === "error" ? 15000 : 5000 });
   } else {
     console.log(`[RulZ Image Browser] ${detail}`);
   }
@@ -185,6 +207,7 @@ let dir = null; // folder being shown ("" = list of drives)
 let parent = null; // its parent, null when there is none
 let images = []; // [{name, path, mtime, size}] in display order
 let shown = []; // the images that match the filter, as rendered
+let unreadable = 0; // images and folders left out because their names are not valid UTF-8
 let filter = "";
 const selected = new Set(); // paths
 let anchor = -1; // last clicked index, for shift-click ranges
@@ -199,9 +222,9 @@ let opening = false; // a folder is being loaded, so `dir` is still the previous
 const pathInput = h("input", { type: "text", placeholder: "Folder path, e.g. D:\\Photos", spellcheck: false });
 pathInput.setAttribute("aria-label", "Folder path");
 const upButton = h("button", { title: "Parent folder" }, "Up");
-const refreshButton = h("button", { title: "Reload this folder" }, "Refresh");
+const refreshButton = h("button", { title: "Open the path in the box, or reload this folder" }, "Refresh");
 const dirList = h("div", { className: "rulz-ib-dirs" });
-const info = h("div", { className: "rulz-ib-info" });
+const info = h("div", { className: "rulz-ib-info", role: "status" }); // read out by screen readers when it changes
 const sortSelect = h(
   "select",
   { title: "Thumbnail order. Selected images are loaded in this order." },
@@ -228,7 +251,7 @@ const allButton = h("button", { title: "Select every image the filter shows" }, 
 const noneButton = h("button", { title: "Clear the selection" }, "None");
 const list = h("div", { className: "rulz-ib-list", role: "listbox", ariaMultiSelectable: "true" });
 list.setAttribute("aria-label", "Images in this folder");
-const count = h("div", { className: "rulz-ib-count" });
+const count = h("div", { className: "rulz-ib-count", role: "status" });
 const loadButton = h("button", { className: "rulz-ib-load" });
 const root = h(
   "div",
@@ -239,7 +262,8 @@ const root = h(
     h("div", { className: "rulz-ib-title" }, "RulZ Image Browser"),
     h("div", { className: "rulz-ib-row" }, pathInput, upButton, refreshButton),
     dirList,
-    h("div", { className: "rulz-ib-row" }, info, sortSelect, allButton, noneButton),
+    info,
+    h("div", { className: "rulz-ib-row" }, sortSelect, allButton, noneButton),
     h("div", { className: "rulz-ib-row" }, filterInput, sizeSelect),
     h("div", { className: "rulz-ib-row" }, targetSelect)
   ),
@@ -261,7 +285,10 @@ applySize();
 function updateCount() {
   const n = selected.size;
   const label = `${n} image${n === 1 ? "" : "s"} selected`;
-  count.replaceChildren(h("b", {}, String(n)), "selected");
+  if (count.dataset.n !== String(n)) {
+    count.dataset.n = n; // only when it changed, or screen readers would say it again and again
+    count.replaceChildren(h("b", {}, String(n)), "selected");
+  }
   count.title = label;
   loadButton.textContent = busy ? "Loading..." : target.verb;
   if (target.folder) {
@@ -302,11 +329,22 @@ function renderImages() {
     updateCount();
     return;
   }
+  if (!images.length && dir) {
+    const more = dirList.children.length ? " Open a subfolder above, or type another path." : "";
+    list.replaceChildren(h("div", { className: "rulz-ib-empty" }, `No images in this folder.${more}`));
+    list.scrollTop = 0;
+    updateCount();
+    return;
+  }
   list.replaceChildren(
     ...shown.map((image, index) => {
       const img = h("img", { loading: "lazy", decoding: "async", alt: "" });
       img.onload = () => img.classList.add("loaded");
-      img.onerror = () => img.classList.add("failed");
+      img.onerror = () => {
+        img.classList.add("failed");
+        img.after(h("div", { className: "rulz-ib-nopreview" }, "No preview"));
+        item.title = `${image.name}: no preview, the file could not be read`;
+      };
       img.src = api.apiURL(`${ROUTE}/thumb?path=${encodeURIComponent(image.path)}&t=${image.mtime}`);
       const item = h(
         "div",
@@ -366,6 +404,12 @@ function applySelection() {
   updateCount();
 }
 
+// Whether the keyboard focus has fallen out of the page: its element was replaced or disabled.
+function focusLost() {
+  const el = document.activeElement;
+  return !el || el === document.body || el.disabled || !el.isConnected;
+}
+
 // The JSON body of a reply, or an error with the server's message (or the HTTP status
 // when the body is not JSON, such as an HTML error page).
 async function responseData(resp) {
@@ -384,7 +428,7 @@ async function open(path) {
   setInfo("Loading...");
   let data;
   try {
-    const resp = await api.fetchApi(`${ROUTE}/list?path=${encodeURIComponent(path)}`);
+    const resp = await ask(`${ROUTE}/list?path=${encodeURIComponent(path)}`);
     data = await responseData(resp);
   } catch (e) {
     if (id !== requestId) return false;
@@ -396,10 +440,15 @@ async function open(path) {
   if (id !== requestId) return false; // a newer request has taken over
   opening = false;
 
+  const from = dir;
+  const active = document.activeElement;
+  // For the keyboard only: after a click, Space must still pan ComfyUI's canvas.
+  const keepFocus = (dirList.contains(active) || list.contains(active) || active === upButton) && active.matches(":focus-visible");
   if (data.path !== dir) selected.clear();
   dir = data.path;
   parent = data.parent;
   images = data.images;
+  unreadable = data.unreadable ?? 0;
   const present = new Set(images.map((i) => i.path));
   for (const p of [...selected]) if (!present.has(p)) selected.delete(p);
 
@@ -409,6 +458,12 @@ async function open(path) {
   sortImages();
   renderDirs(data.dirs);
   renderImages();
+  // The row that had the focus is gone. Put it on the folder just left (after Up), else on the first row or image.
+  if (keepFocus && focusLost()) {
+    const rows = [...dirList.children];
+    const next = rows.find((row) => row.title === from) ?? rows[0] ?? list.querySelector(".rulz-ib-item");
+    (next ?? (upButton.disabled ? pathInput : upButton)).focus();
+  }
   if (dir === "") setInfo("Pick a drive");
   else showCount();
   return true;
@@ -416,8 +471,9 @@ async function open(path) {
 
 function showCount() {
   const total = `${images.length} image${images.length === 1 ? "" : "s"}`;
-  if (!images.length) setInfo("No images in this folder");
-  else setInfo(shown.length === images.length ? total : `${shown.length} of ${total}`);
+  const left = unreadable ? ` (${unreadable} not shown: the name is not valid UTF-8)` : "";
+  if (!images.length) setInfo(`No images in this folder${left}`);
+  else setInfo((shown.length === images.length ? total : `${shown.length} of ${total}`) + left);
 }
 
 // ---- sending to the node ---------------------------------------------------
@@ -470,7 +526,7 @@ async function loadSelected() {
   busy = true;
   updateCount();
   try {
-    const resp = await api.fetchApi(`${ROUTE}/import`, {
+    const resp = await ask(`${ROUTE}/import`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ paths }),
@@ -482,7 +538,8 @@ async function loadSelected() {
       const n = t.send(node, data.files);
       toast("success", `Sent ${plural(n)} to ${t.title}${note}.`);
       if (left) toast("warn", `${t.title} takes ${plural(t.max)}: the other ${left} selected were not sent.`);
-      selected.clear();
+      const failed = new Set(data.failed ?? []); // these stay selected, to try again
+      for (const p of [...selected.keys()]) if (!failed.has(p)) selected.delete(p);
     }
     if (data.errors.length) {
       console.error("[RulZ Image Browser] could not load:", data.errors);
@@ -490,7 +547,7 @@ async function loadSelected() {
     }
   } catch (e) {
     console.error("[RulZ Image Browser] load failed", e);
-    toast("error", `Loading failed: ${e.message || e}`);
+    toast("error", `Could not send the images: ${e.message || e}`);
   } finally {
     busy = false;
     applySelection();
@@ -502,15 +559,15 @@ async function loadSelected() {
 async function useFolder() {
   const t = target;
   if (busy || opening) return;
-  const typed = pathInput.value.trim();
-  if (typed && typed !== dir && !(await open(typed))) return;
+  const typed = pathInput.value;
+  if (typed.trim() && typed !== dir && !(await open(typed))) return;
   if (!dir) return;
   try {
     const { node, note } = targetNode(t);
     t.send(node, dir);
     toast("success", `${t.title} now reads ${dir}${note}.`);
     if (!images.length) {
-      toast("warn", "This folder has no images of its own. To read its subfolders, turn on \"include subfolders\" on the node.");
+      toast("warn", "This folder has no images of its own. To read its subfolders, turn on recursive on the node.");
     }
   } catch (e) {
     console.error("[RulZ Image Browser] could not set the folder", e);
@@ -638,11 +695,12 @@ rove(list, ".rulz-ib-item");
 rove(dirList, ".rulz-ib-dir");
 
 pathInput.addEventListener("keydown", (e) => {
-  if (e.key === "Enter") open(pathInput.value.trim());
+  if (e.key === "Enter") open(pathInput.value); // the server trims it, unless the name really ends in a space
+  if (e.key === "Escape" && dir !== null) pathInput.value = dir; // back to the folder being shown
   e.stopPropagation(); // keep ComfyUI's canvas shortcuts out of the text box
 });
 upButton.onclick = () => parent !== null && parent !== undefined && open(parent);
-refreshButton.onclick = () => open(pathInput.value.trim() || dir || "");
+refreshButton.onclick = () => open(pathInput.value.trim() ? pathInput.value : dir || "");
 sortSelect.onchange = () => {
   sort = sortSelect.value;
   store(STORE_SORT, sort);
@@ -680,15 +738,29 @@ targetSelect.onchange = () => {
   store(STORE_TARGET, target.type);
   updateCount();
 };
-allButton.onclick = () => {
+// These three move the focus for the keyboard only (a mouse click has a `detail` of 1 or more).
+allButton.onclick = (e) => {
+  const focused = e.detail === 0 && document.activeElement === allButton;
   for (const image of shown) selected.add(image.path);
   applySelection();
+  if (focused && allButton.disabled) noneButton.focus(); // a disabled button cannot keep the focus
 };
-noneButton.onclick = () => {
+noneButton.onclick = (e) => {
+  const focused = e.detail === 0 && document.activeElement === noneButton;
   selected.clear();
   applySelection();
+  if (focused) (allButton.disabled ? filterInput : allButton).focus();
 };
-loadButton.onclick = () => (target.folder ? useFolder() : loadSelected());
+loadButton.onclick = async (e) => {
+  const focused = e.detail === 0 && document.activeElement === loadButton;
+  const sent = list.querySelector(".rulz-ib-item.selected");
+  await (target.folder ? useFolder() : loadSelected());
+  // The button is disabled while it works, and after sending there is nothing selected.
+  if (focused && focusLost()) {
+    // Without scrolling, so the place in a long folder is kept.
+    (!loadButton.disabled ? loadButton : sent?.isConnected ? sent : targetSelect).focus({ preventScroll: true });
+  }
+};
 // The pane's buttons and menus have no key handlers of their own, so without this
 // Delete/Backspace on them would delete the nodes selected on the canvas and Ctrl+A
 // would select every node. The list, folder rows and text boxes stop their keys already.

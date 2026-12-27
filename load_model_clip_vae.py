@@ -17,15 +17,35 @@ def _settings(name):
     return {**types.get("required", {}), **types.get("optional", {})}
 
 
+# Said here only where ComfyUI's own nodes say nothing.
+_TOOLTIPS = {
+    "unet_name": "The diffusion model, from models/diffusion_models.",
+    "weight_dtype": "The number format the diffusion model is loaded in. default is right for most files; fp8 uses less memory.",
+    "clip_name": "The text encoder, from models/text_encoders.",
+    "type": "The kind of model the text encoder (clip_name) is for.",
+    "device": "Where the text encoder runs. The diffusion model is not affected.",
+    "vae_name": "The VAE, from models/vae.",
+}
+
+
+def _with_tooltip(key, spec):
+    options = dict(spec[1]) if len(spec) > 1 and isinstance(spec[1], dict) else {}
+    if key not in _TOOLTIPS or options.get("tooltip"):
+        return spec
+    return (spec[0], {**options, "tooltip": _TOOLTIPS[key]}, *spec[2:])
+
+
 class RulZLoadModelClipVae:
     @classmethod
     def INPUT_TYPES(cls):
         required = {}
         for name in _LOADERS:
-            required.update(_settings(name))
+            for key, spec in _settings(name).items():
+                required[key] = _with_tooltip(key, spec)
         return {"required": required}
 
     RETURN_TYPES = ("MODEL", "CLIP", "VAE")
+    OUTPUT_TOOLTIPS = ("The diffusion model.", "The text encoder.", "The VAE.")
     FUNCTION = "load"
     CATEGORY = "RulZnodes"
     DESCRIPTION = "Load Diffusion Model, Load CLIP and Load VAE in one node, with all of their settings."

@@ -1,11 +1,20 @@
 """RulZ Load Image (HEIC): masks from PNG transparency."""
 import os
+import sys
+import types
 
 import numpy as np
+import pytest
 import torch
 from PIL import Image
 
 from conftest import load
+
+
+@pytest.fixture(autouse=True)
+def progress_bar(monkeypatch):
+    progress = types.SimpleNamespace(update=lambda n: None)
+    monkeypatch.setattr(sys.modules["comfy.utils"], "ProgressBar", lambda total: progress, raising=False)
 
 
 def _save_png_with_trns(path, mode):

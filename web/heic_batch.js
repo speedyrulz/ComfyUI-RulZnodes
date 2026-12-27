@@ -41,8 +41,68 @@ function widgetByName(node, name) {
   return node.widgets?.find((w) => w.name === name);
 }
 
+// With output_mode connected to another node, that node decides and the toggle means nothing.
+function modeLinked(node) {
+  return node.inputs?.some((i) => i.name === "output_mode" && i.link != null) ?? false;
+}
+
 function listMode(node) {
-  return widgetByName(node, "output_mode")?.value === true;
+  return !modeLinked(node) && widgetByName(node, "output_mode")?.value === true;
+}
+
+// --- what a queued run really contains -------------------------------------------
+// ComfyUI calls `afterQueued` on every node of the graph, also when the node was muted, bypassed or not
+// needed for the outputs that were run. The list may only move on when its node is part of the run, so the
+// last prompt that was sent is kept to look that up.
+let runs = []; // [{ data, targets, ids }]: a pack that wraps api.queuePrompt can send more than one prompt
+
+function watchQueue() {
+  const queuePrompt = api.queuePrompt;
+  api.queuePrompt = function (number, data, options) {
+    // `data` itself, not data.output: other packs that queue a part of the graph replace its output.
+    runs = [...runs.slice(-7), { data, targets: options?.partialExecutionTargets }];
+    return queuePrompt.apply(this, arguments);
+  };
+}
+
+// Ids of the nodes a run needs: the output nodes (only the chosen ones, if any) and everything they depend on.
+export function neededNodes(output, targets, isOutputNode) {
+  const all = Object.keys(output);
+  let todo = targets?.length ? targets.map(String) : all.filter((id) => isOutputNode(output[id].class_type));
+  if (!todo.length) todo = all; // the node definitions do not say which are output nodes
+  const ids = new Set();
+  while (todo.length) {
+    const id = todo.pop();
+    if (ids.has(id) || !output[id]) continue;
+    ids.add(id);
+    for (const v of Object.values(output[id].inputs ?? {})) {
+      if (Array.isArray(v) && v.length === 2) todo.push(String(v[0])); // a link: [node id, output index]
+    }
+  }
+  return ids;
+}
+
+// The sent prompt that needs node `id`, if any.
+function runWith(id) {
+  return runs.find((run) => {
+    if (!run.data?.output) return true;
+    run.ids ??= neededNodes(
+      run.data.output,
+      run.targets,
+      (type) => globalThis.LiteGraph?.registered_node_types?.[type]?.nodeData?.output_node === true
+    );
+    return run.ids.has(id);
+  });
+}
+
+// Whether prompt node `id` ran in list mode. When output_mode is connected, only the value of a node that just
+// holds a Boolean can be known here; for any other the list moves on by one image, as in the default mode.
+export function ranInListMode(output, id) {
+  const mode = output[id]?.inputs?.output_mode;
+  if (!Array.isArray(mode)) return mode === true;
+  const source = output[mode[0]];
+  const values = Object.values(source?.inputs ?? {});
+  return values.length === 1 && values[0] === true && !/not|inver|negat/i.test(source.class_type);
 }
 
 // Newer frontends give widgets a `hidden` accessor. Mixing it with the legacy
@@ -69,13 +129,19 @@ function setWidgetVisible(widget, visible) {
 }
 
 function updateStatus(node) {
-  const { rulz_queue: queue } = state(node);
+  const { rulz_queue: queue, rulz_spent: spent } = state(node);
   const status = widgetByName(node, "queue");
-  if (status) {
+  const upload = node._rulzUpload;
+  if (status && upload) {
+    status.value = `uploading ${upload.done + 1} / ${upload.total}`;
+  } else if (status) {
     const n = queue.length;
     const count = `${n} image${n === 1 ? "" : "s"}`;
-    if (!n) status.value = "drop images here";
-    else status.value = listMode(node) ? `${count}, sent as one list` : `${count} available`;
+    // With an empty list a run still loads the picture the node shows.
+    if (!n) status.value = comboWidget(node)?.value ? "empty, runs image above" : "drop images here";
+    else if (modeLinked(node)) status.value = `${count}, output_mode is connected`;
+    else if (listMode(node)) status.value = `${count}, ${spent ? "already sent" : "sent as one list"}`;
+    else status.value = spent && n === 1 ? "done, last image stays" : `${count} available`;
   }
   app.graph.setDirtyCanvas(true, true);
 }
@@ -110,6 +176,24 @@ export function addImages(node, paths) {
   showHead(node);
 }
 
+// Whether `path` is the copy the Mask Editor has just saved. Its name ends in the time it was saved. Pasting an
+// image from Clipspace gives the same kind of name, but with the time of an earlier edit.
+function justMasked(node, path) {
+  if (!String(path).startsWith("clipspace/")) return false;
+  // Pasted from another node, which still shows it.
+  if (app.graph.nodes?.some((n) => n !== node && n.widgets?.some((w) => w.value === path))) return false;
+  const savedAt = Number(/-(\d{13})\.\w+/.exec(path)?.[1]);
+  return !savedAt || Math.abs(Date.now() - savedAt) < 60000; // older editors use another number
+}
+
+// The masked copy takes the place of the image it was made from.
+function replaceHead(node, path) {
+  const s = state(node);
+  s.rulz_queue[0] = path;
+  s.rulz_spent = false;
+  updateStatus(node);
+}
+
 async function uploadFile(file) {
   const body = new FormData();
   body.append("image", file);
@@ -127,16 +211,23 @@ async function uploadFiles(node, fileList) {
   files.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
   const paths = [];
   const failed = [];
+  // Shown in the queue line. A second drop while one is uploading adds to the same count.
+  const upload = (node._rulzUpload ??= { done: 0, total: 0 });
+  upload.total += files.length;
   // One at a time so the list keeps the sorted order.
   for (const file of files) {
+    updateStatus(node);
     try {
       paths.push(await uploadFile(file));
     } catch (e) {
       console.error(`[LoadImageBatchHEIC] upload of ${file.name} failed`, e);
       failed.push(`${file.name}: ${e?.message ?? e}`);
     }
+    upload.done++;
   }
+  if (upload.done === upload.total) node._rulzUpload = null;
   addImages(node, paths);
+  updateStatus(node);
   if (failed.length) reportFailures(failed);
   return files.length > 0;
 }
@@ -166,6 +257,7 @@ function openPicker(node) {
 
 app.registerExtension({
   name: "RulZnodes.heicBatch",
+  init: watchQueue,
   async beforeRegisterNodeDef(nodeType, nodeData) {
     if (nodeData.name !== NODE_NAME) return;
 
@@ -182,9 +274,15 @@ app.registerExtension({
 
       // The backend gets the list through this hidden text widget. Its stored value
       // is never trusted: it is computed from the node's list at queue time.
+      // ComfyUI asks for it only when the node goes into the prompt, so this is also where the node's id in
+      // that prompt is noted (inside subgraphs it differs from this.id).
+      const promptIds = new Set();
       const listWidget = widgetByName(this, "image_list");
       if (listWidget) {
-        listWidget.serializeValue = () => (listMode(this) ? state(this).rulz_queue.join("\n") : "");
+        listWidget.serializeValue = (promptNode) => {
+          promptIds.add(String(promptNode?.id ?? this.id));
+          return listMode(this) || modeLinked(this) ? state(this).rulz_queue.join("\n") : "";
+        };
         setWidgetVisible(listWidget, false);
       }
       const modeWidget = widgetByName(this, "output_mode");
@@ -203,15 +301,31 @@ app.registerExtension({
         const callback = combo.callback;
         combo.callback = (...args) => {
           const cr = callback?.apply(combo, args);
-          if (!this._rulzSyncing && combo.value) addImages(this, [combo.value]);
+          if (this._rulzSyncing || !combo.value) return cr;
+          if (justMasked(this, combo.value) && state(this).rulz_queue.length) {
+            replaceHead(this, combo.value);
+          } else {
+            addImages(this, [combo.value]);
+          }
           return cr;
+        };
+
+        const beforeQueued = combo.beforeQueued;
+        combo.beforeQueued = (...args) => {
+          beforeQueued?.apply(combo, args);
+          promptIds.clear();
+          runs = [];
         };
 
         const afterQueued = combo.afterQueued;
         combo.afterQueued = (...args) => {
           afterQueued?.apply(combo, args);
+          const id = [...promptIds].find((i) => !runs.length || runWith(i)); // nothing seen here: it was in the prompt
+          promptIds.clear();
+          if (id === undefined) return; // not part of this run: nothing was loaded
           const s = state(this);
-          if (listMode(this)) {
+          const output = runWith(id)?.data?.output;
+          if (output ? ranInListMode(output, id) : listMode(this)) {
             // The whole list went out in this run: keep it shown, and let the next
             // images replace it.
             if (s.rulz_queue.length) s.rulz_spent = true;
@@ -224,6 +338,7 @@ app.registerExtension({
           } else if (s.rulz_queue.length === 1) {
             s.rulz_spent = true;
           }
+          updateStatus(this);
         };
       }
 
@@ -231,13 +346,26 @@ app.registerExtension({
       const upload = this.widgets?.find((w) => w.type === "button" && w !== status);
       if (upload) {
         upload.callback = () => openPicker(this);
-        upload.label = "choose images to upload";
+        upload.label = "Choose images to upload";
       }
 
-      this.addWidget("button", "clear list", null, () => {
+      const clear = this.addWidget("button", "clear list", null, () => {
         Object.assign(state(this), { rulz_queue: [], rulz_spent: false });
         updateStatus(this);
       }, { serialize: false });
+      if (clear) clear.label = "Clear list";
+
+      // Nodes 2.0 does not show the stock button. This one takes its place there and stays out of the classic
+      // view, which has the stock one. Last and not saved, so saved widget values keep their positions.
+      const perView = "visibility" in (combo ?? {}); // this frontend can show a widget in one view only
+      if (perView || globalThis.LiteGraph?.vueNodesMode) {
+        const pick = this.addWidget("button", "upload images", null, () => openPicker(this), {
+          serialize: false,
+          surfaces: { canvas: "never", vueNode: "shown", panel: "shown" },
+        });
+        pick.serialize = false;
+        pick.label = "Choose images to upload";
+      }
 
       // Replace the stock single-file drop handler.
       this.onDragOver = (e) => !!e?.dataTransfer?.types?.includes?.("Files");
@@ -249,6 +377,13 @@ app.registerExtension({
       };
 
       updateStatus(this);
+      return r;
+    };
+
+    const onConnectionsChange = nodeType.prototype.onConnectionsChange;
+    nodeType.prototype.onConnectionsChange = function () {
+      const r = onConnectionsChange?.apply(this, arguments);
+      updateStatus(this); // output_mode may have been connected or disconnected
       return r;
     };
 

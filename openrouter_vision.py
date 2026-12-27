@@ -6,14 +6,14 @@ the hundreds of models OpenRouter offers. It needs no package beyond `requests`,
 
 - The API key comes from the `api_key` input, else the `OPENROUTER_API_KEY` environment variable, else the first line
   of `openrouter_api_key.txt` in this folder. The key is never logged and never appears in an error message.
-- The model list is fetched from `GET /models`, which needs no key and sends no information about you, when the node
-  list is first loaded (never waiting more than a few seconds) and falls back to a fixed list. The metadata of every
-  model is kept: it says which parameters a model accepts, so the request only carries what the model takes. A saved
-  workflow that names a model missing from the list still runs, with the request built without that knowledge.
+- The model list is fetched in the background from `GET /models`, which needs no key and sends no information about
+  you, when this module loads. The first node list waits a moment for it and falls back to a fixed list. The metadata
+  of every model is kept: it says which parameters a model accepts, so the request only carries what the model takes.
+  A saved workflow that names a model missing from the list still runs, with the request built without that knowledge.
 - Thinking is sent the way each model accepts it (`_reasoning_plan`). Some models cannot turn thinking off and some
   take only certain levels; when the node has to bend a setting, the status line says so.
 - The request is streamed and run in a worker thread, so the Cancel button of ComfyUI works at once, also while
-  the node waits for the first byte. Whether OpenRouter stops billing then depends on the provider.
+  the node waits for the first byte, and ends the connection. Whether that stops the billing depends on the provider.
 - Several prompts (a list wired into `prompt`) or `one answer per image` give one request, and one answer, each.
 """
 import json
@@ -30,7 +30,7 @@ from urllib3.exceptions import ReadTimeoutError
 
 import comfy.model_management
 
-from . import llm_cache
+from . import llm_cache, llm_common
 from .claude_vision import IMAGE_MODES, MAX_SEED, _at, encode_image, run_encoder
 
 logger = logging.getLogger("RulZnodes.openrouter_vision")
@@ -46,11 +46,14 @@ FALLBACK_MODELS = ["~openai/gpt-mini-latest", "openrouter/auto", "~anthropic/cla
                    "qwen/qwen3-vl-235b-a22b-instruct", "qwen/qwen3-vl-30b-a3b-instruct", "google/gemma-4-31b-it"]
 MAX_IMAGES = 100
 
-# How long INPUT_TYPES or a run may wait for the model list, and how soon a failed fetch is tried again.
+# How long a run may wait for the model list, how long the list may take before the first INPUT_TYPES goes on without
+# it (ComfyUI's whole server waits meanwhile), and how soon a failed fetch is tried again.
 LIST_WAIT = 6.0
+LIST_NODES_WAIT = 2.0
 LIST_RETRY = 300.0
 LIST_TIMEOUT = (5, 15)
-# requests' timeout is per read, not in total: connecting may take 15 s, then a pause of 300 s between two bytes.
+# requests' timeout is per step, not in total: connecting and each piece of the upload may take 15 s, then a pause
+# of 300 s between two bytes of the reply.
 TIMEOUT = (15, 300)
 # Seconds without any answer data (keep-alive comments do not count) before the request is given up. Generous:
 # a reasoning model that hides its thinking sends only keep-alives while it thinks.
@@ -68,14 +71,15 @@ PROVIDER_FOR_POLICY = {"no training on data": {"data_collection": "deny"},
 GENERIC_ERRORS = ("provider returned error", "internal server error", "error", "unknown error", "bad request")
 
 _NO_KEY_HELP = ("No OpenRouter API key found. Give one in the api_key input, set the OPENROUTER_API_KEY environment "
-                "variable, or put the key on the first line of openrouter_api_key.txt in the RulZnodes folder.")
+                "variable, or put the key on the first line of openrouter_api_key.txt in this node pack's folder (custom_nodes/ComfyUI-RulZnodes).")
 _AUTH_HELP = ("OpenRouter did not accept the API key. Give a valid key in the api_key input, set the OPENROUTER_API_KEY "
-              "environment variable, or put the key on the first line of openrouter_api_key.txt in the RulZnodes folder.")
+              "environment variable, or put the key on the first line of openrouter_api_key.txt in this node pack's folder (custom_nodes/ComfyUI-RulZnodes).")
 
 _LOCK = threading.Lock()
 _META = {}            # every model OpenRouter listed, by id
 _DROPDOWN = None      # the ids for the dropdown once a list was fetched; None until then
 _INFLIGHT = None      # an Event while a fetch runs
+_STARTED = 0.0        # time.monotonic() when the last fetch started
 _NEXT_TRY = 0.0       # time.monotonic() before which a failed fetch is not repeated
 _INPUT_TYPES_WAITED = False  # INPUT_TYPES runs on ComfyUI's event loop: it waits for the list once per run
 
@@ -116,9 +120,12 @@ def _parse_models(payload):
     return meta, [DEFAULT_MODEL] + ids
 
 
+_AGAIN = False  # the first node list came while an older fetch ran: if that fails, no pause after it
+
+
 def _fetch_models(done):
     """Worker: GET /models and keep the result. Runs in a daemon thread; its result is kept even when it comes late."""
-    global _META, _DROPDOWN, _INFLIGHT, _NEXT_TRY
+    global _META, _DROPDOWN, _INFLIGHT, _NEXT_TRY, _AGAIN
     ok = False
     try:
         response = requests.get(f"{BASE_URL}/models", timeout=LIST_TIMEOUT, allow_redirects=False)
@@ -134,7 +141,8 @@ def _fetch_models(done):
         with _LOCK:
             _INFLIGHT = None
             if not ok:
-                _NEXT_TRY = time.monotonic() + LIST_RETRY
+                _NEXT_TRY = time.monotonic() + (0 if _AGAIN else LIST_RETRY)
+            _AGAIN = False
         done.set()
 
 
@@ -145,14 +153,18 @@ def get_models(wait=None, poll=None, input_types=False):
     caller. A failed fetch is tried again at most every five minutes; a good list is kept for the whole run.
     `poll`, when given, is called every tenth of a second while waiting (to check for Cancel).
     `input_types` marks a call from INPUT_TYPES, which ComfyUI makes on its event loop (the node list, prompt
-    checks): such calls wait at most once per run, and later ones take whatever list there is at once.
+    checks): such calls wait at most once per run, and later ones take whatever list there is at once. Their wait
+    counts from the start of the fetch, so one that has been running since ComfyUI started gets no extra time.
     """
-    global _INFLIGHT, _INPUT_TYPES_WAITED
+    global _INFLIGHT, _STARTED, _INPUT_TYPES_WAITED, _AGAIN
     if wait is None:
-        wait = LIST_WAIT
+        wait = LIST_NODES_WAIT if input_types else LIST_WAIT
     with _LOCK:
-        if _DROPDOWN is None and _INFLIGHT is None and time.monotonic() >= _NEXT_TRY:
-            _INFLIGHT = threading.Event()
+        # The fetch at import may have failed because the network was not up yet: the first node list tries again.
+        first = input_types and not _INPUT_TYPES_WAITED
+        _AGAIN = _AGAIN or (first and _INFLIGHT is not None)
+        if _DROPDOWN is None and _INFLIGHT is None and (first or time.monotonic() >= _NEXT_TRY):
+            _INFLIGHT, _STARTED = threading.Event(), time.monotonic()
             threading.Thread(target=_fetch_models, args=(_INFLIGHT,), daemon=True).start()
         event = _INFLIGHT
         if input_types and event is not None:
@@ -161,7 +173,7 @@ def get_models(wait=None, poll=None, input_types=False):
             else:
                 _INPUT_TYPES_WAITED = True
     if event is not None:
-        deadline = time.monotonic() + wait
+        deadline = (_STARTED if input_types else time.monotonic()) + wait
         while not event.is_set():
             left = deadline - time.monotonic()
             if left <= 0:
@@ -199,14 +211,7 @@ def _has_image_input(meta):
 
 def _key_from_file():
     """First non-empty line of openrouter_api_key.txt next to this module, or ''."""
-    try:
-        with open(KEY_FILE, "r", encoding="utf-8-sig") as f:
-            for line in f:
-                if line.strip():
-                    return line.strip()
-    except OSError:
-        pass
-    return ""
+    return llm_common.read_key_file(KEY_FILE)
 
 
 def _resolve_key(widget_key=""):
@@ -440,7 +445,8 @@ def _transport_error(exc, model):
     if isinstance(exc, requests.ConnectionError):
         return RuntimeError(f"Could not reach OpenRouter for {model}. Check the network connection.")
     if isinstance(exc, requests.RequestException):
-        return RuntimeError(f"The connection to OpenRouter broke while {model} was answering ({type(exc).__name__}).")
+        return RuntimeError(f"The connection to OpenRouter broke while {model} was answering ({type(exc).__name__})."
+                            " Run again to ask once more; this request may already have been billed.")
     return RuntimeError(f"RulZ OpenRouter Vision failed while talking to OpenRouter ({type(exc).__name__}).")
 
 
@@ -465,19 +471,19 @@ def _read_body(response, cap=8_000_000):
     return data.decode("utf-8", errors="replace")
 
 
-def _stream_worker(q, stop, url, headers, data):
+def _stream_worker(q, stop, url, headers, data, timeout=None):
     """Worker thread: post the request, retry where allowed, and put events on `q`.
 
     Events: ("http", status, text), ("body", text) for a reply that is not a stream, ("chunk", object),
     ("done",), ("end",) when the stream ended without [DONE], and ("exc", exception). It closes the response
-    itself and stops reading as soon as `stop` is set.
+    itself and ends as soon as `stop` (an llm_common.StopSignal) is set. `timeout` is for requests; None means TIMEOUT.
+    RulZ Grok Vision uses this worker too.
     """
     response = None
     try:
         attempt = 0
         while True:
-            response = requests.post(url, data=data, headers=headers, stream=True, timeout=TIMEOUT,
-                                     allow_redirects=False)
+            response = stop.post(requests.Session(), url, headers, data, timeout or TIMEOUT)
             if stop.is_set():
                 return
             status = response.status_code
@@ -498,7 +504,7 @@ def _stream_worker(q, stop, url, headers, data):
             return
         # Lines are read as bytes: str.splitlines would also split at U+2028 inside the text.
         last_data = time.monotonic()
-        for raw in response.iter_lines(chunk_size=256):
+        for raw in llm_common.read_lines(response):
             if stop.is_set():
                 return
             line = raw.decode("utf-8", errors="replace")
@@ -617,7 +623,7 @@ def _request(model, key, body, data_policy):
     headers = {"Authorization": f"Bearer {key}", "Content-Type": "application/json",
                "Accept": "text/event-stream", "Accept-Encoding": "identity"}
     data = json.dumps(body).encode("utf-8")
-    q, stop = queue.Queue(), threading.Event()
+    q, stop = queue.Queue(), llm_common.StopSignal()
     answer, complete = _Answer(model), False
     try:
         comfy.model_management.throw_exception_if_processing_interrupted()
@@ -646,6 +652,8 @@ def _request(model, key, body, data_policy):
                 answer.feed(reply, "message")
                 complete = True
                 break
+            elif answer.finish is not None:
+                break  # the connection broke after the end of the answer: only token counts and cost are missing
             elif kind == "http":
                 raise _http_error(event[1], event[2], model, data_policy)
             elif kind == "stalled":
@@ -661,7 +669,8 @@ def _request(model, key, body, data_policy):
     finally:
         stop.set()
     if not complete and answer.finish is None:
-        raise RuntimeError(f"The connection to OpenRouter ended before {model} finished its answer.")
+        raise RuntimeError(f"The connection to OpenRouter ended before {model} finished its answer."
+                           " Run again to ask once more; this request may already have been billed.")
     return answer
 
 
@@ -698,7 +707,7 @@ class RulZOpenRouterVision:
             "required": {
                 "model": (get_models(input_types=True), {"default": DEFAULT_MODEL,
                                          "tooltip": "Which model answers. The list of models that take images comes from "
-                                                    "openrouter.ai when the node list loads, else a built-in one. Any id "
+                                                    "openrouter.ai when ComfyUI starts, else a built-in one. Any id "
                                                     "from openrouter.ai/models also works in a saved workflow."}),
                 "thinking": (THINKING_LEVELS, {"default": "medium",
                                                "tooltip": "How hard the model thinks before it answers. Higher is slower and costs "
@@ -715,7 +724,9 @@ class RulZOpenRouterVision:
                                           "tooltip": "How varied the answers are. -1 = the model's own default, nothing is sent."}),
                 "seed": ("INT", {"default": 0, "min": 0, "max": MAX_SEED, "control_after_generate": True,
                                  "tooltip": "Sent to models that take a seed (lowered to 31 bits), which makes their answers "
-                                            "repeatable but not guaranteed identical. It also lets you force the node to run again."}),
+                                            "repeatable but not guaranteed identical. It also lets you force the node to run again. "
+                                            "With 'control after generate' on randomize, every Run sends and bills a new request; "
+                                            "set it to fixed to keep the answer you have."}),
             },
             "optional": {
                 "image": ("IMAGE", {"tooltip": "A picture, or a batch of pictures, to ask about. Can stay empty for a text-only question."}),
@@ -730,7 +741,7 @@ class RulZOpenRouterVision:
                                        "tooltip": "Your OpenRouter API key. WARNING: a key typed here is saved in the workflow file and in the "
                                                   "metadata of every PNG ComfyUI saves, so anyone you share them with gets the key. Safer: set "
                                                   "the OPENROUTER_API_KEY environment variable, or put the key on the first line of "
-                                                  "openrouter_api_key.txt in the RulZnodes folder, and leave this empty."}),
+                                                  "openrouter_api_key.txt in this node pack's folder (custom_nodes/ComfyUI-RulZnodes), and leave this empty."}),
                 # Last, so workflows saved before it existed keep their values in place.
                 "cache": (llm_cache.CACHE_MODES, {"default": "off", "tooltip": llm_cache.CACHE_TOOLTIP}),
             },
@@ -740,14 +751,18 @@ class RulZOpenRouterVision:
     def VALIDATE_INPUTS(cls, model=None):
         # Naming `model` here makes ComfyUI skip its dropdown check for that input only, so a workflow saved with a
         # model that is not in today's list (text-only, :free, :nitro, a new id) still runs. No **kwargs: with them
-        # ComfyUI would skip the checks of every input. A linked model arrives as None.
-        value = model[0] if isinstance(model, list) and model else model
+        # ComfyUI would skip the checks of every input. A linked model arrives as (None,).
+        value = model[0] if isinstance(model, (list, tuple)) and model else model
         if value is None or (isinstance(value, str) and _MODEL_ID.fullmatch(value.strip())):
             return True
         return "Pick a model: its id looks like provider/model-name."
 
     RETURN_TYPES = ("STRING", "STRING")
     RETURN_NAMES = ("text", "thinking")
+    OUTPUT_TOOLTIPS = (
+        "The answers, one per request. Nodes connected here run once per answer.",
+        "The thinking the model showed, one per answer. Empty when it showed none.",
+    )
     OUTPUT_IS_LIST = (True, True)
     INPUT_IS_LIST = True
     OUTPUT_NODE = True
@@ -774,7 +789,7 @@ class RulZOpenRouterVision:
 
         # One job per item of the list inputs, paired by position (a shorter list repeats its last item),
         # and per image when asked.
-        jobs = []
+        jobs, empty = [], set()  # empty: the jobs whose connected image batch holds no image
         paired = (prompt, image, system_prompt, seed)
         for i in range(max(1, *(len(values or []) for values in paired))):
             text = str(_at(prompt, i, "") or "").strip()
@@ -788,10 +803,10 @@ class RulZOpenRouterVision:
                 if len(frames) > MAX_IMAGES:
                     raise ValueError(f"OpenRouter takes at most {MAX_IMAGES} images in one request here and {len(frames)} were given. "
                                      f"Use image_mode 'one answer per image' or send fewer.")
+                if picture is not None and not frames:
+                    empty.add(len(jobs))
                 jobs.append((text, system, frames, number))
-        for text, _system, frames, _number in jobs:
-            if not text and not frames:
-                raise ValueError("RulZ OpenRouter Vision needs a prompt or an image: both are empty.")
+        llm_common.check_not_empty("RulZ OpenRouter Vision", jobs)
 
         ready = []
 
@@ -808,11 +823,13 @@ class RulZOpenRouterVision:
         encode = run_encoder(lambda frame: encode_image(frame))  # the jobs hold every frame for the whole run, so a key cannot be reused by another tensor
         digest = llm_cache.run_digests()  # each frame hashed once per run, however many prompts reuse it
         answers, thoughts, statuses = [], [], []
-        for text, system, frames, number in jobs:
-            def send(text=text, system=system, frames=frames, number=number):
+        for index, (text, system, frames, number) in enumerate(jobs):
+            def send(index=index, text=text, system=system, frames=frames, number=number):
                 key, meta = setup()
-                blocks = [encode(frame) for frame in frames]
-                return ask_openrouter(model_id, meta, key, level, system, text, blocks, tokens, degrees, number, policy)
+                with llm_common.request_number(index, len(jobs), cache_mode):
+                    blocks = [encode(frame) for frame in frames]
+                    return ask_openrouter(model_id, meta, key, level, system, text, blocks, tokens, degrees, number,
+                                          policy)
 
             answer, thought, status = llm_cache.cached_call(
                 cache_mode, "openrouter", frames,
@@ -821,10 +838,15 @@ class RulZOpenRouterVision:
                 send, digest=digest)
             answers.append(answer)
             thoughts.append(thought)
+            if index in empty:
+                status = llm_common.add_note(status, llm_common.EMPTY_BATCH_NOTE)
             statuses.append(status)
             logger.info("RulZ OpenRouter Vision: %s", status)
         return {"ui": {"text": ["\n".join(statuses)], "generated": answers}, "result": (answers, thoughts)}
 
+
+# Start the first fetch in the background now, so the browser's first node list does not wait for it.
+get_models(wait=0)
 
 NODE_CLASS_MAPPINGS = {"RulZOpenRouterVision": RulZOpenRouterVision}
 NODE_DISPLAY_NAME_MAPPINGS = {"RulZOpenRouterVision": "RulZ OpenRouter Vision"}

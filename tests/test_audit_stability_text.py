@@ -139,10 +139,10 @@ class KeepaliveResp:
     status_code = 200
     headers = {"Content-Type": "text/event-stream"}
 
-    def iter_lines(self, chunk_size=1):
+    def iter_content(self, size):
         while True:
             time.sleep(0.01)
-            yield b": OPENROUTER PROCESSING"
+            yield b": OPENROUTER PROCESSING\n"
 
     def close(self):
         pass
@@ -150,7 +150,7 @@ class KeepaliveResp:
 
 def test_c2_keepalives_alone_give_up(monkeypatch):
     """C2: only keep-alive comments for STALL_LIMIT seconds ends the request with a clear message."""
-    monkeypatch.setattr(orv.requests, "post", lambda *a, **k: KeepaliveResp())
+    monkeypatch.setattr(orv.requests.Session, "post", lambda *a, **k: KeepaliveResp())
     monkeypatch.setattr(orv, "STALL_LIMIT", 0.2)
     with pytest.raises(RuntimeError, match="sent no answer for 0.2 s from a/b"):
         orv._request("a/b", "k", {}, "any provider")
@@ -159,14 +159,14 @@ def test_c2_keepalives_alone_give_up(monkeypatch):
 def test_c2_answer_data_resets_the_limit(monkeypatch):
     """C2: real chunks keep the request alive even past the limit in total."""
     class Resp(KeepaliveResp):
-        def iter_lines(self, chunk_size=1):
+        def iter_content(self, size):
             for _ in range(6):
                 time.sleep(0.05)
-                yield b": ping"
-                yield b'data: {"choices":[{"delta":{"content":"x"}}]}'
-            yield b'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}'
-            yield b"data: [DONE]"
-    monkeypatch.setattr(orv.requests, "post", lambda *a, **k: Resp())
+                yield b": ping\n"
+                yield b'data: {"choices":[{"delta":{"content":"x"}}]}\n'
+            yield b'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n'
+            yield b"data: [DONE]\n"
+    monkeypatch.setattr(orv.requests.Session, "post", lambda *a, **k: Resp())
     monkeypatch.setattr(orv, "STALL_LIMIT", 0.2)
     assert "".join(orv._request("a/b", "k", {}, "any provider").text) == "xxxxxx"
 
@@ -188,7 +188,7 @@ def test_c5_missing_prompt_file(dirs):
     rps.RandomPromptSelector.IS_CHANGED("a.txt", 0)
     os.remove(os.path.join(dirs["input"], "a.txt"))
     rps.RandomPromptSelector.IS_CHANGED("a.txt", 0)
-    with pytest.raises(ValueError, match="Random Prompt: a.txt was not found in the input folder"):
+    with pytest.raises(ValueError, match="RulZ Random Prompt Selector: a.txt was not found in the input folder"):
         rps.RandomPromptSelector().select("a.txt", 0)
 
 

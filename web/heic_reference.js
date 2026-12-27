@@ -102,11 +102,12 @@ function visibleCount(node) {
 
 function gridMinHeight(node) {
   const n = visibleCount(node);
-  const avail = Math.max(THUMB_MIN, (node.size?.[0] ?? MIN_NODE_WIDTH) - 24);
+  const avail = Math.max(THUMB_MIN, (node.size?.[0] ?? MIN_NODE_WIDTH) - 20);
   const cols = Math.max(1, Math.floor((avail + GAP) / (THUMB_MIN + GAP)));
   const cell = (avail - (cols - 1) * GAP) / cols;
   const rows = Math.ceil(n / cols);
-  return Math.ceil(rows * cell + (rows - 1) * GAP + GRID_PAD * 2);
+  // + 12: the classic view gives the element 8 to 12 px less than asked, which cut off the last row's file names.
+  return Math.ceil(rows * cell + (rows - 1) * GAP + GRID_PAD * 2) + 12;
 }
 
 function buildGrid(node) {
@@ -127,6 +128,12 @@ function buildGrid(node) {
     img.draggable = false;
     img.style.cssText = "position:absolute;inset:0;width:100%;height:100%;object-fit:contain;user-select:none;display:none;";
     img.addEventListener("error", () => {
+      // Most browsers show no TIFF. ComfyUI converts a picture when asked for a preview.
+      if (img.src && !img.src.includes("&preview=")) {
+        img.src += "&preview=jpeg;90";
+        return;
+      }
+      if (cell.title) cell.title = `${cells[i - 1].name}: cannot be shown. It may be missing from the input folder.`;
       img.style.display = "none";
       empty.textContent = "Can't display";
       empty.style.display = "";
@@ -193,7 +200,7 @@ function refreshGrid(node) {
   const n = visibleCount(node);
   cells.forEach((c, idx) => {
     const i = idx + 1;
-    c.cell.style.display = i <= n ? "" : "none";
+    c.cell.style.display = i <= n ? "flex" : "none";
     if (i > n) return;
     const name = comboOf(node, i)?.value;
     const value = typeof name === "string" && name ? name : null;
@@ -304,7 +311,16 @@ async function fillSlots(node, start, fileList) {
   // One at a time so the slots keep the sorted order.
   const paths = [];
   const failed = [];
-  for (const file of take) {
+  // The first slot to fill says how far it is, or the last one shown when `count` hides that one.
+  const cell = node._rulzRef?.cells?.[Math.min(start, visibleCount(node)) - 1];
+  for (const [k, file] of take.entries()) {
+    if (cell) {
+      cell.name = undefined; // matches no value, so refreshGrid draws this slot again
+      cell.img.style.display = "none";
+      cell.caption.style.display = "none";
+      cell.empty.textContent = `Uploading ${k + 1} / ${take.length}`;
+      cell.empty.style.display = "";
+    }
     try {
       paths.push(await uploadFile(file));
     } catch (e) {
@@ -314,6 +330,7 @@ async function fillSlots(node, start, fileList) {
   }
 
   placeInSlots(node, start, paths);
+  refreshGrid(node);
   if (failed.length) {
     toast(
       "error",
@@ -402,6 +419,13 @@ function setup(node) {
     fillSlots(node, 1, files);
     return true;
   };
+
+  // ComfyUI starts every dropdown on the first file of the input folder. For the slots that `count` adds later that
+  // would send a picture nobody chose, so they start empty; a saved workflow fills them in after this.
+  for (let i = 2; i <= MAX_SLOTS; i++) {
+    const combo = comboOf(node, i);
+    if (combo) combo.value = "";
+  }
 
   applyCount(node, { resize: false });
   // A new node gets a size that suits one slot; a node being loaded from a

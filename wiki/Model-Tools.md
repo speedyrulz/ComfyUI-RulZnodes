@@ -72,10 +72,10 @@ to 10.8 s on an RTX 4060 Ti at `tau` 0.8, with no visible change.
 | Input | Description |
 |---|---|
 | `unet_name` | The diffusion model. |
-| `weight_dtype` | As on Load Diffusion Model. Default `default`. |
+| `weight_dtype` | As on Load Diffusion Model. Default `default`. In Nodes 2.0, click **Show advanced inputs** on the node to see it. |
 | `clip_name` | The text encoder. |
 | `type` | The kind of model the text encoder is for, as on Load CLIP. |
-| `device` | Where the text encoder runs, `default` or `cpu`. |
+| `device` | Where the text encoder runs, `default` or `cpu`. In Nodes 2.0, click **Show advanced inputs** on the node to see it. |
 | `vae_name` | The VAE. |
 
 **Outputs:** `MODEL`, `CLIP` and `VAE`.
@@ -99,11 +99,18 @@ each part with ComfyUI's own loader and adds the patches in the order OFT, LoRA,
 `W' = W + strength_oft * (R - I)^T W + strength_lora * delta_lora + strength_lokr * kron(w1, w2)`, with only the
 terms whose part the file holds: the rotation acts on the base weight, and the added changes are not rotated.
 
+An OFT strength of 0.5 applies half of the rotation's change and -1 takes the change away instead of adding it.
+ComfyUI's own OFT code multiplies by the strength twice (0.5 gives a quarter, and -1 the same as 1), and so did this
+node up to 1.34.0. Pictures made with that version and an OFT strength other than 0 or 1 therefore change: type the
+old strength times itself to get the same rotation again (0.7 becomes 0.49). Up to 1.34.0 the rotation was also left
+out, with a line `ERROR oft` in the console, on the layers that ComfyUI patches while sampling (Dynamic VRAM, or a
+model that does not fit in VRAM) when the model runs in bf16 or fp16.
+
 | Input | Description |
 |---|---|
 | `model` | The diffusion model. |
 | `lora_name` | The combined file, from the `loras` folder. |
-| `strength_oft` | How strongly to apply the rotation. Default `1.0`; can be negative. |
+| `strength_oft` | How strongly to apply the rotation: `0.5` applies half of its change. Default `1.0`; can be negative. |
 | `strength_lora` | How strongly to apply the LoRA part. Default `1.0`; can be negative. |
 | `strength_lokr` | Optional. How strongly to apply the LoKr part. Default `1.0`; can be negative. Workflows made for 1.17.0 have no such input and still run. |
 
@@ -137,7 +144,7 @@ Connect the sweep's `label` output to the grid's `labels` input.
 | `lora_name` | The combined file, from the `loras` folder. |
 | `strength_oft`, `strength_lora`, `strength_lokr` | The strength of each part, as in the loader. Default `1.0`. |
 | `vary` | **all together** (default): each value multiplies the three strengths above. **OFT only**, **LoRA only** or **LoKr only**: each value replaces that one strength and the other two stay as set. |
-| `values` | The values to try, separated by commas, semicolons or spaces (or new lines, when a text node is connected to it). Default `0, 0.5, 0.75, 1.0`. At most 32, each from -100 to 100. |
+| `values` | The values to try, separated by commas, semicolons or spaces (or new lines, when a text node is connected to it). Write decimals with a point: `0,5` is read as the two values 0 and 5. Default `0, 0.5, 0.75, 1.0`. At most 32, each from -100 to 100. |
 
 | Output | Description |
 |---|---|
@@ -180,3 +187,7 @@ The other inputs are those of KSampler.
   list with the other fixed, then change the other and repeat.
 - A dropdown whose input is connected does not move. That includes one shown on the outside of a subgraph.
 - Stepping is done by the ComfyUI page: a workflow sent through the API runs with the values it holds.
+- Changing a switch on the node alone does not sample again: a queued run always says **fixed** for both, so ComfyUI reuses the
+  finished result when nothing else changed. The saved workflow and the workflow in an image keep your setting; a
+  file made with **Export (API)** says **fixed**. This does not hold for a switch that is connected or shown on the
+  outside of a subgraph: its value is sent as it is, and it does not step the dropdown.

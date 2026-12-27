@@ -23,15 +23,15 @@ def run(coro):
 # ---------------------------------------------------------------- linked inputs reach VALIDATE_INPUTS as None
 def test_batch_loader_accepts_a_linked_directory_and_recursive():
     batch = load("load_image_batch").LoadImageBatchSimple
-    assert batch.VALIDATE_INPUTS(directory=None, reset=False, loop=True) is True
+    assert batch.VALIDATE_INPUTS(directory=None) is True
 
 
 def test_batch_loader_with_linked_recursive_counts_images_in_subfolders(tmp_path):
     batch = load("load_image_batch").LoadImageBatchSimple
     (tmp_path / "sub").mkdir()
     Image.new("RGB", (4, 4)).save(tmp_path / "sub" / "a.png")
-    assert batch.VALIDATE_INPUTS(directory=str(tmp_path), reset=False, loop=True, recursive=None) is True
-    assert "No images" in batch.VALIDATE_INPUTS(directory=str(tmp_path), reset=False, loop=True, recursive=False)
+    assert batch.VALIDATE_INPUTS(directory=str(tmp_path), recursive=None) is True
+    assert "No images" in batch.VALIDATE_INPUTS(directory=str(tmp_path), recursive=False)
 
 
 def test_reference_loader_with_a_linked_count_checks_only_the_slots_it_has(monkeypatch):
@@ -41,7 +41,7 @@ def test_reference_loader_with_a_linked_count_checks_only_the_slots_it_has(monke
     v = ref.LoadImageReferenceHEIC.VALIDATE_INPUTS
     assert v(count=None) is True  # count linked, no slot set yet
     assert v(count=None, image_1="ok.png") is True
-    assert "Image 2: invalid image file" in v(count=None, image_1="ok.png", image_2="gone.png")
+    assert "Image 2: 'gone.png' was not found" in v(count=None, image_1="ok.png", image_2="gone.png")
     assert v(count=2, image_1="ok.png", image_2=None) is True  # a linked slot
     assert "Image 2: no image file selected" in v(count=2, image_1="ok.png")  # unset and not linked
     changed = ref.LoadImageReferenceHEIC.IS_CHANGED

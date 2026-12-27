@@ -20,11 +20,14 @@ from PIL import Image
 import folder_paths
 from server import PromptServer
 
+from . import load_image_batch as _load_image_batch
 from . import image_utils as _image_utils
 from .image_utils import exif_turn, hash_file, image_extensions, to_float_rgb
 from .load_image_batch import _natural_key
 
 THUMB_SIZE = 384
+# Behind transparent images: a grey on which black and white art show up equally well.
+THUMB_BACKGROUND = (118, 118, 118)
 _THUMB_CACHE_MAX = 512
 _thumb_cache = OrderedDict()  # (path, mtime) -> jpeg bytes
 _thumb_lock = threading.Lock()
@@ -69,6 +72,7 @@ def _scan(path):
             }
 
     dirs, images = [], []
+    unreadable = 0
     extensions = image_extensions()  # once per listing, not once per file
     with os.scandir(path) as entries:
         for entry in entries:
@@ -77,9 +81,13 @@ def _scan(path):
             if name.startswith((".", "$")):
                 continue
             try:
-                if entry.is_dir():
+                is_dir = entry.is_dir()
+                if not is_dir and not (_is_image(name, extensions) and entry.is_file()):
+                    continue
+                name.encode("utf-8")
+                if is_dir:
                     dirs.append({"name": name, "path": entry.path})
-                elif _is_image(name, extensions) and entry.is_file():
+                else:
                     stat = entry.stat()
                     images.append(
                         {
@@ -89,6 +97,10 @@ def _scan(path):
                             "size": stat.st_size,
                         }
                     )
+            except UnicodeEncodeError:
+                # A name with bytes that are not UTF-8 (on Linux, mostly from an old zip file). The
+                # browser cannot send such a name back, so the pane says how many it leaves out.
+                unreadable += 1
             except OSError:
                 continue  # unreadable entry (broken link, no permission)
 
@@ -98,7 +110,18 @@ def _scan(path):
     parent = os.path.dirname(path)
     if parent == path:  # a drive root or "/"
         parent = "" if os.name == "nt" else None
-    return {"path": path, "parent": parent, "dirs": dirs, "images": images}
+    return {"path": path, "parent": parent, "dirs": dirs, "images": images, "unreadable": unreadable}
+
+
+def _to_rgb(img):
+    """RGB for the JPEG. Transparent areas get a grey background: the colour stored under them is
+    usually black, which would make black art on transparency a solid black tile."""
+    if img.mode not in ("RGBA", "LA", "PA") and "transparency" not in img.info:
+        return img.convert("RGB")
+    img = img.convert("RGBA")
+    flat = Image.new("RGB", img.size, THUMB_BACKGROUND)
+    flat.paste(img, mask=img.getchannel("A"))
+    return flat
 
 
 def _make_thumb(path):
@@ -123,7 +146,7 @@ def _make_thumb(path):
         if img.mode.startswith("I") or img.mode == "F":  # 16-bit or float greyscale; convert("RGB") would clip it
             img = Image.fromarray((to_float_rgb(img) * 255.0).astype("uint8"))
         else:
-            img = img.convert("RGB")
+            img = _to_rgb(img)
         buf = io.BytesIO()
         img.save(buf, format="JPEG", quality=82)
     data = buf.getvalue()
@@ -147,7 +170,9 @@ def _import_one(src, input_dir):
     if (src and os.path.splitext(src)[1].lower() in _image_utils.HEIF_EXTENSIONS
             and not _image_utils.HEIF_AVAILABLE and os.path.isfile(src)):
         raise RuntimeError("HEIC/HEIF images need pillow-heif: pip install pillow-heif")
-    if not src or not _is_image(src) or not os.path.isfile(src):
+    if src and _is_image(src) and not os.path.isfile(src):
+        raise FileNotFoundError("the file is no longer there. Press Refresh.")
+    if not src or not _is_image(src):
         raise FileNotFoundError(f"not an image file: {src}")
     # copy2 follows links, so a link named x.png must lead to an image file too.
     if not _is_image(os.path.realpath(src)):
@@ -192,14 +217,18 @@ def _import_all(paths):
         input_dir = os.path.abspath(folder_paths.get_input_directory())
         os.makedirs(input_dir, exist_ok=True)
     except OSError as e:
-        return {"files": [], "errors": [str(e)]}
-    files, errors = [], []
+        return {"files": [], "errors": [str(e)], "failed": list(paths)}
+    files, errors, failed = [], [], []
     for src in paths:
         try:
             files.append(_import_one(src, input_dir))
         except Exception as e:
             errors.append(f"{os.path.basename(str(src))}: {e}")
-    return {"files": files, "errors": errors}
+            failed.append(src)
+    result = {"files": files, "errors": errors}
+    if failed:
+        result["failed"] = failed  # the source paths, so the pane can keep them selected
+    return result
 
 
 def _error(status, message):
@@ -226,7 +255,10 @@ def _query_path(request):
 # Every filesystem call, existence checks included, runs in the executor: on an
 # unreachable network path or a sleeping NAS one can block for the SMB timeout,
 # and on the event loop that would stall the whole ComfyUI server.
-def _list(path):
+def _list(path, typed=""):
+    """The listing of `path`. `typed` is the text it was cleaned from, for a folder whose own name
+    ends in a space or a quote."""
+    path = _load_image_batch._typed_folder(typed) or path
     if path and not os.path.isdir(path):
         raise FileNotFoundError(path)
     return _scan(path)
@@ -247,7 +279,7 @@ async def list_directory(request):
         return _error(400, "Invalid folder path")
     try:
         loop = asyncio.get_running_loop()
-        return web.json_response(await loop.run_in_executor(None, _list, path))
+        return web.json_response(await loop.run_in_executor(None, _list, path, request.rel_url.query.get("path", "")))
     except FileNotFoundError:
         return _error(404, f"Folder not found: {path}")
     except PermissionError:
@@ -267,7 +299,7 @@ async def thumbnail(request):
         loop = asyncio.get_running_loop()
         data = await loop.run_in_executor(None, _thumb, path)
     except Exception as e:
-        print(f"[RulZ Image Browser] thumbnail failed for {path}: {e}")
+        _image_utils.say(f"[RulZ Image Browser] thumbnail failed for {path}: {e}")
         return web.Response(status=500)
     if data is None:
         return web.Response(status=404)

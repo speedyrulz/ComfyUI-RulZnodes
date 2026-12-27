@@ -2,10 +2,11 @@
 PIL -> tensor conversion."""
 import os
 import struct
+import sys
 
 import numpy as np
 import torch
-from PIL import Image, ImageOps, ImageSequence
+from PIL import Image, ImageFile, ImageOps, ImageSequence
 
 import node_helpers
 
@@ -42,6 +43,14 @@ def exif_turn(img):
     """The Image.Transpose that stands `img` upright, or None. Reading it does not
     decode the pixels, so a preview can shrink first and turn the small copy."""
     return EXIF_TURNS.get(img.getexif().get(0x0112))
+
+
+def say(message):
+    """print() for a message with a file name in it. A name can hold characters the console has no
+    code for (Japanese in a Windows log file, a name that is not valid UTF-8 on Linux); print() would
+    raise on those and fail a run that worked, so they are written as escapes instead."""
+    encoding = getattr(sys.stdout, "encoding", None) or "utf-8"
+    print(str(message).encode(encoding, "backslashreplace").decode(encoding))
 
 
 def hash_file(digest, path, chunk=1 << 20):
@@ -86,11 +95,48 @@ def _invert_alpha(channel):
 
 def _mask_of(frame, w, h):
     """1 - alpha, so transparent areas are white; all black without transparency."""
-    if "A" in frame.getbands():
+    if frame.mode in ("RGBA", "LA", "PA"):  # not LAB, which has a band named A too
         return _invert_alpha(frame.getchannel("A"))
     if frame.mode in ("P", "L", "RGB") and "transparency" in frame.info:
         return _invert_alpha(frame.convert("RGBA").getchannel("A"))
     return torch.zeros((h, w), dtype=torch.float32)
+
+
+def _heif_cut_off(path):
+    """Whether a box of the file goes on after its end. Phones store a photo as many tiles, and libheif fills the
+    tiles that are missing with green instead of reporting an error."""
+    with open(path, "rb") as f:
+        end, pos = os.fstat(f.fileno()).st_size, 0
+        while pos + 8 <= end:
+            f.seek(pos)
+            head = f.read(16)
+            size = int.from_bytes(head[:4], "big")
+            if size == 1:
+                size = int.from_bytes(head[8:16], "big")
+            if size < 8:  # 0: up to the end of the file
+                return False
+            pos += size
+            if pos > end:
+                return head[4:8] in (b"meta", b"mdat", b"moov")  # not data a phone adds after the last box
+    return False
+
+
+def _load_heif(frame, path):
+    """Decode a HEIC picture without ComfyUI's lenient retry: in that mode pillow-heif answers a file
+    whose picture data is cut off with a black picture instead of an error."""
+    lenient = ImageFile.LOAD_TRUNCATED_IMAGES
+    ImageFile.LOAD_TRUNCATED_IMAGES = False  # some packs turn it on for good
+    try:
+        if getattr(frame, "n_frames", 1) == 1 and _heif_cut_off(path):
+            raise ValueError("the file ends too early")
+        frame.load()
+    except (OSError, EOFError, ValueError, RuntimeError, SyntaxError) as e:
+        raise ValueError(
+            f"{path} is damaged or was not copied completely, so its picture cannot be read. "
+            f"Copy the file again from where it came from ({str(e).strip()})"
+        ) from e
+    finally:
+        ImageFile.LOAD_TRUNCATED_IMAGES = lenient
 
 
 def decode_image_file(path, first_frame_only=False):
@@ -98,7 +144,8 @@ def decode_image_file(path, first_frame_only=False):
 
     EXIF rotation is applied. Files with several frames (animated GIF or WebP, multi-page
     TIFF) give a batch; frames whose size differs from the first are skipped. A multi-picture
-    JPEG (MPO) gives only its main photo.
+    JPEG (MPO) gives only its main photo. A cut-off JPEG or PNG gives the part that is there, as in
+    ComfyUI's own loader; a cut-off HEIC with one picture is an error, because its decoder gives black or green instead.
     """
     if os.path.splitext(str(path))[1].lower() in HEIF_EXTENSIONS and not HEIF_AVAILABLE:
         raise RuntimeError(f"HEIC/HEIF images need pillow-heif: pip install pillow-heif ({path})")
@@ -117,7 +164,10 @@ def decode_image_file(path, first_frame_only=False):
                 # Decode inside ComfyUI's wrapper, which retries a truncated file in its lenient mode
                 # (exif_transpose used to be the first decode). It only copies the frame when there is
                 # nothing to rotate; Pillow rotates only for orientations 2..8.
-                node_helpers.pillow(lambda f: f.load(), frame)
+                if img.format == "HEIF" and not output_images:
+                    _load_heif(frame, path)
+                else:
+                    node_helpers.pillow(lambda f: f.load(), frame)
                 if frame.getexif().get(0x0112, 1) in (2, 3, 4, 5, 6, 7, 8):
                     frame = node_helpers.pillow(ImageOps.exif_transpose, frame)
 
@@ -133,8 +183,8 @@ def decode_image_file(path, first_frame_only=False):
         except (OSError, EOFError, struct.error, IndexError) as e:  # what Pillow raises for a cut-off later frame
             if not output_images:
                 raise  # the first frame must decode
-            print(f"[RulZ image loader] {path} is damaged after frame {len(output_images)}; "
-                  f"keeping the frames read so far ({e})")
+            say(f"[RulZ image loader] {path} is damaged after frame {len(output_images)}; "
+                f"keeping the frames read so far ({e})")
     finally:
         img.close()
 

@@ -88,7 +88,7 @@ def test_batch_validation_does_not_list_the_whole_folder(tmp_path, monkeypatch):
             seen.append(name)
             yield name
     monkeypatch.setattr(batch_mod, "_iter_images", counted)
-    assert batch_mod.LoadImageBatchSimple.VALIDATE_INPUTS(str(tmp_path), False, True) is True
+    assert batch_mod.LoadImageBatchSimple.VALIDATE_INPUTS(str(tmp_path)) is True
     assert len(seen) == 1
 
 
@@ -97,8 +97,8 @@ def test_batch_validation_still_finds_images_only_where_asked(tmp_path):
     (tmp_path / "sub" / "a.png").write_bytes(b"")
     (tmp_path / "notes.txt").write_bytes(b"")
     check = batch_mod.LoadImageBatchSimple.VALIDATE_INPUTS
-    assert check(str(tmp_path), False, True, recursive=False).startswith("No images found")
-    assert check(str(tmp_path), False, True, recursive=True) is True
+    assert check(str(tmp_path), recursive=False).startswith("No images found")
+    assert check(str(tmp_path), recursive=True) is True
     assert batch_mod._list_images(str(tmp_path), recursive=True) == ["sub/a.png"]
 
 
