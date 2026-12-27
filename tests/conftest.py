@@ -11,17 +11,38 @@ import atexit
 import importlib
 import os
 import shutil
+import socket
 import sys
 import tempfile
 import types
 
+import numpy as np
 import pytest
 import torch
 import torch.nn.functional as F
+from PIL import Image
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 os.environ.setdefault("CUDA_VISIBLE_DEVICES", "-1")
 sys.dont_write_bytecode = True
+
+# The tests never reach the internet. Loading a vision node starts the fetch of its model list, with the key when
+# this PC has one, so names other than this PC's own are refused and a proxy is not used.
+for _name in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY"):
+    os.environ.pop(_name, None)
+    os.environ.pop(_name.lower(), None)
+os.environ["NO_PROXY"] = "*"  # also not the one in the system settings of Windows or macOS
+_getaddrinfo = socket.getaddrinfo
+
+
+def _only_this_pc(host, *args, **kwargs):
+    name = host.decode() if isinstance(host, bytes) else host
+    if name in (None, "", "localhost", "::1") or name.startswith("127."):
+        return _getaddrinfo(host, *args, **kwargs)
+    raise socket.gaierror(socket.EAI_NONAME, f"the tests have no internet access ({name})")
+
+
+socket.getaddrinfo = _only_this_pc
 
 # Folders the folder_paths stand-in answers with; the `dirs` fixture points them at
 # tmp_path. The defaults (used while a module is first imported) are a throwaway
@@ -103,8 +124,17 @@ class InterruptProcessingException(Exception):
     pass
 
 
+def _lanczos(samples, width, height):
+    """ComfyUI's lanczos: 8-bit through Pillow. One-channel input comes back as [B, H, W], without its channel axis."""
+    samples = samples.squeeze(1) if samples.shape[1] == 1 else samples.movedim(1, -1)
+    images = [Image.fromarray(np.clip(255. * image.cpu().numpy(), 0, 255).astype(np.uint8)) for image in samples]
+    images = [np.array(image.resize((width, height), Image.Resampling.LANCZOS)) for image in images]
+    result = torch.from_numpy(np.stack(images).astype(np.float32) / 255.0)
+    return (result if result.dim() == 3 else result.movedim(-1, 1)).to(samples.device, samples.dtype)
+
+
 def _common_upscale(samples, width, height, upscale_method, crop):
-    """ComfyUI's common_upscale for 4-D input, interpolate-based methods only."""
+    """ComfyUI's common_upscale for 4-D input (bislerp is replaced by bicubic)."""
     if crop == "center":
         old_w, old_h = samples.shape[-1], samples.shape[-2]
         old_aspect, new_aspect = old_w / old_h, width / height
@@ -114,7 +144,9 @@ def _common_upscale(samples, width, height, upscale_method, crop):
         elif old_aspect < new_aspect:
             y = round((old_h - old_h * (old_aspect / new_aspect)) / 2)
         samples = samples.narrow(-2, y, old_h - y * 2).narrow(-1, x, old_w - x * 2)
-    if upscale_method in ("lanczos", "bislerp"):
+    if upscale_method == "lanczos":
+        return _lanczos(samples, width, height)
+    if upscale_method == "bislerp":
         upscale_method = "bicubic"
     return F.interpolate(samples, size=(height, width), mode=upscale_method)
 

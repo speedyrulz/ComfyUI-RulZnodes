@@ -24,6 +24,8 @@ Detailed reference. For install and an overview, see the [README](../README.md).
 - 16-bit greyscale PNG / TIFF files load at their full range (the stock conversion turns them almost white).
 - Multi-picture JPEGs (MPO, from many phones and cameras) load as the main photo only, not as a batch with
   the hidden second view or depth map.
+- A HEIC file that was not copied completely stops the run with an error that names the file, because the missing
+  part would come out black or green. A file with several pictures is not checked this way. A cut-off PNG or JPEG loads the part that is there, as in ComfyUI's own **Load Image**.
 
 ## RulZ Load Image Batch (HEIC)
 
@@ -31,25 +33,32 @@ Detailed reference. For install and an overview, see the [README](../README.md).
 
 `LoadImageBatchHEIC`: the same loader and outputs as **RulZ Load Image (HEIC)**, but it holds a list of images.
 
-- Drag several images onto the node, or pick several with **choose images to upload**, to add them to the list.
+- Drag several images onto the node, or pick several with **Choose images to upload**, to add them to the list.
   They are uploaded to ComfyUI's input folder and added in natural filename order (`img2` before `img10`).
   Dropping more adds them to the end. If an upload fails, an error message names the file and the reason.
   Files the loader cannot read (an `.avif`, `.svg` or `.txt`, say) are not uploaded; a message names them.
-- The `queue` line shows how many images are available (*drop images here* when the list is empty), and the
-  preview shows the first one.
+- The `queue` line shows how many images are available, and the preview shows the first one. When the list is empty
+  it reads *empty, runs image above*: a run then loads the picture in the `image` dropdown. While files upload it counts them, for example *uploading 3 / 12*.
 - Each queued run uses the first image and then moves on: the count drops by 1 and the preview shows the next
-  image. On the last image it stays put and the count stays at 1. Images added after that replace it.
-- Picking a file from the `image` dropdown or pasting an image adds it to the list too. **clear list** empties
-  the list.
+  image. After the last image the line reads *done, last image stays*: another run loads that image again, and
+  images added after that replace it.
+  A run that does not include this node (it is muted or bypassed, or you ran only another branch) leaves the list as
+  it is.
+- Picking a file from the `image` dropdown or pasting an image adds it to the list too. **Clear list** empties
+  the list but keeps the picture in `image`, so a run still loads that one. An image you have just saved in ComfyUI's Mask Editor takes the place of the current one instead.
 - The list is saved with the workflow (in the node's properties), so it survives a reload.
-- The **output_mode** toggle picks what a run sends. Off (**one image per run**, the default) works as described
-  above. On (**all images as a list**), one run loads every image in the list and the `queue` line reads, for
-  example, *3 images, sent as one list*.
+- The **output_mode** toggle picks what a run sends. Off (**one image**, the default) works as described
+  above. On (**list**), one run loads every image in the list and the `queue` line reads, for
+  example, *3 images, sent as one list*. The toggle can also come from a connected node.
+  The `queue` line then says *output_mode is connected* instead of how the images are sent. When it is a plain on/off
+  node, the list behaves as described here. When the value is worked out during the run, the run still loads what it
+  says, but the list on the node moves on by one image either way.
 - In list mode `image`, `mask` and `filename` are lists with one entry per image, in list order. Each image keeps
   its own size (nothing is resized) and has its own mask and its own name (without folder or extension), and the
-  nodes after it run once per image. After the run the list is spent: it stays shown, and images added next
+  nodes after it run once per image. The node shows its progress, and **Cancel** stops it between two images.
+  After the run the line says *already sent*: the list stays, another run sends it again, and images added next
   replace it. A workflow run through the API without a list loads just the `image` file.
-- The three outputs are lists in both modes; in **one image per run** each holds one item, which downstream nodes
+- The three outputs are lists in both modes; in **one image** mode each holds one item, which downstream nodes
   treat like a plain output.
 
 ## RulZ Load Image (HEIC) - Reference
@@ -70,15 +79,17 @@ has as many outputs as `count`.
 - **Upload image N** takes several files at once. They are uploaded to ComfyUI's `input` folder and fill the
   slots in natural filename order (`img2` before `img10`), starting at slot N. `count` grows to fit.
 - Drag images onto a thumbnail to fill from that slot on. Dropping on the node anywhere else fills from slot 1.
-  Files beyond slot 16 are ignored and a message says how many. If an upload fails, an error message names the
+  While files upload the first slot counts them. Files beyond slot 16 are ignored and a message says how many. If an upload fails, an error message names the
   file and the reason. Files the loader cannot read (an `.avif`, `.svg` or `.txt`, say) are not uploaded; a message
   names them.
 - Uploaded files can be picked in the other slots' dropdowns too.
+- Only slot 1 of a new node starts with a file. The slots that `count` adds start empty, so nothing is sent that you
+  did not choose: pick or upload an image for each, or lower `count`.
 - Lowering `count` hides the slots above it and removes their outputs, which drops any links on them. The file
   chosen in a hidden slot is kept, and a hidden slot with a missing file does not stop the run. Raising `count`
   brings the slots and outputs back, but not the links.
 - A visible slot with a missing file stops the run with an error that names the slot, for example
-  *Image 3: invalid image file: x.png*. The node runs again when the file in any visible slot changes, and not
+  *Image 3: 'x.png' was not found in ComfyUI's input folder*. So does an empty one. The node runs again when the file in any visible slot changes, and not
   when a hidden slot's does.
 
 ## RulZ Image Browser
@@ -91,13 +102,17 @@ from a file manager, or points **RulZ Simple Load Image Batch** at the folder it
 ComfyUI frontend with sidebar tabs; on an older one the console says the browser is unavailable.
 
 - Type or paste a folder path and press Enter, or move around with the folder list and **Up**. On Windows,
-  **Up** from a drive root lists the drives. **Refresh** reloads the folder and keeps the selection.
+  **Up** from a drive root lists the drives. **Refresh** opens the path in the box, or reloads
+  the folder and keeps the selection. Escape in the box puts back the folder being shown.
 - The first time it opens it shows the last folder used, or else your home folder.
-- Folders and images whose names start with `.` or `$` are not listed.
+- Folders and images whose names start with `.` or `$` are not listed. On Linux, names that are not valid UTF-8 (from
+  an old disk or zip file, for example) cannot be opened from the browser; the line above the thumbnails says how
+  many were left out.
 - The folder's images are shown as thumbnails, **By name**, **Newest first**, **Oldest first**, **Largest first**
   or **Smallest first** (by file size). The pane remembers the order. HEIC / HEIF files are included when
   `pillow-heif` is installed. The **Small** / **Medium** / **Large** menu sets the thumbnail size: three, two or
   one per row. The pane remembers it. Hover over a thumbnail for its file size and date.
+  Transparent areas are shown in grey.
 - **Search names** shows only the images whose names contain every word you type, in any order and upper and
   lower case alike: `beach 2024` finds `Beach trip 2024.jpg`. Enter searches at once; Esc clears the box. The
   date menu (**Today**, **Last 7 days**, **Last 30 days**, **This year**, **Older than a year**, by the file's
@@ -138,7 +153,8 @@ ComfyUI frontend with sidebar tabs; on an older one the console says the browser
 
   "First" means first in the order shown, counting selected images the search hides where they would be. When
   the node takes fewer images than are selected, a message says how many were not sent.
-- For the targets that take images, the button sends the selected ones in the order shown and then clears the selection. Images from outside ComfyUI's input folder are copied into it. An
+- For the targets that take images, the button sends the selected ones in the order shown and then clears the selection. An image that
+  could not be sent stays selected and a message says why. Images from outside ComfyUI's input folder are copied into it. An
   image that is already in the input folder (or a subfolder of it) is used where it is, and one with the same
   name and content as a file there is not copied again. A different file with the same name is copied as
   `name (1).jpg`.
@@ -163,9 +179,9 @@ ComfyUI frontend with sidebar tabs; on an older one the console says the browser
 | Input | Description |
 |---|---|
 | `directory` | Folder to read. Empty (the default) reads ComfyUI's `input` folder. `~` and paths in quotes (Windows **Copy as path**) work. **RulZ Image Browser** can fill it in: pick this node in its **To:** menu. The image count is detected automatically. |
-| `reset` | Default off (**resume**): continue from where the last run stopped. On (**restart from first image**): start from the first image. While it is on, every run loads the first image, so turn it off again after one run. |
-| `loop` | Default on (**wrap around at end**): go back to the first image after the last one. Off (**stay on last image**): keep returning the last image. |
-| `recursive` | Default off (**this folder only**). On (**include subfolders**): also reads the images in every subfolder, in natural path order (`a/img2` before `a/img10`, and folder `a` before folder `b`). Folders whose names start with `.` or `$` are skipped. |
+| `reset` | Default off (**resume**): continue from where the last run stopped. On (**restart**): start from the first image. While it is on, every run loads the first image, so turn it off again after one run. |
+| `loop` | Default on (**wrap**): go back to the first image after the last one. Off (**stay**): keep returning the last image. |
+| `recursive` | Default **off**. On (**subfolders**): also reads the images in every subfolder, in natural path order (`a/img2` before `a/img10`, and folder `a` before folder `b`). Folders whose names start with `.` or `$` are skipped. |
 
 | Output | Description |
 |---|---|
@@ -187,10 +203,14 @@ After each run the node shows `current / total — filename`.
 - Progress is saved per directory in `ComfyUI/user/rulznodes/batch_state.json`, so queueing 5 runs and then 5
   more covers all 10 images, even across a ComfyUI restart or an update of this pack. With `recursive` on, the
   folder keeps a separate place, so switching it does not lose either one. Files added to or removed from the
-  folder are picked up on the next run. A damaged progress file is moved aside as
+  folder are picked up on the next run. The name of the last image is saved too, so you can move or delete finished
+  files between runs and it still goes on with the next one. If the progress file cannot be written, the place is
+  kept until ComfyUI restarts and the node says so. A damaged progress file is moved aside as
   `batch_state.json.corrupt-<date-time>` (with a message in the console) instead of being overwritten, and progress
   starts again from the first image.
 - A folder that doesn't exist or has no images stops the run with an error naming it.
+- An image that cannot be read stops that run with an error that names it, and the next run goes on with the next
+  image. With `reset` on, or when it is the last image and `loop` is off, remove or replace the file first.
 - `mask`, `name` and `recursive` were added in 1.21.0 after the existing outputs and inputs, so older workflows
   load with their links and settings unchanged.
 
@@ -201,7 +221,7 @@ too small, blurry, or near-copies of another image, and gives the good ones and 
 report. It deletes and changes nothing.
 
 Put it between a loader and a captioning node. To compare images with each other, they have to arrive together, so use
-**RulZ Load Image Batch (HEIC)** with **output_mode** on (**all images as a list**):
+**RulZ Load Image Batch (HEIC)** with **output_mode** on (**list**):
 
 `RulZ Load Image Batch (HEIC) -> RulZ Dataset Check -> a Vision node -> RulZ Save Image`
 
@@ -210,7 +230,7 @@ Put it between a loader and a captioning node. To compare images with each other
 | `images` | The images to check. They can differ in size. |
 | `min_side` | Reject an image whose shorter side has fewer pixels than this. Default `512`. `0` turns the check off. |
 | `min_sharpness` | Reject an image whose sharpness score is below this. Default `40`. Higher is stricter, `0` turns the check off. |
-| `duplicates` | Default on (**reject duplicates**): of several images that look the same, keep the best one. |
+| `duplicates` | Default on (**reject**): of several images that look the same, keep the best one. |
 | `duplicate_distance` | How much two images may differ and still count as the same. Default `10`, from 0 to 32. Lower is stricter: `0` finds only near-identical copies. |
 | `filename` | Optional. The loader's `filename` output. The names are used in the report and passed on. |
 
@@ -227,6 +247,9 @@ Put it between a loader and a captioning node. To compare images with each other
   still counts as sharp. It looks at the sharpest parts of the image, so a sharp subject on a blurred background passes.
   Very smooth, dark or low-contrast images, such as fog, a plain sky or a night photo, can score low even when they
   are in focus, so read the report before you throw rejected images away.
+- The score cannot tell detail of the picture from other sharp edges. Black bars or a border, a watermark, a date stamp
+  and other text, and film grain or noise all count as sharp, so a blurry image that has them can pass. Crop borders
+  and check such sets by eye. For a noisy set, raise `min_sharpness`.
 - **Duplicates:** resized, re-saved and slightly brighter or darker copies are found, and so are burst shots with a
   little camera shake (up to about 2% of the width). Images with the same background but a different subject are
   kept, and so are images where the subject clearly moved (by 10% of the width or more) and cropped, rotated or
@@ -238,24 +261,27 @@ Put it between a loader and a captioning node. To compare images with each other
   per run, only the size and sharpness checks do anything.
 - When nothing is rejected, the nodes after the `rejected` outputs are skipped, and the same goes for the kept outputs
   when everything is rejected.
-- A batch is checked image by image, and its names become `name_01`, `name_02` and so on.
+- A batch is checked image by image. With one name for the batch, the names become `name_01`, `name_02` and so on.
+  With as many names as there are images in all the batches together, each image keeps its own.
 
 ## RulZ Save Image
 
 `RulZSaveImage`: saves images under a name you choose instead of ComfyUI's running counter, as PNG, JPEG or
-WebP, and can write a caption file next to each image. Connect a loader's `filename` (or `name`) output to keep
-the original names, and a vision node's text to `caption` to build a training dataset in one queue.
+WebP, and can write a caption file next to each image. Connect a loader's `filename` output to keep
+the original names, and a vision node's text to `caption` to build a training dataset in one queue. With **RulZ Simple
+Load Image Batch**, connect its `name` output instead: its `filename` includes the extension (and, with `recursive` on, the
+subfolder), so the files would be called `IMG_0042.jpg.png`.
 
 | Input | Description |
 |---|---|
 | `images` | The images to save. |
-| `filename` | The name without extension. Default `ComfyUI`. Characters Windows does not allow in names become `_`. |
+| `filename` | The name without extension: a loader's `filename` output, or `name` on **RulZ Simple Load Image Batch**. Default `ComfyUI`. Characters Windows does not allow in names become `_`. |
 | `suffix` | Added after the name, e.g. `_edit` gives `IMG_0042_edit.png`. |
 | `subfolder` | A folder inside ComfyUI's `output` folder, e.g. `dataset/v1`. Created when missing. A path that leads outside `output` (`..`, a drive or an absolute path) stops the run with an error. |
 | `format` | `png` (default), `jpeg` or `webp`. |
-| `quality` | JPEG and WebP quality, 1 to 100, default `95`. WebP at `100` is lossless. PNG ignores it. |
+| `quality` | JPEG and WebP quality, 1 to 100, default `95`. WebP at `100` is lossless, including the colours under transparent areas. PNG ignores it. |
 | `embed_workflow` | Default on: the workflow is stored in the file, as ComfyUI's **Save Image** does, so dropping a PNG on ComfyUI loads it again. It includes any API key typed into a node, so turn it off for files you share. ComfyUI's `--disable-metadata` flag turns it off too. |
-| `on_exists` | `add number` (default): an existing file is kept and the new one is saved as `name (1).png`, `name (2).png`, and so on. `overwrite`: the file (and its caption) is replaced; when a caption is written, an old caption of the same name with the other extension is deleted. |
+| `on_exists` | `add number` (default): an existing file is kept and the new one is saved as `name (1).png`, `name (2).png`, and so on. `overwrite`: the file (and its caption) is replaced, except when it was saved earlier in the same run; when a caption is written, an old caption of the same name with the other extension is deleted. |
 | `caption` (optional) | Text written to a file with the image's name, e.g. `IMG_0042.txt`, in UTF-8. |
 | `caption_prefix` (optional) | Put before the caption, e.g. a trigger word. `ohwx` and `a red fox` give `ohwx, a red fox`; a prefix that ends in a space or punctuation is used as it is. With no caption, the prefix alone is the caption. |
 | `caption_extension` (optional) | `.txt` (default) or `.caption`. |
@@ -263,10 +289,20 @@ the original names, and a vision node's text to `caption` to build a training da
 **Output:** `paths`, the saved files relative to the output folder, one per line. The node shows the saved
 images like **Save Image** does.
 
-- A batch is saved as `name_01`, `name_02`, ... Each image gets the same caption.
-- With lists (for example **RulZ Load Image Batch (HEIC)** in **all images as a list** mode), the node runs once
-  per image, so each one keeps its own name and gets its own caption.
+- A batch is saved as `name_01`, `name_02`, ... One caption goes to every image of the batch.
+- When a batch comes with a list of as many captions as it has images, for example from a Vision node set to
+  **one answer per image**, each image gets its own caption. The same goes for a list of file names, and for a list
+  of images with an animated file in it: all the frames together are counted. With any other number of captions or
+  names, or with the same batch twice in a row in a list, the whole batch is saved once for each of them.
+- With lists (for example **RulZ Load Image Batch (HEIC)** in **list** mode), each image is saved on
+  its own, so it keeps its own name and gets its own caption.
 - With `add number`, a name counts as taken when the image or, with a caption, its caption file exists.
+- With `overwrite`, images of one run that have the same name (`cats/1.png` and `dogs/1.png`, or one typed name for a
+  list) are numbered too: `1.png`, `1 (1).png`. The next run replaces these same files, and a `1 (1).png` that was already
+  in the folder is replaced as well. This works within one run of the node. **RulZ Simple Load Image Batch** loads one image per run, so use `add number` when its folder has the same name
+  twice, for example with `recursive` on.
+- If a save fails (a full disk, or an image that is too large for the format), the file and the caption that were there
+  before stay as they were. WebP holds at most 16383 pixels per side and JPEG 65500; the error says so.
 - RGBA images keep their alpha in PNG and WebP; JPEG has no alpha and drops it.
 - JPEG and WebP store the workflow in EXIF, the way ComfyUI's own WebP saver does. A JPEG's EXIF block holds at
   most 64 KB, so a very large workflow is left out of a JPEG and the console says so. Loading the workflow by

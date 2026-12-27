@@ -69,7 +69,8 @@ async def heic_view_middleware(request, handler):
                         data = await loop.run_in_executor(None, _convert, path)
                         return web.Response(body=data, content_type="image/jpeg")
             except Exception as e:
-                print(f"[ImageLoadFilenameHEIC] preview conversion failed: {e}")
+                # !a: a file name in the message may hold characters the console cannot print
+                print(f"[ImageLoadFilenameHEIC] preview conversion failed: {e!a}")
     return await handler(request)
 
 

@@ -343,7 +343,10 @@ def test_pane_refresh_keeps_subfolder_picks_and_drops_missing_files():
         pytest.skip("needs Node.js to run the frontend helper")
     opener = "async " + _frontend_function("open", "\n}\n") + "}"
     script = f"""
-const el = () => ({{replaceChildren() {{}}}});
+const el = () => ({{contains: () => false}});
+const dirList = el(), list = el(), document = {{activeElement: null}}, placeFocus = () => {{}};
+const ask = (url) => api.fetchApi(url);
+let unreadable = 0;
 const pathInput = {{value: ""}}, upButton = {{}};
 const ROUTE = "", STORE_DIR = "";
 let dir = "D:/A", parent = null, images = [], listing = [], busy = false, opening = false, requestId = 0;
@@ -379,3 +382,28 @@ const selected = new Map([["D:/A/kept.png", img("kept.png")], ["D:/A/gone.png", 
     assert out["searched"] == ["D:/A"]  # with Subfolders on, opening a folder searches it
     assert out["afterNewFolder"] == []
     assert out["searches"] == ["D:/A", "D:/B"]
+
+
+@pytest.mark.skipif(os.name == "nt", reason="needs names that are not valid UTF-8")
+def test_search_leaves_out_names_that_are_not_utf8(ib, tmp_path):
+    """The pane cannot send such a name back (encodeURIComponent throws on it), so it is counted, not listed."""
+    root = os.fsencode(str(tmp_path))
+    try:
+        os.mkdir(root + b"/caf\xe9")
+    except OSError:
+        pytest.skip("this file system refuses such names")
+    for name in (b"/ok.png", b"/bad\xe9.png", b"/caf\xe9/in.png"):
+        with open(root + name, "wb") as f:
+            f.write(b"x")
+    out = ib._search(str(tmp_path))
+    assert [i["rel"] for i in out["images"]] == ["ok.png"]
+    assert out["unreadable"] == 2
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows folder names cannot end in a space")
+def test_search_route_opens_a_folder_whose_name_ends_in_a_space(ib, tmp_path):
+    folder = tmp_path / "trip "
+    folder.mkdir()
+    (folder / "a.png").write_bytes(b"x")
+    status, data = _search_route(ib, path=str(folder))
+    assert status == 200 and [i["name"] for i in data["images"]] == ["a.png"]

@@ -32,6 +32,9 @@ app.registerExtension({
       for (const [name, control] of PAIRS) {
         const w = this.widgets?.find((w) => w.name === control);
         if (!w) continue;
+        // Only the browser uses the switch. Sent as it is, changing it would make ComfyUI sample a finished
+        // image again, so the prompt always says "fixed". The saved workflow keeps the real setting.
+        w.serializeValue = () => "fixed";
         // ComfyUI calls this once per queued run, after the run's values were sent.
         const afterQueued = w.afterQueued;
         w.afterQueued = (...args) => {
@@ -55,6 +58,8 @@ app.registerExtension({
         // Display only, as on RulZ Simple Load Image Batch.
         w = this.addWidget("text", "last run", "", () => {}, { serialize: false, read_only: true });
         w.onClick = () => {};
+        // Nodes 2.0 drops the "last run" label when a long sampler name leaves no room for it.
+        if (globalThis.LiteGraph?.vueNodesMode && this.size[0] < 340) this.setSize([340, this.size[1]]);
       }
       w.value = text;
       const size = this.computeSize();

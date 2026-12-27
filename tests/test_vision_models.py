@@ -29,7 +29,7 @@ def test_claude_model_list_with_only_the_default_model(monkeypatch):
 
     monkeypatch.setitem(sys.modules, "anthropic", types.SimpleNamespace(Anthropic=_Client))
     monkeypatch.setattr(mod, "_resolve_key", lambda widget_key="": "sk-test-not-a-real-key")
-    monkeypatch.setattr(mod, "_MODEL_CACHE", None)
+    monkeypatch.setattr(mod, "_MODELS", mod.llm_common.ModelList(mod._fetch_models))
     assert mod.get_models() == [mod.DEFAULT_MODEL]
 
 
@@ -47,6 +47,7 @@ def test_openrouter_retry_does_not_block_input_types(monkeypatch):
         release.wait(10)
         raise OSError("offline")
 
+    _drain(mod, 25)  # the fetch the module starts when it is imported
     monkeypatch.setattr(mod.requests, "get", fetch)
     monkeypatch.setattr(mod, "_DROPDOWN", None)
     monkeypatch.setattr(mod, "_INFLIGHT", None)
@@ -74,8 +75,9 @@ def test_openrouter_input_types_waits_once_during_a_slow_first_fetch(monkeypatch
         release.wait(10)  # a fetch that takes longer than the wait
         raise OSError("offline")
 
+    _drain(mod, 25)  # the fetch the module starts when it is imported
     monkeypatch.setattr(mod.requests, "get", slow_fetch)
-    monkeypatch.setattr(mod, "LIST_WAIT", 0.3)
+    monkeypatch.setattr(mod, "LIST_NODES_WAIT", 0.3)
     monkeypatch.setattr(mod, "_DROPDOWN", None)
     monkeypatch.setattr(mod, "_INFLIGHT", None)
     monkeypatch.setattr(mod, "_NEXT_TRY", 0.0)

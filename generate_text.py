@@ -19,8 +19,8 @@ spent reading the model's weights from VRAM whatever the number of rows. So:
 
 The decode loop itself stays ComfyUI's (`BaseGenerate.generate`). For the length of one run this module
 replaces two methods on the model instance: `generate` (to merge the rows) and `sample_token` (to sample
-and track each row), plus the model's `forward` for the prompt pass of a padded batch. They are put back
-afterwards. A model that decodes some other way runs one row at a time, exactly as ComfyUI would: Qwen
+and track each row), plus the model's `forward` for the prompt pass of a padded batch and `preprocess_embed`,
+so a picture that several rows share is encoded once. They are put back afterwards. A model that decodes some other way runs one row at a time, exactly as ComfyUI would: Qwen
 3.5, which has its own decoder, and Gemma 4, whose decoder takes inputs that cannot be stacked.
 """
 import contextlib
@@ -72,8 +72,9 @@ class _Ragged(_Unbatchable):
 def _fresh(tokens):
     """A copy of a tokenize result whose media items a model may consume (Gemma 4 pops their data).
 
-    Only the item dicts are copied: the image tensors inside stay the same objects, so a vision
-    encoder cache keyed on them still finds a variation's image.
+    Only the item dicts are copied: the image tensors inside stay the same objects, so _EncodeOnce
+    still finds a variation's image. What is not a list of token rows (SenseNova keeps the prompt and its
+    pictures beside the rows, YuE2 plain settings) is handed on as it is.
     """
     def item(value):
         return dict(value) if isinstance(value, dict) else value
@@ -82,8 +83,64 @@ def _fresh(tokens):
         return [tuple(item(v) for v in t) if isinstance(t, tuple) else item(t) for t in r]
 
     if isinstance(tokens, dict):
-        return {key: [row(r) for r in rows] for key, rows in tokens.items()}
+        return {key: [row(r) for r in rows] if isinstance(rows, list) and all(isinstance(r, list) for r in rows) else rows
+                for key, rows in tokens.items()}
     return [row(r) for r in tokens]
+
+
+def _media_in(tokens):
+    """The media items of a tokenize result: pictures, videos and sounds, as dicts with a type and data.
+
+    SenseNova lists its pictures beside the token rows. A bare tensor inside a row is a text embedding
+    named in the prompt, not a picture.
+    """
+    found = []
+    for rows in tokens.values() if isinstance(tokens, dict) else [tokens]:
+        for row in rows if isinstance(rows, list) else ():
+            if torch.is_tensor(row):
+                found.append({"type": "image", "data": row})
+            elif isinstance(row, list):
+                values = (item[0] if isinstance(item, tuple) else item for item in row)
+                found += [value for value in values if isinstance(value, dict)]
+    return found
+
+
+class _EncodeOnce:
+    """Stands in for a model's `preprocess_embed` during a run, so a picture (or video, or sound) that several
+    rows hold is encoded once and not once per row. The rows get the model's own encoding, so the text they
+    write stays the same.
+
+    Items are told apart by the memory their tensors sit in, which the run's tokens keep alive.
+    """
+
+    def __init__(self, encode, tokens):
+        self.encode = encode
+        self.held = [{self._key(item) for item in _media_in(t)} for t in tokens]
+        self.made = {}
+
+    @staticmethod
+    def _key(item):
+        return tuple((name, (v.data_ptr(), v.device, v.dtype, v.shape, v.stride()) if torch.is_tensor(v) else id(v))
+                     for name, v in item.items())
+
+    def __call__(self, embed, *args, **kwargs):
+        key = self._key(embed)
+        if key in self.made:
+            encoded, after = self.made[key]
+            # leave the item as the model left the first one (Gemma 4 takes the data out)
+            embed.clear()
+            embed.update(after)
+            return encoded
+        encoded = self.encode(embed, *args, **kwargs)
+        if sum(key in held for held in self.held) > 1:
+            self.made[key] = (encoded, dict(embed))
+        return encoded
+
+    def keep(self, rows):
+        """Drop the encodings that none of `rows`, the ones still to be written, holds: they take VRAM."""
+        if self.made:
+            needed = set().union(*(self.held[i] for i in rows))
+            self.made = {key: value for key, value in self.made.items() if key in needed}
 
 
 @contextlib.contextmanager
@@ -262,16 +319,16 @@ def _prepare_fast(clip):
         # the model already decodes on its fixed cache (Qwen3-VL does, graphs included): leave it be
         return clip, {}, ""
     if not _flash_decode(model, device):
-        return clip, {}, "plain decode: the fixed-cache kernel does not run this model on this device"
+        return clip, {}, "plain decode (slower, same quality): the fixed-cache kernel does not run this model on this device"
     reason = _graph_refusal(clip, model, device)
     if reason:
-        return clip, {"fixed_kv": True, "graph_dynamic_vbar_blocks": False, "prefetch_dynamic_vbars": False}, f"fixed-cache decode without graphs: {reason}"
+        return clip, {"fixed_kv": True, "graph_dynamic_vbar_blocks": False, "prefetch_dynamic_vbars": False}, f"fixed-cache decode without graphs (a bit slower, same quality): {reason}"
     flags = {flag: True for flag in FLAGS}
     if _layout(model) != "scattered":
         return clip, flags, ""
     copy = _fast_copy(clip)
     if copy is None:
-        return clip, {}, ("plain decode: this CLIP was first loaded without the graph decode, and its loader cannot build "
+        return clip, {}, ("plain decode (slower, same quality): this CLIP was first loaded without the graph decode, and its loader cannot build "
                           "a second copy. Reload it and run RulZ Generate Text before anything else uses it")
     return copy, flags, "a second copy of the model, laid out for the graph decode, writes the text (this CLIP was first loaded for encoding)"
 
@@ -511,7 +568,7 @@ class _Group:
             embeds, args, kwargs, attention_mask, initial = _merge(rows)
             stop_tokens = kwargs.get("stop_tokens")
             if stop_tokens is None:
-                stop_tokens = model.config.stop_tokens
+                stop_tokens = getattr(model.config, "stop_tokens", None)
             if stop_tokens is None or len(stop_tokens) == 0:
                 raise ValueError(f"{type(model.config).__name__} names no token that ends an answer, so ComfyUI cannot "
                                  "write text with it. Load a text encoder that writes, such as qwen3vl_4b with type krea2.")
@@ -545,9 +602,6 @@ class _Group:
                     # set before the model loads, so each block is registered as a graph unit
                     stack.enter_context(_shadow(model, name, value))
                 stack.enter_context(_shadow(transformer, "generate", generate))
-                if hasattr(type(transformer), "vision_cache"):
-                    # Qwen3-VL encodes an image once for all the variations of it in this batch
-                    stack.enter_context(_shadow(transformer, "vision_cache", {}))
                 ids = clip.generate(self.tokens[0], **call)
                 if device.type == "cuda":
                     torch.cuda.synchronize(device)
@@ -580,6 +634,16 @@ def _release_graphs():
         comfy_aimdo.model_vbar.vbars_reset_watermark_limits()
     except Exception as e:
         logger.warning("RulZ Generate Text could not release the decode graphs: %s", e)
+
+
+def _is_oom(error):
+    """Whether an exception says the GPU is out of memory.
+
+    A newer PyTorch can raise that as torch.AcceleratorError too, which ComfyUI's own is_oom knows. An older
+    ComfyUI has only the exception class.
+    """
+    known = getattr(comfy.model_management, "is_oom", None)
+    return known(error) if known is not None else isinstance(error, comfy.model_management.OOM_EXCEPTION)
 
 
 def _generate_one(clip, tokens, seed, options, flags):
@@ -663,6 +727,15 @@ def generate_rows(clip, tokens, seeds, options, batch_size=8):
     if not refusal:
         clip, flags, fast_note = _prepare_fast(clip)
         transformer, model = _decoder_of(clip)
+    encode = getattr(transformer, "preprocess_embed", None)
+    encoded = _EncodeOnce(encode, tokens)
+    with _shadow(transformer, "preprocess_embed", encoded) if encode is not None else contextlib.nullcontext():
+        return _write_rows(clip, tokens, seeds, options, batch_size, refusal, flags, fast_note, encoded)
+
+
+def _write_rows(clip, tokens, seeds, options, batch_size, refusal, flags, fast_note, encoded):
+    """The part of generate_rows that writes, once the model is prepared: batch by batch, or a row at a time."""
+    _, model = _decoder_of(clip)
     results = [None] * len(tokens)
     report = {"rows": len(tokens), "batches": 0, "largest": 0, "tokens": 0, "prompt_seconds": 0.0, "decode_seconds": 0.0,
               "steps": 0, "seconds": 0.0, "notes": []}
@@ -678,6 +751,7 @@ def generate_rows(clip, tokens, seeds, options, batch_size=8):
         for i, (t, seed) in enumerate(zip(tokens, seeds)):
             results[i] = clip.generate(_fresh(t), seed=seed, **options)
             report["tokens"] += len(results[i])
+            encoded.keep(range(i + 1, len(tokens)))
             comfy.model_management.throw_exception_if_processing_interrupted()
         report["batches"] = len(tokens)
         report["largest"] = 1 if tokens else 0
@@ -717,8 +791,8 @@ def generate_rows(clip, tokens, seeds, options, batch_size=8):
                     note(f"one row at a time: {e}")
                     pending = [[i] for i in rows] + pending
                 continue
-        except comfy.model_management.OOM_EXCEPTION:
-            if len(rows) == 1:
+        except Exception as e:
+            if len(rows) == 1 or not _is_oom(e):
                 raise
             out_of_memory = True
         if out_of_memory:
@@ -726,6 +800,7 @@ def generate_rows(clip, tokens, seeds, options, batch_size=8):
             # Outside the except block: there the exception's traceback still holds the attempt's frames, and
             # with them its tensors, so the cache could not give their memory back.
             del group
+            encoded.keep(())
             comfy.model_management.soft_empty_cache()
             half = (len(rows) + 1) // 2
             note(f"out of VRAM at {len(rows)} rows, batches of {half} from there")
@@ -741,6 +816,7 @@ def generate_rows(clip, tokens, seeds, options, batch_size=8):
             report["prompt_seconds"] += group.rows.first_token_time - group.times.get("decoder", group.times["start"])
             report["decode_seconds"] += group.times["end"] - group.rows.first_token_time
             report["steps"] += max(0, group.rows.step - 1)
+        encoded.keep(i for left in pending for i in left)
         comfy.model_management.throw_exception_if_processing_interrupted()
     report["seconds"] = time.perf_counter() - started
     return results, report
@@ -784,6 +860,37 @@ def _status(report, variations_note=""):
     return "  |  ".join(parts + notes)
 
 
+def _tokenize(clip, text, picture, extra):
+    """Tokenize one prompt with its media.
+
+    Returns:
+        (tokens, unused): `unused` names what was wired in but is not in the tokens, or "" when all of it is.
+    """
+    def frames(tokens):
+        return sum(m["data"].shape[0] if torch.is_tensor(m.get("data")) else 1
+                   for m in _media_in(tokens) if m.get("type") == "image")
+
+    wired = 0 if picture is None else picture.shape[0]
+    tokens = clip.tokenize(text, image=picture, **extra)
+    if wired and not frames(tokens):
+        # some tokenizers (Fibo 2, MiniMax H3, Qwen Image) read only `images`, a list of single pictures
+        again = clip.tokenize(text, image=None, images=[picture[j:j + 1] for j in range(wired)], **extra)
+        if frames(again):
+            tokens = again
+
+    pictures = frames(tokens)
+    kinds = {m.get("type") for m in _media_in(tokens)}
+    unused = []
+    if pictures < wired:
+        unused.append(f"{wired - pictures} of {wired} images" if pictures else "image")
+    # Gemma 4 takes a video's frames as pictures
+    if extra.get("video") is not None and "video" not in kinds and pictures <= wired:
+        unused.append("video")
+    if extra.get("audio") is not None and "audio" not in kinds:
+        unused.append("audio")
+    return tokens, " and ".join(unused)
+
+
 def _at(values, index, default=None):
     """Item `index` of a list input, repeating the last item as ComfyUI does for shorter lists."""
     if not values:
@@ -813,18 +920,21 @@ class RulZGenerateText:
                 "min_p": ("FLOAT", {"default": 0.05, "min": 0.0, "max": 1.0, "step": 0.01,
                                     "tooltip": "Drop any token less likely than this fraction of the likeliest one. 0 turns it off."}),
                 "repetition_penalty": ("FLOAT", {"default": 1.05, "min": 0.0, "max": 5.0, "step": 0.01,
-                                                 "tooltip": "Above 1.0 makes a token already used less likely again. 1.0 turns it off."}),
+                                                 "tooltip": "Above 1.0 makes a token already used less likely again. 1.0 turns it off. Must be above 0."}),
                 "presence_penalty": ("FLOAT", {"default": 0.0, "min": 0.0, "max": 5.0, "step": 0.01,
                                                "tooltip": "Subtracted from every token already used. 0 turns it off."}),
                 "seed": ("INT", {"default": 0, "min": 0, "max": MAX_SEED, "control_after_generate": True,
-                                 "tooltip": "The same seed, settings and batch write the same text. Variation n of a prompt uses seed + n."}),
+                                 "tooltip": "The same seed, settings and batch write the same text. Variation n of a prompt uses seed + n, "
+                                            "from n = 0. To write one variation again, set that seed and variations 2, and take the first "
+                                            "answer: a run of a single answer draws as core Generate Text does, which on most models gives "
+                                            "another text."}),
                 "variations": ("INT", {"default": 1, "min": 1, "max": 64,
                                        "tooltip": "How many answers to write for each prompt, all at once. Needs sampling on."}),
                 "batch_size": ("INT", {"default": 8, "min": 1, "max": 64,
                                        "tooltip": "The most answers written at once. More is faster in total until VRAM runs out; a batch that does not fit is halved and retried."}),
             },
             "optional": {
-                "image": ("IMAGE", {"tooltip": "A picture to ask about, for a model that reads images."}),
+                "image": ("IMAGE", {"tooltip": "A picture to ask about, for a model that reads images. The status line says so when the model did not take it."}),
                 "image_mode": (IMAGE_MODES, {"default": IMAGE_MODES[0],
                                              "tooltip": "What an image batch means: every image in one prompt, or the prompt asked once per image."}),
                 "video": ("IMAGE", {"tooltip": "Video frames as an image batch, read as 24 fps."}),
@@ -841,6 +951,10 @@ class RulZGenerateText:
 
     RETURN_TYPES = ("STRING", "STRING")
     RETURN_NAMES = ("generated_text", "thinking")
+    OUTPUT_TOOLTIPS = (
+        "The answers, one per request. Nodes connected here run once per answer.",
+        "The thinking the model showed, one per answer. Empty when it showed none.",
+    )
     OUTPUT_IS_LIST = (True, True)
     INPUT_IS_LIST = True
     OUTPUT_NODE = True
@@ -886,9 +1000,11 @@ class RulZGenerateText:
             else:
                 jobs.append((text, picture, extra, first_seed))
 
-        tokens, seeds, owners = [], [], []
+        tokens, seeds, owners, left_out = [], [], [], []
         for index, (text, picture, extra, first_seed) in enumerate(jobs):
-            row = clip.tokenize(text, image=picture, **extra)
+            row, unused = _tokenize(clip, text, picture, extra)
+            if unused and unused not in left_out:
+                left_out.append(unused)
             for n in range(count):
                 tokens.append(row)
                 seeds.append((first_seed + n) & MAX_SEED)
@@ -911,6 +1027,7 @@ class RulZGenerateText:
             answers.append(answer)
             thoughts.append(thought)
 
+        report["notes"] += [f"{unused} not used: this CLIP's prompt has no place for it" for unused in left_out]
         status = _status(report, variations_note)
         logger.info("RulZ Generate Text: %s", status)
         return {"ui": {"text": [status], "generated": answers}, "result": (answers, thoughts)}

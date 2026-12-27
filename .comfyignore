@@ -1,0 +1,8 @@
+# Left out of the package that the Comfy Registry and ComfyUI-Manager install: nothing here is used by the nodes.
+# The README loads its pictures from GitHub.
+.audit/
+.claude/
+.github/
+assets/
+tests/
+wiki/

@@ -88,7 +88,7 @@ def test_resized_edit_lands_in_the_box():
     bigger = torch.full((1, cropped.shape[1] * 2, cropped.shape[2] * 3, 3), 0.25)
     out, _ = _stitch(image, bigger, box, blend="whole crop", feather_px=0)
     region = out[:, box["y0"]:box["y1"], box["x0"]:box["x1"]]
-    assert torch.allclose(region, torch.full_like(region, 0.25), atol=1e-5)
+    assert torch.allclose(region, torch.full_like(region, 0.25), atol=1 / 255)  # lanczos works in 8 bits
 
 
 def test_feather_stays_inside_the_box_and_fades_to_zero_at_inner_sides():

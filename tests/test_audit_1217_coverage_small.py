@@ -250,7 +250,9 @@ def test_model_clip_vae_load_passes_only_the_settings_it_was_given(lmcv):
 # ---------------------------------------------------------------- load_image_reference
 
 @pytest.fixture
-def ref():
+def ref(monkeypatch):
+    progress = types.SimpleNamespace(update=lambda n: None)
+    monkeypatch.setattr(sys.modules["comfy.utils"], "ProgressBar", lambda total: progress, raising=False)
     return load("load_image_reference")
 
 
@@ -284,7 +286,7 @@ def test_reference_validate_checks_every_visible_slot(ref, dirs):
     assert "Image 2: no image file selected" in v(count=2, image_1="a.png")
     assert "Image 2: no image file selected" in v(count=2, image_1="a.png", image_2="")
     assert v(count=1, image_1=None) is True  # a linked slot: checked when it loads
-    assert "Image 2: invalid image file: nope.png" in v(count=2, image_1="a.png", image_2="nope.png")
+    assert "Image 2: 'nope.png' was not found" in v(count=2, image_1="a.png", image_2="nope.png")
 
 
 def test_reference_validate_ignores_hidden_slots(ref, dirs):

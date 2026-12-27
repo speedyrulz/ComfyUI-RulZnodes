@@ -32,6 +32,7 @@ Click a node for its full reference. Pages: [[Image-Loading]], [[Image-Editing]]
 | [**RulZ Random Prompt Selector**](Text-and-Prompts#rulz-random-prompt-selector) | A line from a text file of prompts, at random or in order, with `{a\|b}` and `__file__` wildcards. |
 | [**RulZ Generate Text**](Text-and-Prompts#rulz-generate-text) | Writes several answers in one pass; eight take about as long as one. |
 | [**RulZ Claude Vision**](Text-and-Prompts#rulz-claude-vision) | Asks Claude about images through the Anthropic API (paid). |
+| [**RulZ Grok Vision**](Text-and-Prompts#rulz-grok-vision) | Asks Grok about images through the xAI API (paid). |
 | [**RulZ OpenRouter Vision**](Text-and-Prompts#rulz-openrouter-vision) | Asks any OpenRouter model about images (paid, except `:free` models). |
 | [**RulZ LLM Suite Vision**](Text-and-Prompts#rulz-llm-suite-vision) | Asks the model already loaded in RulZ LLM Suite about images (free, local). |
 

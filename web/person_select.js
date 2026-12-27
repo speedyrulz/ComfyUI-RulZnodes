@@ -10,12 +10,15 @@ import { api } from "../../scripts/api.js";
 const NODE_NAME = "RulZPersonSelect";
 const ROUTE = "/rulz/person_select/detect";
 const DETECT_WIDGETS = ["sam3_model", "prompt", "max_detections", "threshold", "device"];
-const MIN_HEIGHT = 220;
-const MAX_AUTO_HEIGHT = 560;
-const TOOLBAR_HEIGHT = 30;
+const MIN_HEIGHT = 256;
+const MAX_AUTO_HEIGHT = 596;
+const TOOLBAR_HEIGHT = 66; // the buttons, and two lines of status text under them
 // While a workflow keeps the main GPU busy, ask again this often in case the
 // "queue empty" status event arrives before the busy reply does.
 const BUSY_RETRY_MS = 4000;
+// The file types the node lists.
+const IMAGE_RE = /\.(png|jpe?g|webp|bmp|gif|tiff?|jfif|heic|heif)$/i;
+const CANNOT_DISPLAY = "Could not display this image. To click on it, use a PNG or JPEG copy.";
 
 const COLOR_SELECTED = [40, 230, 120, 120];
 const COLOR_HOVER = [255, 215, 60, 110];
@@ -38,15 +41,45 @@ function hideWidget(widget) {
   widget.computeSize = () => [0, -4];
 }
 
-function viewUrl(name) {
+function viewRoute(name) {
   const slash = name.lastIndexOf("/");
   const params = new URLSearchParams({
     filename: slash < 0 ? name : name.slice(slash + 1),
     subfolder: slash < 0 ? "" : name.slice(0, slash),
     type: "input",
   });
-  return api.apiURL(`/view?${params}`);
+  return `/view?${params}`;
 }
+
+// The picture's URL, with the file's version as the server reports it. A file replaced under
+// the same name gets a new URL; an unchanged one still comes from the browser's cache.
+async function viewUrl(name) {
+  const route = viewRoute(name);
+  let version = null;
+  try {
+    const resp = await api.fetchApi(route, {
+      method: "HEAD",
+      cache: "no-store",
+      signal: AbortSignal.timeout?.(5000),
+    });
+    if (resp.ok) version = resp.headers.get("ETag") ?? resp.headers.get("Last-Modified");
+  } catch {
+    // no answer (in time): the picture's own request will show what is wrong
+  }
+  return api.apiURL(version ? `${route}&v=${encodeURIComponent(version)}` : route);
+}
+
+// ComfyUI records the workflow for undo on mouse up. A click changes the selection after that
+// (and an upload ends later still), so record it again, as ComfyUI's own widgets do.
+function recordForUndo() {
+  const tracker = app.extensionManager?.workflow?.activeWorkflow?.changeTracker;
+  if (tracker?.captureCanvasState) tracker.captureCanvasState();
+  else tracker?.checkState?.(); // older frontends
+}
+
+// Nodes that still look up their picture's URL. The browser opens only about six connections to
+// ComfyUI and a preview can hold one for a minute, so previews wait until the pictures have been asked for.
+const lookingUp = new Set();
 
 async function uploadFile(file) {
   const body = new FormData();
@@ -91,8 +124,12 @@ function addStyles() {
   if (document.getElementById("rulz-ps-style")) return;
   const style = document.createElement("style");
   style.id = "rulz-ps-style";
+  // A lighter tint of the RulZ red on the buttons: the red itself is under 3:1 on a dark node. On the picture the red
+  // has a white line beside it, so it shows on every picture.
   style.textContent =
-    ".rulz-ps-btn:focus-visible { outline: 2px solid var(--p-primary-color, #4a90e2); outline-offset: 2px; }";
+    ".rulz-ps-btn:focus-visible { outline: 2px solid #f8434e; outline-offset: 2px; }" +
+    ".rulz-ps-overlay:focus { outline: none; }" +
+    ".rulz-ps-overlay:focus-visible { outline: 2px solid #ed000d; outline-offset: -2px; box-shadow: inset 0 0 0 4px #fff; }";
   document.head.append(style);
 }
 
@@ -107,19 +144,26 @@ function setup(node) {
   // for the current points.
   const state = {
     map: null,
+    count: 0, // matches the server found, those at clicked points included
+    detected: 0, // the first of them, found without a click: "each detected" takes only these
     selected: new Set(),
     pointLabels: [],
     hover: 0,
     seq: 0,
     client: clientId(),
+    request: null, // AbortController of the newest preview request
     waiting: false,
     autoHeight: MIN_HEIGHT,
+    fitHeight: true, // set the node's height to suit the next picture
+    pictureSeq: 0,
+    pictureUrl: null, // null: a new picture's URL is being looked up
+    pictureFailed: false,
   };
 
   const root = document.createElement("div");
   root.style.cssText = "display:flex;flex-direction:column;width:100%;height:100%;min-height:0;gap:4px;";
   const bar = document.createElement("div");
-  bar.style.cssText = `display:flex;align-items:center;gap:6px;height:${TOOLBAR_HEIGHT - 4}px;flex:none;font:12px sans-serif;`;
+  bar.style.cssText = `display:flex;flex-wrap:wrap;align-content:flex-start;align-items:center;gap:4px 6px;height:${TOOLBAR_HEIGHT - 4}px;flex:none;overflow:hidden;font:12px sans-serif;`;
   const uploadBtn = document.createElement("button");
   uploadBtn.textContent = "Upload image";
   uploadBtn.title = "Upload an image to this node";
@@ -133,7 +177,7 @@ function setup(node) {
       "border:1px solid var(--border-color, #444);background:var(--comfy-input-bg, #222);color:var(--input-text, #ddd);";
   }
   const status = document.createElement("span");
-  status.style.cssText = "flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;opacity:0.85;";
+  status.style.cssText = "flex:1 1 100%;min-width:0;height:32px;line-height:16px;overflow:hidden;overflow-wrap:anywhere;opacity:0.85;";
   // Screen readers announce each new status ("Found 3 people", errors) without a focus move.
   status.setAttribute("role", "status");
   status.setAttribute("aria-live", "polite");
@@ -148,6 +192,13 @@ function setup(node) {
   img.style.cssText = "display:block;width:100%;height:100%;user-select:none;";
   const overlay = document.createElement("canvas");
   overlay.style.cssText = "position:absolute;inset:0;width:100%;height:100%;cursor:crosshair;";
+  overlay.className = "rulz-ps-overlay";
+  overlay.tabIndex = 0;
+  overlay.setAttribute("role", "group");
+  overlay.setAttribute(
+    "aria-label",
+    "Matches found in the picture. Arrow keys go through them, Enter selects one, Shift+Enter adds one."
+  );
   frame.append(img, overlay);
   stage.append(frame);
   root.append(bar, stage);
@@ -159,9 +210,12 @@ function setup(node) {
   root.append(fileInput);
 
   const setStatus = (text, isError = false) => {
+    state.isError = isError;
     status.textContent = text;
     status.title = text;
-    status.style.color = isError ? "var(--error-text, #ff8a8e)" : "";
+    // ComfyUI's error red alone is too dark on a node (about 2:1), so it is mixed with the text colour.
+    status.style.color = isError ? "color-mix(in srgb, var(--error-text, #ff8a8e) 45%, var(--input-text, #ddd))" : "var(--input-text, #ddd)";
+    status.style.opacity = isError ? "1" : "0.85";
   };
 
   const getPoints = () => {
@@ -175,6 +229,9 @@ function setup(node) {
   const setPoints = (points) => {
     selectionWidget.value = JSON.stringify(points.map(([x, y]) => [+x.toFixed(4), +y.toFixed(4)]));
   };
+
+  // "each detected": the run takes every match and does not look at the clicks.
+  const everyMatch = () => widget("mode")?.value === "each detected";
 
   // Fit the frame (image + overlay) inside the stage, keeping the image's shape.
   function layout() {
@@ -199,12 +256,15 @@ function setup(node) {
       overlay.height = map.height;
     }
     const ctx = overlay.getContext("2d");
+    const every = everyMatch();
+    overlay.style.cursor = every ? "default" : "crosshair";
     const out = ctx.createImageData(map.width, map.height);
     const data = out.data;
     for (let i = 0; i < map.labels.length; i++) {
       const label = map.labels[i];
       if (!label) continue;
-      const c = state.selected.has(label - 1) ? COLOR_SELECTED : label === state.hover ? COLOR_HOVER : COLOR_OTHER;
+      const used = every ? label <= state.detected : state.selected.has(label - 1);
+      const c = used ? COLOR_SELECTED : label === state.hover ? COLOR_HOVER : COLOR_OTHER;
       const o = i * 4;
       data[o] = c[0];
       data[o + 1] = c[1];
@@ -212,14 +272,28 @@ function setup(node) {
       data[o + 3] = c[3];
     }
     ctx.putImageData(out, 0, 0);
+    if (every) return;
     const r = Math.max(3, map.width / 140);
     getPoints().forEach(([x, y], i) => {
       if (state.pointLabels[i] === undefined) return;
+      if (state.pointLabels[i] < 0) {
+        // Nothing was found here: a red cross on black, told apart from a white dot by its shape too.
+        const [cx, cy, s] = [x * map.width, y * map.height, r * 1.6];
+        for (const [width, colour] of [[r * 1.6, "#000"], [r * 0.8, "#ff4d4d"]]) {
+          ctx.beginPath();
+          ctx.moveTo(cx - s, cy - s);
+          ctx.lineTo(cx + s, cy + s);
+          ctx.moveTo(cx + s, cy - s);
+          ctx.lineTo(cx - s, cy + s);
+          ctx.lineWidth = width;
+          ctx.strokeStyle = colour;
+          ctx.stroke();
+        }
+        return;
+      }
       ctx.beginPath();
       ctx.arc(x * map.width, y * map.height, r, 0, Math.PI * 2);
-      // Canvas cannot use var(); read the theme's error colour from the page.
-      const errorColor = getComputedStyle(root).getPropertyValue("--error-text").trim() || "#ff8a8e";
-      ctx.fillStyle = state.pointLabels[i] >= 0 ? "#fff" : errorColor;
+      ctx.fillStyle = "#fff";
       ctx.fill();
       ctx.lineWidth = r / 2;
       ctx.strokeStyle = "#000";
@@ -227,8 +301,19 @@ function setup(node) {
     });
   }
 
-  function describe(count) {
+  function describe() {
+    if (state.pictureFailed) return CANNOT_DISPLAY;
+    const count = everyMatch() ? state.detected : state.count;
     const n = state.selected.size;
+    if (everyMatch()) {
+      if (!count) return "Nothing found. Try a lower threshold.";
+      const min = Number(widget("min_area_percent")?.value) || 0;
+      const small = min > 0 ? ` Those under ${+min.toFixed(1)}% are left out.` : "";
+      return `${count} found, all used. Clicks do not count.${small}`;
+    }
+    if (state.pointLabels.some((i) => i < 0)) {
+      return `Nothing found at the red cross. Click the middle of the person.${n ? ` ${n} selected of ${count}.` : ""}`;
+    }
     if (!count) return "Nothing found. Try a lower threshold, or click the image.";
     return n ? `${n} selected of ${count}. Shift-click for more.` : `${count} found. Click one to select it.`;
   }
@@ -239,12 +324,18 @@ function setup(node) {
     if (!image || !model) {
       state.map = null;
       draw();
-      setStatus(image ? "No SAM 3 checkpoint in models/checkpoints." : "Upload an image to begin.", !!image);
+      setStatus(image ? "No checkpoint in models/checkpoints. Put a SAM 3 file there and press R." : "Upload an image to begin.", !!image);
       return;
     }
     const seq = ++state.seq;
     state.waiting = false;
     setStatus(state.map ? "Updating..." : "Finding people (first run loads SAM 3)...");
+    // The older request's answer would not be shown, and while it waits it holds one of the few
+    // connections the browser opens to ComfyUI.
+    state.request?.abort();
+    const request = (state.request = new AbortController());
+    for (let i = 0; lookingUp.size && i < 100; i++) await new Promise((r) => setTimeout(r, 30));
+    if (seq !== state.seq) return;
     const body = { image, sam3_model: model, points: getPoints(), client: state.client, seq };
     for (const name of ["prompt", "max_detections", "threshold", "device"]) body[name] = widget(name)?.value;
     try {
@@ -252,6 +343,8 @@ function setup(node) {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(body),
+        signal: request.signal,
+        timeoutMs: null, // newer frontends give up after a minute; loading SAM 3 can take longer
       });
       const data = await resp.json().catch(() => null);   // an HTML error page is not JSON
       if (seq !== state.seq) return;
@@ -259,7 +352,10 @@ function setup(node) {
       if (resp.status === 409 && data?.error === "stale") return;
       if (resp.status === 409) {
         state.waiting = true;
-        setStatus("Waiting for the running workflow. Set device to another GPU to preview now.");
+        const moreGpus = (widget("device")?.options?.values?.length ?? 0) > 1;
+        setStatus(
+          "Waiting for the running workflow to finish." + (moreGpus ? " To see it now, set device to another GPU." : "")
+        );
         scheduleRefresh(BUSY_RETRY_MS);
         return;
       }
@@ -269,8 +365,11 @@ function setup(node) {
       state.map = map;
       state.selected = new Set(data.selected);
       state.pointLabels = data.point_labels;
+      state.count = data.count;
+      state.detected = data.n_detected;
       draw();
-      setStatus(describe(data.count));
+      setStatus(describe(), state.pictureFailed);
+      showPicture(); // the file may have been replaced since: these masks are for the new one
     } catch (e) {
       if (seq !== state.seq) return;
       setStatus(String(e?.message ?? e), true);
@@ -283,39 +382,89 @@ function setup(node) {
     timer = setTimeout(refresh, delay);
   };
 
-  function showImage() {
+  // Load the picture, unless the current version of it is already there.
+  async function showPicture() {
     const name = imageWidget?.value;
+    const seq = ++state.pictureSeq;
+    if (name && !state.pictureUrl) lookingUp.add(node);
+    const url = name ? await viewUrl(name) : "";
+    if (seq !== state.pictureSeq) return;
+    lookingUp.delete(node);
+    if (url === state.pictureUrl) return;
+    state.pictureUrl = url;
+    state.pictureFailed = false;
+    if (url) img.src = url;
+    else img.removeAttribute("src");
+  }
+
+  function showImage() {
     state.map = null;
     state.selected = new Set();
     state.pointLabels = [];
     draw();
-    if (!name) {
-      img.removeAttribute("src");
-      return;
-    }
-    img.src = viewUrl(name);
+    state.pictureUrl = null;
+    state.pictureFailed = false;
+    showPicture();
+  }
+
+  // In Nodes 2.0 the settings are taller than node.computeSize() says, and the picture would hang out of the node.
+  function growToFit() {
+    const el = root.closest?.("[data-node-id]");
+    if (!el) return;
+    const scale = app.canvas?.ds?.scale || 1;
+    const over = (root.getBoundingClientRect().bottom - el.getBoundingClientRect().bottom) / scale + 12;
+    if (over > 0) node.setSize([node.size[0], node.size[1] + over]);
   }
 
   img.addEventListener("load", () => {
-    // Give the node a height that suits the image, once per image.
-    const width = Math.max(node.size[0] - 20, 100);
-    state.autoHeight = Math.min(MAX_AUTO_HEIGHT, Math.max(MIN_HEIGHT, (width * img.naturalHeight) / img.naturalWidth + TOOLBAR_HEIGHT));
-    node.setSize([node.size[0], node.computeSize()[1]]);
+    if (!state.pictureUrl) return; // the previous picture, just replaced
+    // Give the node a height that suits the image, once per picked image. A saved workflow
+    // keeps the height it was saved with, as long as everything fits.
+    let height = 0;
+    const fit = state.fitHeight;
+    if (fit) {
+      const width = Math.max(node.size[0] - 20, 100);
+      state.autoHeight = Math.min(MAX_AUTO_HEIGHT, Math.max(MIN_HEIGHT, (width * img.naturalHeight) / img.naturalWidth + TOOLBAR_HEIGHT));
+    } else {
+      height = node.size[1];
+    }
+    node.setSize([node.size[0], Math.max(height, node.computeSize()[1])]);
     state.autoHeight = MIN_HEIGHT;
+    state.fitHeight = false;
     app.graph.setDirtyCanvas(true, true);
-    requestAnimationFrame(layout);
+    requestAnimationFrame(() => {
+      layout();
+      if (fit) requestAnimationFrame(growToFit);
+    });
   });
-  img.addEventListener("error", () => setStatus("Could not display this image.", true));
+  img.addEventListener("error", () => {
+    if (!state.pictureUrl) return;
+    // Most browsers show no TIFF. ComfyUI converts a picture when asked for a preview (a JPEG: its
+    // WebP takes seconds for a photo and stops at 16383 pixels).
+    if (!img.src.includes("&preview=")) {
+      img.src += "&preview=jpeg;90";
+      return;
+    }
+    state.pictureFailed = true;
+    if (!state.isError) setStatus(CANNOT_DISPLAY, true); // keep the server's error: it says more
+  });
 
   // The user picked or uploaded a different image: its old selection is meaningless.
   function imageChanged() {
     setPoints([]);
+    state.fitHeight = true;
     showImage();
     scheduleRefresh(0);
   }
 
-  async function upload(file) {
-    if (!file) return;
+  // Uploads the first image of `files` and shows it.
+  async function upload(files) {
+    if (!files?.length) return;
+    const file = [...files].find((f) => IMAGE_RE.test(f.name) || (f.type?.startsWith("image/") && !f.type.includes("svg")));
+    if (!file) {
+      setStatus(`${files[0].name} is not a PNG, JPEG, WebP, BMP, GIF, TIFF or HEIC image.`, true);
+      return;
+    }
     try {
       setStatus(`Uploading ${file.name}...`);
       const name = await uploadFile(file);
@@ -323,6 +472,7 @@ function setup(node) {
       if (Array.isArray(values) && !values.includes(name)) values.push(name);
       imageWidget.value = name;
       imageChanged();
+      recordForUndo();
     } catch (e) {
       setStatus(`Upload failed: ${e?.message ?? e}`, true);
     }
@@ -344,7 +494,7 @@ function setup(node) {
   };
 
   overlay.addEventListener("pointermove", (e) => {
-    const label = labelAt(toNorm(e));
+    const label = everyMatch() ? 0 : labelAt(toNorm(e));
     if (label !== state.hover) {
       state.hover = label;
       draw();
@@ -356,14 +506,10 @@ function setup(node) {
       draw();
     }
   });
-  overlay.addEventListener("click", (e) => {
-    if (!state.map) return;
-    e.preventDefault();
-    e.stopPropagation();
-    const point = toNorm(e);
+  // Select the match at `point`, or drop it when it is selected.
+  function pick(point, additive) {
     const index = labelAt(point) - 1;
     const points = getPoints();
-    const additive = e.shiftKey || e.ctrlKey || e.metaKey;
     const isSelected = index >= 0 && state.selected.has(index);
     let next;
     if (additive) {
@@ -379,33 +525,111 @@ function setup(node) {
       state.selected = new Set(state.pointLabels.filter((i) => i >= 0));
       draw();
     }
+    recordForUndo();
     scheduleRefresh(0);
+  }
+  overlay.addEventListener("click", (e) => {
+    if (!state.map) return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (document.activeElement === overlay) passFocusOn(); // the mouse is in use now
+    if (!everyMatch()) pick(toNorm(e), e.shiftKey || e.ctrlKey || e.metaKey);
+  });
+  // Only the keyboard may focus the picture: after a click, Space must still pan ComfyUI's canvas. The focus goes where
+  // the click would have put it otherwise: on the node in Nodes 2.0, nowhere in the classic view.
+  function passFocusOn() {
+    const node = root.closest("[tabindex]");
+    if (node) node.focus({ preventScroll: true });
+    else overlay.blur();
+  }
+  overlay.addEventListener("focus", () => {
+    if (!overlay.matches(":focus-visible")) passFocusOn();
+  });
+
+  // The matches on the picture from left to right, each with a point that is certainly on it: [{ label, point }].
+  function matches() {
+    const map = state.map;
+    if (map.matches) return map.matches;
+    const found = new Map();
+    const each = (fn) => {
+      for (let i = 0; i < map.labels.length; i++) {
+        if (map.labels[i]) fn(map.labels[i], i % map.width, Math.floor(i / map.width));
+      }
+    };
+    each((label, x, y) => {
+      let m = found.get(label);
+      if (!m) found.set(label, (m = { label, x: 0, y: 0, n: 0, best: Infinity, point: null }));
+      m.x += x;
+      m.y += y;
+      m.n++;
+    });
+    each((label, x, y) => {
+      const m = found.get(label);
+      const far = (x - m.x / m.n) ** 2 + (y - m.y / m.n) ** 2;
+      if (far >= m.best) return;
+      m.best = far;
+      m.point = [(x + 0.5) / map.width, (y + 0.5) / map.height];
+    });
+    return (map.matches = [...found.values()].sort((a, b) => a.x / a.n - b.x / b.n));
+  }
+
+  // Keyboard: the arrows go through the matches, Enter or Space does what a click does. Other keys are ComfyUI's.
+  overlay.addEventListener("keydown", (e) => {
+    if (!state.map || everyMatch() || e.ctrlKey || e.metaKey || e.altKey) return;
+    const step = { ArrowLeft: -1, ArrowUp: -1, ArrowRight: 1, ArrowDown: 1 }[e.key];
+    const press = e.key === "Enter" || e.key === " ";
+    if (!step && !press) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const all = matches();
+    let at = all.findIndex((m) => m.label === state.hover);
+    if (press) {
+      if (at >= 0) pick(all[at].point, e.shiftKey);
+      else if (all.length) setStatus("Press an arrow key first to go to a match.");
+      return;
+    }
+    if (!all.length) return;
+    at = at < 0 ? (step > 0 ? 0 : all.length - 1) : (at + step + all.length) % all.length;
+    state.hover = all[at].label;
+    draw();
+    const chosen = state.selected.has(state.hover - 1) ? ", selected" : "";
+    setStatus(`Match ${at + 1} of ${all.length}${chosen}. Enter selects it, Shift+Enter adds it.`);
+  });
+  overlay.addEventListener("blur", () => {
+    if (!state.hover) return;
+    state.hover = 0;
+    draw();
   });
 
   uploadBtn.addEventListener("click", () => fileInput.click());
   fileInput.addEventListener("change", () => {
-    upload(fileInput.files?.[0]);
+    upload(fileInput.files);
     fileInput.value = "";
   });
   clearBtn.addEventListener("click", () => {
     setPoints([]);
+    // Show it at once: during a workflow run the server's answer can take minutes.
+    state.selected = new Set();
+    state.pointLabels = [];
+    draw();
+    recordForUndo();
     scheduleRefresh(0);
   });
   root.addEventListener("dragover", (e) => {
     if (e.dataTransfer?.types?.includes?.("Files")) e.preventDefault();
   });
   root.addEventListener("drop", (e) => {
-    const file = e.dataTransfer?.files?.[0];
-    if (!file) return;
+    const files = e.dataTransfer?.files;
+    if (!files?.length) return;
     e.preventDefault();
     e.stopPropagation();
-    upload(file);
+    upload(files);
   });
   node.onDragOver = (e) => !!e?.dataTransfer?.types?.includes?.("Files");
   node.onDragDrop = (e) => {
-    const file = e?.dataTransfer?.files?.[0];
-    if (!file) return false;
-    upload(file);
+    const files = e?.dataTransfer?.files;
+    if (!files?.length) return false;
+    upload(files);
     return true;
   };
 
@@ -426,6 +650,16 @@ function setup(node) {
   };
   chain(imageWidget, imageChanged);
   for (const name of DETECT_WIDGETS) chain(widget(name), () => scheduleRefresh(500));
+  // These change what the run takes, not what is found.
+  for (const name of ["mode", "min_area_percent"]) {
+    chain(widget(name), () => {
+      if (!state.map) return;
+      state.hover = 0;
+      draw();
+      // Keep an error or the wait for a running workflow: the map is an older one then.
+      if (!state.isError && !state.waiting) setStatus(describe());
+    });
+  }
 
   // The preview is skipped while a workflow runs; pick it up when the queue empties.
   const onStatus = ({ detail }) => {
@@ -438,15 +672,19 @@ function setup(node) {
     resizeObserver.disconnect();
     clearTimeout(timer);
     state.seq++;
+    state.pictureSeq++;
+    lookingUp.delete(node);
+    state.request?.abort();
     return onRemoved?.apply(this, arguments);
   };
 
-  // Called on creation and again after a saved workflow's values are restored.
-  node._rulzPersonSelectReload = () => {
+  // Called on creation and again after a saved workflow's values and size are restored.
+  node._rulzPersonSelectReload = (restored = true) => {
+    state.fitHeight = !restored;
     showImage();
     scheduleRefresh();
   };
-  node._rulzPersonSelectReload();
+  node._rulzPersonSelectReload(false);
 }
 
 // GPU numbers change with ComfyUI's launch flags, so the list names GPUs only.
@@ -458,6 +696,14 @@ function fixDeviceValue(node) {
   if (!w || !Array.isArray(values) || values.includes(w.value)) return;
   const name = String(w.value ?? "").replace(/^cuda:\d+\s*-\s*/, "");
   w.value = values.includes(name) ? name : "default";
+}
+
+// Workflows saved before the node had a mode can load with an empty one, and ComfyUI
+// refuses to queue that.
+function fixModeValue(node) {
+  const w = node.widgets?.find((x) => x.name === "mode");
+  const values = w?.options?.values;
+  if (w && Array.isArray(values) && !values.includes(w.value)) w.value = "clicked";
 }
 
 app.registerExtension({
@@ -476,6 +722,7 @@ app.registerExtension({
     nodeType.prototype.onConfigure = function () {
       const r = onConfigure?.apply(this, arguments);
       fixDeviceValue(this);
+      fixModeValue(this);
       this._rulzPersonSelectReload?.();
       return r;
     };

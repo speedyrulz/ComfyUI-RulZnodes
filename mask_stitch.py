@@ -23,6 +23,8 @@ once. With it off, the node pairs the lists up the way ComfyUI does for any node
 shorter lists repeat their last item) and gives one result per item, as before.
 """
 
+import logging
+
 import torch
 import torch.nn.functional as F
 
@@ -33,20 +35,24 @@ from .mask_intelligent_crop import CROP_BOX, _normalize_mask, _resize_mask
 BLEND_MODES = ["mask", "whole crop"]
 RESIZE_METHODS = ["lanczos", "bicubic", "bilinear", "area", "nearest-exact"]
 
+# How far the edit's shape may be off the crop's before the node warns. Rounding both sides
+# to a multiple of 64 stays below this for edits of about 450 px and more.
+_SHAPE_TOLERANCE = 1.15
+
 
 def _check_box(box, height, width):
     try:
         x0, y0, x1, y1 = (int(box[k]) for k in ("x0", "y0", "x1", "y1"))
         frame = (int(box["height"]), int(box["width"]))
     except (TypeError, KeyError, ValueError):
-        raise ValueError("Mask Stitch: crop_box must come from RulZ Mask Intelligent Crop.")
+        raise ValueError("RulZ Mask Stitch: crop_box must come from RulZ Mask Intelligent Crop.")
     if frame != (height, width):
         raise ValueError(
-            f"Mask Stitch: crop_box is from a {frame[1]}x{frame[0]} image, but the original is "
+            f"RulZ Mask Stitch: crop_box is from a {frame[1]}x{frame[0]} image, but the original is "
             f"{width}x{height}. Connect the image that went into the crop node."
         )
     if not (0 <= x0 < x1 <= width and 0 <= y0 < y1 <= height):
-        raise ValueError(f"Mask Stitch: crop_box ({x0}, {y0})-({x1}, {y1}) is outside the {width}x{height} image.")
+        raise ValueError(f"RulZ Mask Stitch: crop_box ({x0}, {y0})-({x1}, {y1}) is outside the {width}x{height} image.")
     return x0, y0, x1, y1
 
 
@@ -59,7 +65,7 @@ def _match_batch(a, b, what_a, what_b):
     if b.shape[0] == 1:
         return a, b.expand(a.shape[0], *b.shape[1:])
     raise ValueError(
-        f"Mask Stitch: {what_a} has {a.shape[0]} frames and {what_b} has {b.shape[0]}. "
+        f"RulZ Mask Stitch: {what_a} has {a.shape[0]} frames and {what_b} has {b.shape[0]}. "
         "They must match, or one of them must be a single frame."
     )
 
@@ -67,22 +73,31 @@ def _match_batch(a, b, what_a, what_b):
 def _resize_image(image, height, width, method):
     if image.shape[1] == height and image.shape[2] == width:
         return image
+    channels = image.shape[-1]
+    if method == "lanczos" and channels == 1:
+        # One channel: ComfyUI's lanczos fails before 0.9.2, swaps width and height from 0.9.2 to 0.22.3
+        # and drops the channel axis since.
+        image = image.expand(-1, -1, -1, 3)
     out = comfy.utils.common_upscale(image.movedim(-1, 1), width, height, method, "disabled")
-    return out.movedim(1, -1).clamp(0.0, 1.0)
+    return out[:, :channels].movedim(1, -1).clamp(0.0, 1.0)
 
 
 def _grow(mask, px):
     """Dilate (px > 0) or erode (px < 0) a [B, H, W] mask by px pixels."""
     if px == 0:
         return mask
+    # The window is a square, so a pass over the columns and one over the rows give the same
+    # maximum as one k x k pass, whose cost grows with the square of px (minutes on the CPU).
     k = 2 * abs(px) + 1
     m = mask.unsqueeze(1)
     if px > 0:
-        m = F.max_pool2d(m, k, stride=1, padding=abs(px))
+        m = F.max_pool2d(m, (k, 1), stride=1, padding=(px, 0))
+        m = F.max_pool2d(m, (1, k), stride=1, padding=(0, px))
     else:
         # Outside the crop counts as unmasked only where the crop is inside the image;
         # replicate padding keeps a mask that touches the crop edge from shrinking there.
-        m = -F.max_pool2d(-F.pad(m, (abs(px),) * 4, mode="replicate"), k, stride=1)
+        m = -F.pad(m, (abs(px),) * 4, mode="replicate")
+        m = -F.max_pool2d(F.max_pool2d(m, (k, 1), stride=1), (1, k), stride=1)
     return m[:, 0]
 
 
@@ -141,7 +156,8 @@ class RulZMaskStitch:
         return {
             "required": {
                 "original": ("IMAGE", {"tooltip": "The image that went into RulZ Mask Intelligent Crop."}),
-                "edited": ("IMAGE", {"tooltip": "The crop after editing. Any size: it is resized back to the crop box."}),
+                "edited": ("IMAGE", {"tooltip": "The crop after editing. Any size: it is resized back to the crop box. "
+                                                "A crop that was cut or padded before the edit comes back distorted."}),
                 "crop_box": (CROP_BOX, {"tooltip": "The crop_box output of RulZ Mask Intelligent Crop."}),
                 "blend": (BLEND_MODES, {
                     "default": "mask",
@@ -151,7 +167,8 @@ class RulZMaskStitch:
                 "feather_px": ("INT", {
                     "default": 16, "min": 0, "max": 256,
                     "tooltip": "Width of the soft edge, in pixels of the original. Box sides inside the image "
-                               "also fade over this width so no seam shows. 0 = hard edge.",
+                               "also fade over this width so no seam shows. 0 = hard edge. An area narrower "
+                               "than about twice this width is never pasted at full strength.",
                 }),
                 "grow_px": ("INT", {
                     "default": 0, "min": -128, "max": 128,
@@ -163,11 +180,12 @@ class RulZMaskStitch:
                 }),
             },
             "optional": {
-                "mask": ("MASK", {"tooltip": "The cropped mask (the mask output of the crop node). Used with blend = mask."}),
+                "mask": ("MASK", {"tooltip": "The cropped mask (the mask output of the crop node, not the mask that "
+                                             "went into it). Used with blend = mask. An empty mask pastes nothing."}),
                 "combine_list": ("BOOLEAN", {
                     "default": False,
-                    "label_on": "one image",
-                    "label_off": "one per item",
+                    "label_on": "combine",
+                    "label_off": "off",
                     "tooltip": "When the crops come as a list (e.g. one per person from Person Select's each_mask): "
                                "on pastes every crop into one image; off gives one image per crop.",
                 }),
@@ -199,7 +217,7 @@ class RulZMaskStitch:
             lists["mask"] = mask
         for name, v in (("original", original), *lists.items()):
             if len(v) == 0:
-                raise ValueError(f"Mask Stitch: no {name} received")
+                raise ValueError(f"RulZ Mask Stitch: no {name} received")
         if combine_list[0]:
             if len(original) != 1:
                 raise ValueError(
@@ -245,6 +263,14 @@ def _stitch_one(original, edited, crop_box, blend="mask", feather_px=16, grow_px
     _, height, width, channels = original.shape
     x0, y0, x1, y1 = _check_box(crop_box, height, width)
     bh, bw = y1 - y0, x1 - x0
+    eh, ew = edited.shape[1:3]
+    if max(ew * bh, eh * bw) > _SHAPE_TOLERANCE * min(ew * bh, eh * bw):
+        logging.warning(
+            f"RulZ Mask Stitch: the edit is {ew}x{eh}, but the crop is {bw}x{bh}, a different shape. The edit is "
+            "stretched back to the crop's shape. That is only right if the crop was stretched to the edit's size; "
+            "if it was cut or padded, the paste is distorted. To resize the crop with RulZ Resize Image Advanced, "
+            "set keep_proportion to resize or stretch."
+        )
 
     edited = _resize_image(edited.to(original.device, original.dtype), bh, bw, resize_method)
     # Channels: keep the original's alpha when the edit has none; drop the edit's extra ones.
@@ -260,13 +286,36 @@ def _stitch_one(original, edited, crop_box, blend="mask", feather_px=16, grow_px
     original, edited = _match_batch(original, edited, "original", "edited")
 
     if blend == "mask" and mask is not None:
-        m = _resize_mask(_normalize_mask(mask).to(original.device, original.dtype), bh, bw)
+        m = _normalize_mask(mask, node="RulZ Mask Stitch")
+        if m.shape[0] == 0:  # SAM3 Detect with individual_masks on: nothing found
+            m = m.new_zeros((1, bh, bw))
+        # An edit that is as large as the image too may have been upscaled together with its mask.
+        if m.shape[1:] == (height, width) != (bh, bw) and (eh, ew) != (height, width):
+            logging.warning(
+                f"RulZ Mask Stitch: the mask is {width}x{height}, the size of the whole image, but the crop is "
+                f"{bw}x{bh}. The mask is squeezed into the crop, so the edit lands in the wrong place. Connect the "
+                "mask output of RulZ Mask Intelligent Crop."
+            )
+        m = _resize_mask(m.to(original.device, original.dtype), bh, bw)
         m = _grow(m.clamp(0.0, 1.0), grow_px)
     else:
         m = torch.ones((1, bh, bw), device=original.device, dtype=original.dtype)
+    strongest = float(m.max())
+    if strongest <= 0.0:
+        logging.warning(
+            "RulZ Mask Stitch: the mask is empty" + (f" with grow_px at {grow_px}" if grow_px < 0 else "")
+            + ", so nothing of the edit is pasted. Connect a mask to RulZ Mask Intelligent Crop, or set blend to "
+            "whole crop."
+        )
     m = _blur(m, feather_px)
     fade_sides = (x0 > 0, y0 > 0, x1 < width, y1 < height)
     m = (m * _edge_fade(bh, bw, feather_px, fade_sides, m.device, m.dtype)).clamp(0.0, 1.0)
+    faded = float(m.max())
+    if faded < 0.9 * strongest:
+        logging.warning(
+            f"RulZ Mask Stitch: feather_px {feather_px} is too wide for the small area that is pasted (the crop is "
+            f"{bw}x{bh}). The edit is pasted at most {faded:.0%} strong. Lower feather_px."
+        )
     # A mask batch longer than a single-frame original (and edit) gives one result per mask frame.
     m, original = _match_batch(m, original, "mask", "original")
     edited, original = _match_batch(edited, original, "edited", "original")

@@ -18,16 +18,24 @@ running weight, so the rotation acts on the base weight only and the added chang
     W' = W + s_oft * (R - I)^T W + s_lora * delta_lora + s_lokr * kron(w1, w2)
 
 with only the terms whose part the file holds. Only ComfyUI's stock functions do the patching, so its bf16
-handling, dynamic VRAM and offloading all apply.
+handling, dynamic VRAM and offloading all apply. Its OFT adapter multiplies by the strength twice, so that one runs
+at strength 1 and in float32, and its change is scaled here (LinearOFTAdapter).
 """
 import logging
 import os
 import re
 
+import torch
+
 import comfy.lora
 import comfy.lora_convert
 import comfy.utils
 import folder_paths
+
+try:
+    from comfy.weight_adapter import OFTAdapter
+except ImportError:  # a ComfyUI too old to know OFT
+    OFTAdapter = None
 
 PART_ORDER = ("oft", "lora", "lokr")
 PART_LABELS = {"oft": "OFT", "lora": "LoRA", "lokr": "LoKr"}
@@ -155,11 +163,37 @@ def split_combined(state_dict, metadata=None):
     return layout, parts, stray
 
 
+if OFTAdapter is not None:
+    class LinearOFTAdapter(OFTAdapter):
+        """ComfyUI's OFT adapter with the strength applied once: weight + strength * (R - I)^T weight.
+
+        ComfyUI scales the change by the strength twice, so 0.5 would give a quarter of it and -1 the same as 1.
+        Here its own code makes the change at strength 1 and the change is scaled once, which stays right if ComfyUI
+        ever does the same. The constructor must stay (loaded_keys, weights): comfy.lora makes copies with it."""
+
+        def calculate_weight(self, weight, key, strength, strength_model, offset, function,
+                             intermediate_dtype=torch.float32, original_weight=None):
+            # A file with DoRA scales is left to ComfyUI: there the strength is more than a factor of the change.
+            if strength != 1.0 and self.weights[3] is None:
+                full, scale = function, strength
+                strength, function = 1.0, lambda change: full(change.mul_(scale))  # in place: nothing else holds it
+            # Always float32 for the rotation. Dynamic VRAM and offloading ask for the model's bf16 or fp16, and with
+            # those ComfyUI's code stops on mixed types, logs an error and leaves the layer without its rotation.
+            return super().calculate_weight(
+                weight, key, strength, strength_model, offset, function, torch.float32, original_weight
+            )
+
+
 def _load_part(state_dict, key_map):
     """One part through ComfyUI's own conversion and loader; returns its patch dict."""
     if not state_dict:
         return {}
-    return comfy.lora.load_lora(comfy.lora_convert.convert_lora(state_dict), key_map)
+    patches = comfy.lora.load_lora(comfy.lora_convert.convert_lora(state_dict), key_map)
+    if OFTAdapter is not None:
+        for key, patch in patches.items():
+            if isinstance(patch, OFTAdapter):
+                patches[key] = LinearOFTAdapter(patch.loaded_keys, patch.weights)
+    return patches
 
 
 def prepared_patches(prepared, model, parts, part):
@@ -188,8 +222,8 @@ class RulZOFTLoRALoader:
                     "OFT + LoRA + LoKr (keys start with rz_ or rz2_ and the part name)."
                 )}),
                 "strength_oft": ("FLOAT", {**_STRENGTH, "tooltip": (
-                    "How strongly to apply the OFT part (the rotation). Ignored when the file has no OFT part. "
-                    "This value can be negative."
+                    "How strongly to apply the OFT part (the rotation): 0.5 applies half of its change. Ignored when "
+                    "the file has no OFT part. This value can be negative."
                 )}),
                 "strength_lora": ("FLOAT", {**_STRENGTH, "tooltip": (
                     "How strongly to apply the LoRA part, which is added after the rotation. Ignored when the file "
@@ -212,7 +246,8 @@ class RulZOFTLoRALoader:
         "Loads a RulZ AI Trainer combined adapter file: OFT + LoRA, OFT + LoKr, LoRA + LoKr or OFT + LoRA + LoKr. "
         "The OFT part rotates each trained layer; the LoRA and LoKr parts are added on top, with a strength for "
         "each. Put it straight after the model loader, before any other LoRA, because the OFT part rotates "
-        "whatever patches came before it."
+        "whatever patches came before it. The console says how many layers each part changed; 0 means the file is for "
+        "another model."
     )
     SEARCH_ALIASES = [
         "oft lora", "oft + lora", "oft and lora", "rulz trainer lora", "rulz oft lora loader",

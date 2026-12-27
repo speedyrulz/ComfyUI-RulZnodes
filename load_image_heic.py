@@ -5,6 +5,8 @@ from . import image_utils
 # Re-exported: image_browser and older code import these names from here.
 from .image_utils import HEIF_AVAILABLE, HEIF_EXTENSIONS, IMAGE_EXTENSIONS, decode_image_file  # noqa: F401
 
+import comfy.model_management
+import comfy.utils
 import folder_paths
 
 
@@ -69,7 +71,7 @@ class LoadImageWithFilenameHEIC:
     @classmethod
     def VALIDATE_INPUTS(cls, image):
         if not folder_paths.exists_annotated_filepath(image):
-            return f"Invalid image file: {image}"
+            return f"'{image}' was not found in ComfyUI's input folder. Pick another file or upload it again."
         return True
 
 
@@ -99,8 +101,8 @@ class LoadImageBatchHEIC(LoadImageWithFilenameHEIC):
                     "tooltip": "Off: each queued run loads one image and then moves to the next in the list. "
                                "On: one run loads every image in the list and outputs them as lists.",
                     "default": False,
-                    "label_off": "one image per run",
-                    "label_on": "all images as a list",
+                    "label_off": "one image",
+                    "label_on": "list",
                 },
             ),
             # Filled in by the frontend at queue time; hidden there.
@@ -123,19 +125,29 @@ class LoadImageBatchHEIC(LoadImageWithFilenameHEIC):
     def load_image(self, image, output_mode=False, image_list=""):
         loader = super().load_image
         images, masks, names = [], [], []
-        for entry in self._entries(image, output_mode, image_list):
+        entries = self._entries(image, output_mode, image_list)
+        progress = comfy.utils.ProgressBar(len(entries))
+        for entry in entries:
+            # A long list takes minutes and ComfyUI itself only looks for a cancel between nodes.
+            comfy.model_management.throw_exception_if_processing_interrupted()
             img, mask, name = loader(entry)
             images.append(img)
             masks.append(mask)
             names.append(name)
+            progress.update(1)
         return (images, masks, names)
 
     @classmethod
     def IS_CHANGED(cls, image, output_mode=False, image_list=""):
-        if not output_mode:
+        # None: output_mode comes from a connected node and is not known yet, so look at everything either
+        # mode may load.
+        if output_mode is not None and not output_mode:
             return super().IS_CHANGED(image)
         m = hashlib.sha256()
-        for entry in cls._entries(image, output_mode, image_list):
+        entries = cls._entries(image, True, image_list)
+        if output_mode is None and image not in entries:
+            entries = [image, *entries]
+        for entry in entries:
             m.update(super().IS_CHANGED(entry).encode())
         return m.digest().hex()
 
@@ -145,7 +157,7 @@ class LoadImageBatchHEIC(LoadImageWithFilenameHEIC):
         # unused when the list has entries.
         for entry in cls._entries(image, output_mode, image_list):
             if not folder_paths.exists_annotated_filepath(entry):
-                return f"Invalid image file: {entry}"
+                return f"'{entry}' was not found in ComfyUI's input folder. Pick another file or upload it again."
         return True
 
 

@@ -1,4 +1,4 @@
-"""Answer cache for the RulZ vision nodes (Claude, OpenRouter, LLM Suite).
+"""Answer cache for the RulZ vision nodes (Claude, Grok, OpenRouter, LLM Suite).
 
 With `cache` = "read and write", an answer is stored on disk under a key made of every
 setting that is sent (model, thinking, prompts, max tokens, temperature, seed, ...) and
@@ -25,6 +25,7 @@ CACHE_MODES = ["off", "read and write", "refresh"]
 CACHE_TOOLTIP = (
     "off: always ask. read and write: an identical request (same model, settings, prompts, seed and "
     "images) gets the stored answer without being sent, so it costs nothing; new answers are stored. "
+    "Set the seed's 'control after generate' to fixed for this: a new seed makes a new request. "
     "refresh: always ask and replace the stored answer. Stored in ComfyUI/user/rulznodes/llm_cache."
 )
 CACHED_NOTE = "from cache: nothing sent"
