@@ -45,14 +45,14 @@ def _check_box(box, height, width):
         x0, y0, x1, y1 = (int(box[k]) for k in ("x0", "y0", "x1", "y1"))
         frame = (int(box["height"]), int(box["width"]))
     except (TypeError, KeyError, ValueError):
-        raise ValueError("Mask Stitch: crop_box must come from RulZ Mask Intelligent Crop.")
+        raise ValueError("RulZ Mask Stitch: crop_box must come from RulZ Mask Intelligent Crop.")
     if frame != (height, width):
         raise ValueError(
-            f"Mask Stitch: crop_box is from a {frame[1]}x{frame[0]} image, but the original is "
+            f"RulZ Mask Stitch: crop_box is from a {frame[1]}x{frame[0]} image, but the original is "
             f"{width}x{height}. Connect the image that went into the crop node."
         )
     if not (0 <= x0 < x1 <= width and 0 <= y0 < y1 <= height):
-        raise ValueError(f"Mask Stitch: crop_box ({x0}, {y0})-({x1}, {y1}) is outside the {width}x{height} image.")
+        raise ValueError(f"RulZ Mask Stitch: crop_box ({x0}, {y0})-({x1}, {y1}) is outside the {width}x{height} image.")
     return x0, y0, x1, y1
 
 
@@ -65,7 +65,7 @@ def _match_batch(a, b, what_a, what_b):
     if b.shape[0] == 1:
         return a, b.expand(a.shape[0], *b.shape[1:])
     raise ValueError(
-        f"Mask Stitch: {what_a} has {a.shape[0]} frames and {what_b} has {b.shape[0]}. "
+        f"RulZ Mask Stitch: {what_a} has {a.shape[0]} frames and {what_b} has {b.shape[0]}. "
         "They must match, or one of them must be a single frame."
     )
 
@@ -167,8 +167,8 @@ class RulZMaskStitch:
                                              "went into it). Used with blend = mask. An empty mask pastes nothing."}),
                 "combine_list": ("BOOLEAN", {
                     "default": False,
-                    "label_on": "one image",
-                    "label_off": "one per item",
+                    "label_on": "combine",
+                    "label_off": "off",
                     "tooltip": "When the crops come as a list (e.g. one per person from Person Select's each_mask): "
                                "on pastes every crop into one image; off gives one image per crop.",
                 }),
@@ -200,7 +200,7 @@ class RulZMaskStitch:
             lists["mask"] = mask
         for name, v in (("original", original), *lists.items()):
             if len(v) == 0:
-                raise ValueError(f"Mask Stitch: no {name} received")
+                raise ValueError(f"RulZ Mask Stitch: no {name} received")
         if combine_list[0]:
             if len(original) != 1:
                 raise ValueError(
@@ -266,7 +266,7 @@ def _stitch_one(original, edited, crop_box, blend="mask", feather_px=16, grow_px
     original, edited = _match_batch(original, edited, "original", "edited")
 
     if blend == "mask" and mask is not None:
-        m = _normalize_mask(mask)
+        m = _normalize_mask(mask, node="RulZ Mask Stitch")
         if m.shape[0] == 0:  # SAM3 Detect with individual_masks on: nothing found
             m = m.new_zeros((1, bh, bw))
         # An edit that is as large as the image too may have been upscaled together with its mask.

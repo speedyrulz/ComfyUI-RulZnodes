@@ -224,7 +224,9 @@ class QwenSparseSageAttention:
     DESCRIPTION = (
         "Speeds up Qwen Image 2.1 sampling by computing attention only for the key blocks that matter, using a "
         "SageAttention kernel. Other models, and GPUs the kernel does not support (it needs SageAttention 2.1 or newer "
-        "and an sm89 or sm120 NVIDIA GPU), fall back to dense attention."
+        "and an sm89 or sm120 NVIDIA GPU), fall back to dense attention. That means an RTX 40 or RTX 50 card. It also needs the "
+        "CUDA toolkit (nvcc), ninja and a C++ compiler: the first run builds the kernel, which takes a few minutes. "
+        "When something is missing, the console says what."
     )
     FUNCTION = "patch"
     CATEGORY = "RulZnodes"

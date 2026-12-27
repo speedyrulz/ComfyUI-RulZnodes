@@ -237,7 +237,8 @@ class RulZOFTLoRALoader:
         "Loads a RulZ AI Trainer combined adapter file: OFT + LoRA, OFT + LoKr, LoRA + LoKr or OFT + LoRA + LoKr. "
         "The OFT part rotates each trained layer; the LoRA and LoKr parts are added on top, with a strength for "
         "each. Put it straight after the model loader, before any other LoRA, because the OFT part rotates "
-        "whatever patches came before it."
+        "whatever patches came before it. The console says how many layers each part changed; 0 means the file is for "
+        "another model."
     )
     SEARCH_ALIASES = [
         "oft lora", "oft + lora", "oft and lora", "rulz trainer lora", "rulz oft lora loader",

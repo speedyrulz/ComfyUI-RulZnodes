@@ -201,7 +201,7 @@ def test_recursive_run_outputs_path_and_name(dirs, tmp_path, monkeypatch):
     _, filename, total, index, _, name = out["result"]
     assert (filename, total, index, name) == ("a/img2.png", 5, 0, "img2")
     assert out["ui"]["text"] == ["1 / 5  —  a/img2.png"]
-    assert node.VALIDATE_INPUTS(str(tmp_path / "pics"), False, True, True) is True
+    assert node.VALIDATE_INPUTS(str(tmp_path / "pics"), True) is True
 
 
 def test_recursive_keeps_its_own_progress_and_old_progress_carries_over(dirs, tmp_path, monkeypatch):
@@ -221,5 +221,5 @@ def test_recursive_keeps_its_own_progress_and_old_progress_carries_over(dirs, tm
 def test_empty_subfolder_tree_fails_validation(dirs, tmp_path):
     mod = load("load_image_batch")
     (tmp_path / "empty" / "sub").mkdir(parents=True)
-    msg = mod.LoadImageBatchSimple.VALIDATE_INPUTS(str(tmp_path / "empty"), False, True, True)
+    msg = mod.LoadImageBatchSimple.VALIDATE_INPUTS(str(tmp_path / "empty"), True)
     assert msg.startswith("No images found")

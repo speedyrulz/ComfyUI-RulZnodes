@@ -285,7 +285,7 @@ def test_reference_validate_checks_every_visible_slot(ref, dirs):
     assert "Image 2: no image file selected" in v(count=2, image_1="a.png")
     assert "Image 2: no image file selected" in v(count=2, image_1="a.png", image_2="")
     assert "Image 1: no image file selected" in v(count=1, image_1=None)
-    assert "Image 2: invalid image file: nope.png" in v(count=2, image_1="a.png", image_2="nope.png")
+    assert "Image 2: 'nope.png' was not found" in v(count=2, image_1="a.png", image_2="nope.png")
 
 
 def test_reference_validate_ignores_hidden_slots(ref, dirs):

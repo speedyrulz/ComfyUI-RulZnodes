@@ -63,7 +63,7 @@ REQUEST_THREAD = "RulZ Claude Vision request"
 
 _AUTH_HELP = ("Claude did not accept the credentials (or none were found). Give a valid key in the api_key input, "
               "set the ANTHROPIC_API_KEY environment variable, put the key on the first line of anthropic_api_key.txt "
-              "in the RulZnodes folder, or set ANTHROPIC_AUTH_TOKEN / sign in with `ant auth login`.")
+              "in this node pack's folder (custom_nodes/ComfyUI-RulZnodes), or set ANTHROPIC_AUTH_TOKEN / sign in with `ant auth login`.")
 # The oldest anthropic SDK that takes every argument ask_claude sends (`fallbacks` arrived in 0.108.0).
 # Keep it in step with requirements.txt and pyproject.toml.
 MIN_SDK = "0.108.0"
@@ -399,7 +399,7 @@ def _status_line(requested, final, level, notes):
     parts = [str(serving or requested)]
     if serving and serving != requested:
         parts[0] = f"{serving} (asked for {requested})"
-    parts.append(f"effort {level}")
+    parts.append("thinking off" if level == "off" else f"effort {level}")
     usage = getattr(final, "usage", None)
     if usage is not None:
         parts.append(f"{getattr(usage, 'input_tokens', 0)} tokens in, {getattr(usage, 'output_tokens', 0)} out")
@@ -472,7 +472,8 @@ def ask_claude(client, model, level, system_prompt, prompt, images, max_tokens):
 
     stop = getattr(final, "stop_reason", None)
     if stop is None:  # a proxy or VPN closed the stream early: what came is only a part of the answer
-        raise RuntimeError(f"The connection to Claude ended before {model} finished its answer.")
+        raise RuntimeError(f"The connection to Claude ended before {model} finished its answer."
+                           " Run again to ask once more; this request may already have been billed.")
     if stop == "refusal":
         details = getattr(final, "stop_details", None)
         category = getattr(details, "category", None) or "unspecified"
@@ -485,7 +486,9 @@ def ask_claude(client, model, level, system_prompt, prompt, images, max_tokens):
     text, thoughts = _blocks(final)
     if not text.strip() and stop != "max_tokens":
         notes.append("the model returned no text")
-    return text, thoughts, _status_line(model, final, effort or level, notes)
+    # A model whose thinking is off still gets an effort. between_tools never thinks here: this node sends no tools.
+    off = level == "off" and (thinking or {}).get("type") in (None, "disabled", "between_tools")
+    return text, thoughts, _status_line(model, final, "off" if off else effort or level, notes)
 
 
 class RulZClaudeVision:
@@ -508,7 +511,9 @@ class RulZClaudeVision:
                 "max_tokens": ("INT", {"default": 16000, "min": 1, "max": 128000,
                                        "tooltip": "The most tokens Claude may write, thinking included. A token is about three quarters of a word."}),
                 "seed": ("INT", {"default": 0, "min": 0, "max": MAX_SEED, "control_after_generate": True,
-                                 "tooltip": "Not sent to Claude, which has no seed. It only changes so you can force the node to run again."}),
+                                 "tooltip": "Not sent to Claude, which has no seed. It only changes so you can force the node to run again. "
+                                            "With 'control after generate' on randomize, every Run sends and bills a new request; "
+                                            "set it to fixed to keep the answer you have."}),
             },
             "optional": {
                 "image": ("IMAGE", {"tooltip": "A picture, or a batch of pictures, to ask about. Can stay empty for a text-only question."}),
@@ -518,7 +523,7 @@ class RulZClaudeVision:
                                        "tooltip": "Your Anthropic API key. WARNING: a key typed here is saved in the workflow file and in the "
                                                   "metadata of every PNG ComfyUI saves, so anyone you share them with gets the key. Safer: set "
                                                   "the ANTHROPIC_API_KEY environment variable, or put the key on the first line of "
-                                                  "anthropic_api_key.txt in the RulZnodes folder, and leave this empty."}),
+                                                  "anthropic_api_key.txt in this node pack's folder (custom_nodes/ComfyUI-RulZnodes), and leave this empty."}),
                 # Last, so workflows saved before it existed keep their values in place.
                 "cache": (llm_cache.CACHE_MODES, {"default": "off", "tooltip": llm_cache.CACHE_TOOLTIP}),
             },
@@ -536,13 +541,18 @@ class RulZClaudeVision:
 
     RETURN_TYPES = ("STRING", "STRING")
     RETURN_NAMES = ("text", "thinking")
+    OUTPUT_TOOLTIPS = (
+        "The answers, one per request. Nodes connected here run once per answer.",
+        "The thinking the model showed, one per answer. Empty when it showed none.",
+    )
     OUTPUT_IS_LIST = (True, True)
     INPUT_IS_LIST = True
     OUTPUT_NODE = True
     FUNCTION = "ask"
     CATEGORY = "RulZnodes"
     DESCRIPTION = ("Send an image (or several), a system prompt and a prompt to Claude through the Anthropic API and get "
-                   "its answer and a summary of its thinking. Needs an Anthropic API key and the anthropic Python package.")
+                   "its answer and a summary of its thinking. Needs an Anthropic API key and the anthropic Python package. "
+                   "Every run is billed to your Anthropic account.")
 
     def ask(self, model, thinking, system_prompt, prompt, max_tokens, seed, image=None, image_mode=None, api_key=None,
             cache=None):
@@ -574,9 +584,7 @@ class RulZClaudeVision:
                 if picture is not None and not frames:
                     empty.add(len(jobs))
                 jobs.append((text, system, frames, number))
-        for text, _system, frames, _number in jobs:
-            if not text and not frames:
-                raise ValueError("RulZ Claude Vision needs a prompt or an image: both are empty.")
+        llm_common.check_not_empty("RulZ Claude Vision", jobs)
 
         clients = []
 

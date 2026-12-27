@@ -40,7 +40,7 @@ def test_old_workflows_without_the_new_inputs_still_run(rps, dirs):
     _write(dirs, "p.txt", LINES)
     out = rps.RandomPromptSelector().select("p.txt", 3)
     assert out["result"][0] == random.Random(3).choice(LINES)
-    assert out["ui"]["text"] == [f"line {out['result'][1] + 1} / 13"]
+    assert out["ui"]["text"] == [f"prompt {out['result'][1] + 1} of 13"]
 
 
 def test_shape_new_inputs_and_outputs_are_last(rps):

@@ -23,6 +23,8 @@ Everything is measured on a small CPU copy, one frame at a time. The images that
 are the original tensors (views, not copies).
 """
 
+import math
+
 import numpy as np
 import torch
 import torch.nn.functional as F
@@ -193,6 +195,11 @@ def _fmt_limit(value):
     return f"{value:g}"
 
 
+def _fmt_score(score):
+    """One decimal, rounded down: a score just under the limit must not read as the limit."""
+    return f"{math.floor(score * 10) / 10:.1f}"
+
+
 class RulZDatasetCheck:
     @classmethod
     def INPUT_TYPES(cls):
@@ -211,7 +218,7 @@ class RulZDatasetCheck:
                                "A sharp subject on a blurred background still passes. 0 turns the check off.",
                 }),
                 "duplicates": ("BOOLEAN", {
-                    "default": True, "label_on": "reject duplicates", "label_off": "keep duplicates",
+                    "default": True, "label_on": "reject", "label_off": "keep",
                     "tooltip": "When several images look the same, keep the best one (most pixels; at the same "
                                "size the first, unless another is clearly sharper) and reject the others.",
                 }),
@@ -237,9 +244,11 @@ class RulZDatasetCheck:
     RETURN_TYPES = ("IMAGE", "STRING", "IMAGE", "STRING", "STRING")
     RETURN_NAMES = ("images", "filename", "rejected", "rejected_filename", "report")
     OUTPUT_TOOLTIPS = (
-        "The images that passed every check, in the original order.",
+        "The images that passed every check, in the original order. When none passed, the nodes connected here do not run; "
+        "the report says why.",
         "The names of the images that passed.",
-        "The images that failed at least one check, in the original order.",
+        "The images that failed at least one check, in the original order. When none was rejected, the nodes connected here "
+        "do not run.",
         "The names of the rejected images.",
         "What was checked and why each rejected image failed. One line per image.",
     )
@@ -274,7 +283,7 @@ class RulZDatasetCheck:
                 reasons[i].append(("small", f"too small: shorter side is {min(info['h'], info['w'])} px, "
                                             f"needs at least {min_side} px"))
             if min_sharp > 0 and info["score"] < min_sharp:
-                reasons[i].append(("blurry", f"blurry: sharpness {info['score']:.1f} is below "
+                reasons[i].append(("blurry", f"blurry: sharpness {_fmt_score(info['score'])} is below "
                                              f"{_fmt_limit(min_sharp)}"))
         if use_dupes:
             self._find_duplicates(frames, infos, reasons, distance)
@@ -356,7 +365,7 @@ class RulZDatasetCheck:
         lines = [summary]
         for (_, name), info, why in zip(frames, infos, reasons):
             verdict = "kept" if not why else "rejected - " + "; ".join(text for _, text in why)
-            lines.append(f"{name}: {info['w']}x{info['h']} px, sharpness {info['score']:.1f}, {verdict}")
+            lines.append(f"{name}: {info['w']}x{info['h']} px, sharpness {_fmt_score(info['score'])}, {verdict}")
         return "\n".join(lines)
 
 

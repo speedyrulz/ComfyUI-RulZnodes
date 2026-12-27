@@ -345,7 +345,7 @@ class Ctx {
   getImageData() { return { data: Uint8Array.from({ length: 400 }, (_, i) => (i % 4 ? 0 : (i / 4) % 10 < 5 ? 1 : 2)) }; }
   createImageData(w, h) { return { data: new Uint8Array(w * h * 4) }; }
   putImageData({ data }) { this.canvas.green = 0; for (let i = 0; i < data.length; i += 4) if (data[i + 1] === 230) this.canvas.green++; }
-  beginPath() {} arc() {} fill() {} stroke() {}
+  beginPath() {} arc() {} fill() {} stroke() {} moveTo() {} lineTo() {}
 }
 globalThis.Image = class { naturalWidth = 10; naturalHeight = 10; set src(_) { setTimeout(() => this.onload()); } };
 globalThis.ResizeObserver = class { observe() {} disconnect() {} };
@@ -498,6 +498,33 @@ const scenarios = {
     newNode({ size: [300, 90], values: {} }); await wait(30); img.answer("load");
     return { fresh, saved, picked, tooSmall: node.size[1] };
   },
+  async keyboard() {
+    newNode(); await wait(200);
+    const press = async (key, more) => { overlay.fire("keydown", { key, ...more }); await wait(30); return [status.textContent, selection()]; };
+    const early = await press("Enter");
+    const first = await press("ArrowRight"), one = await press("Enter");
+    await press("ArrowRight"); const both = await press(" ", { shiftKey: true });
+    let stopped = 0; overlay.fire("keydown", { key: "Delete", preventDefault: () => stopped++, stopPropagation: () => stopped++ });
+    node.onRemoved();
+    return { early, first, one, both, stopped };
+  },
+  async everyMatch() {
+    newNode(); await wait(200);
+    Object.assign(widget("mode"), { value: "each detected" }).callback();
+    const text = status.textContent; overlay.fire("click", { clientX: 20, clientY: 50 }); await wait(30);
+    const clicked = selection(), green = overlay.green;
+    detect = async () => ({ ok: true, status: 200, json: async () => ({ width: 10, height: 10, count: 2, n_detected: 1, labels: "map", point_labels: [1], selected: [1] }) });
+    widget("threshold").callback(0.4); await wait(550); // the second mask is only there because of an old click
+    const oldClick = [status.textContent, overlay.green];
+    Object.assign(widget("mode"), { value: "clicked" }).callback(); node.onRemoved();
+    return { text, clicked, green, oldClick, back: status.textContent };
+  },
+  async miss() {
+    newNode(); await wait(200);
+    detect = async () => ({ ok: true, status: 200, json: async () => ({ width: 10, height: 10, count: 2, n_detected: 2, labels: "map", point_labels: [-1], selected: [] }) });
+    overlay.fire("click", { clientX: 20, clientY: 50 }); await wait(30); node.onRemoved();
+    return status.textContent;
+  },
 };
 const out = {};
 for (const [name, run] of Object.entries(scenarios)) {
@@ -574,4 +601,25 @@ def test_page_drops_outdated_preview_requests(browser):
 def test_page_keeps_the_saved_height_of_the_node(browser):
     r = browser["height"]
     assert r["saved"] == 1200
-    assert r["fresh"] == r["picked"] > r["tooSmall"] == 370  # 370: everything still fits
+    assert r["fresh"] == r["picked"] > r["tooSmall"] == 406  # 406: everything still fits
+
+
+def test_page_selects_with_the_keyboard(browser):
+    r = browser["keyboard"]
+    assert r["early"] == ["Press an arrow key first to go to a match.", "[]"]
+    assert r["first"] == ["Match 1 of 2. Enter selects it, Shift+Enter adds it.", "[]"]
+    assert r["one"][0].startswith("1 selected of 2") and len(json.loads(r["one"][1])) == 1
+    assert r["both"][0].startswith("2 selected of 2") and len(json.loads(r["both"][1])) == 2
+    assert r["stopped"] == 0  # the other keys stay ComfyUI's
+
+
+def test_page_says_that_each_detected_uses_every_match(browser):
+    r = browser["everyMatch"]
+    assert r["text"] == "2 found, all used. Clicks do not count."
+    assert r["clicked"] == "[]" and r["green"] == 100
+    assert r["oldClick"] == ["1 found, all used. Clicks do not count.", 50]
+    assert r["back"].startswith("1 selected of 2")
+
+
+def test_page_says_that_a_click_found_nothing(browser):
+    assert browser["miss"] == "Nothing found at the red cross. Click the middle of the person."
