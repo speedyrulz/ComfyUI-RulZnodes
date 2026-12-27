@@ -38,7 +38,7 @@ import torch
 import torch.nn.functional as F
 
 
-def _normalize_mask(mask: torch.Tensor) -> torch.Tensor:
+def _normalize_mask(mask: torch.Tensor, node="RulZ Mask Intelligent Crop") -> torch.Tensor:
     """Return the mask as a float tensor shaped [B, H, W]."""
     if mask.dim() == 2:
         mask = mask.unsqueeze(0)
@@ -49,9 +49,9 @@ def _normalize_mask(mask: torch.Tensor) -> torch.Tensor:
         elif mask.shape[-1] == 1:
             mask = mask[..., 0]
         else:
-            raise ValueError(f"RulZ Mask Intelligent Crop: unsupported mask shape {tuple(mask.shape)}, connect a MASK ([B,H,W])")
+            raise ValueError(f"{node}: unsupported mask shape {tuple(mask.shape)}, connect a MASK ([B,H,W])")
     elif mask.dim() != 3:
-        raise ValueError(f"RulZ Mask Intelligent Crop: unsupported mask shape {tuple(mask.shape)}, connect a MASK ([B,H,W])")
+        raise ValueError(f"{node}: unsupported mask shape {tuple(mask.shape)}, connect a MASK ([B,H,W])")
     return mask.float()
 
 

@@ -195,7 +195,7 @@ too small, blurry, or near-copies of another image, and gives the good ones and 
 report. It deletes and changes nothing.
 
 Put it between a loader and a captioning node. To compare images with each other, they have to arrive together, so use
-**RulZ Load Image Batch (HEIC)** with **output_mode** on (**all images as a list**):
+**RulZ Load Image Batch (HEIC)** with **output_mode** on (**list**):
 
 `RulZ Load Image Batch (HEIC) -> RulZ Dataset Check -> a Vision node -> RulZ Save Image`
 
@@ -268,7 +268,7 @@ images like **Save Image** does.
   **one answer per image**, each image gets its own caption. The same goes for a list of file names, and for a list
   of images with an animated file in it: all the frames together are counted. With any other number of captions or
   names, or with the same batch twice in a row in a list, the whole batch is saved once for each of them.
-- With lists (for example **RulZ Load Image Batch (HEIC)** in **all images as a list** mode), each image is saved on
+- With lists (for example **RulZ Load Image Batch (HEIC)** in **list** mode), each image is saved on
   its own, so it keeps its own name and gets its own caption.
 - With `add number`, a name counts as taken when the image or, with a caption, its caption file exists.
 - With `overwrite`, images of one run that have the same name (`cats/1.png` and `dogs/1.png`, or one typed name for a

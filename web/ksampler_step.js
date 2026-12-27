@@ -58,11 +58,12 @@ app.registerExtension({
         // Display only, as on RulZ Simple Load Image Batch.
         w = this.addWidget("text", "last run", "", () => {}, { serialize: false, read_only: true });
         w.onClick = () => {};
+        // Nodes 2.0 drops the "last run" label when a long sampler name leaves no room for it.
+        if (globalThis.LiteGraph?.vueNodesMode && this.size[0] < 340) this.setSize([340, this.size[1]]);
       }
       w.value = text;
       const size = this.computeSize();
-      // 340: Nodes 2.0 drops the "last run" label when a long sampler name leaves no room for it.
-      this.setSize([Math.max(this.size[0], size[0], 340), Math.max(this.size[1], size[1])]);
+      this.setSize([Math.max(this.size[0], size[0]), Math.max(this.size[1], size[1])]);
       app.graph.setDirtyCanvas(true, true);
     };
   },

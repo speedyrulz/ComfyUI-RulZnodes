@@ -128,8 +128,8 @@ function updateStatus(node) {
     // With an empty list a run still loads the picture the node shows.
     if (!n) status.value = comboWidget(node)?.value ? "empty, runs image above" : "drop images here";
     else if (modeLinked(node)) status.value = `${count}, output_mode is connected`;
-    else if (spent) status.value = listMode(node) ? `${count}, already sent` : "done, last image stays";
-    else status.value = listMode(node) ? `${count}, sent as one list` : `${count} available`;
+    else if (listMode(node)) status.value = `${count}, ${spent ? "already sent" : "sent as one list"}`;
+    else status.value = spent && n === 1 ? "done, last image stays" : `${count} available`;
   }
   app.graph.setDirtyCanvas(true, true);
 }

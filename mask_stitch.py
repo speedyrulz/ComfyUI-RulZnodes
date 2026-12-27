@@ -266,7 +266,7 @@ def _stitch_one(original, edited, crop_box, blend="mask", feather_px=16, grow_px
     original, edited = _match_batch(original, edited, "original", "edited")
 
     if blend == "mask" and mask is not None:
-        m = _normalize_mask(mask)
+        m = _normalize_mask(mask, node="RulZ Mask Stitch")
         if m.shape[0] == 0:  # SAM3 Detect with individual_masks on: nothing found
             m = m.new_zeros((1, bh, bw))
         # An edit that is as large as the image too may have been upscaled together with its mask.

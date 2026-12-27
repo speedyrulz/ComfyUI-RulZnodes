@@ -144,7 +144,8 @@ function setup(node) {
   // for the current points.
   const state = {
     map: null,
-    count: 0, // matches the server found
+    count: 0, // matches the server found, those at clicked points included
+    detected: 0, // the first of them, found without a click: "each detected" takes only these
     selected: new Set(),
     pointLabels: [],
     hover: 0,
@@ -262,7 +263,8 @@ function setup(node) {
     for (let i = 0; i < map.labels.length; i++) {
       const label = map.labels[i];
       if (!label) continue;
-      const c = every || state.selected.has(label - 1) ? COLOR_SELECTED : label === state.hover ? COLOR_HOVER : COLOR_OTHER;
+      const used = every ? label <= state.detected : state.selected.has(label - 1);
+      const c = used ? COLOR_SELECTED : label === state.hover ? COLOR_HOVER : COLOR_OTHER;
       const o = i * 4;
       data[o] = c[0];
       data[o + 1] = c[1];
@@ -301,7 +303,7 @@ function setup(node) {
 
   function describe() {
     if (state.pictureFailed) return CANNOT_DISPLAY;
-    const count = state.count;
+    const count = everyMatch() ? state.detected : state.count;
     const n = state.selected.size;
     if (everyMatch()) {
       if (!count) return "Nothing found. Try a lower threshold.";
@@ -364,6 +366,7 @@ function setup(node) {
       state.selected = new Set(data.selected);
       state.pointLabels = data.point_labels;
       state.count = data.count;
+      state.detected = data.n_detected;
       draw();
       setStatus(describe(), state.pictureFailed);
       showPicture(); // the file may have been replaced since: these masks are for the new one
@@ -529,7 +532,18 @@ function setup(node) {
     if (!state.map) return;
     e.preventDefault();
     e.stopPropagation();
+    if (document.activeElement === overlay) passFocusOn(); // the mouse is in use now
     if (!everyMatch()) pick(toNorm(e), e.shiftKey || e.ctrlKey || e.metaKey);
+  });
+  // Only the keyboard may focus the picture: after a click, Space must still pan ComfyUI's canvas. The focus goes where
+  // the click would have put it otherwise: on the node in Nodes 2.0, nowhere in the classic view.
+  function passFocusOn() {
+    const node = root.closest("[tabindex]");
+    if (node) node.focus({ preventScroll: true });
+    else overlay.blur();
+  }
+  overlay.addEventListener("focus", () => {
+    if (!overlay.matches(":focus-visible")) passFocusOn();
   });
 
   // The matches on the picture from left to right, each with a point that is certainly on it: [{ label, point }].
@@ -642,7 +656,8 @@ function setup(node) {
       if (!state.map) return;
       state.hover = 0;
       draw();
-      setStatus(describe(), state.pictureFailed);
+      // Keep an error or the wait for a running workflow: the map is an older one then.
+      if (!state.isError && !state.waiting) setStatus(describe());
     });
   }
 

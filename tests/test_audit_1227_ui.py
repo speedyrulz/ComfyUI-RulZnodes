@@ -66,3 +66,9 @@ def test_the_browser_names_the_images_it_could_not_send(tmp_path, monkeypatch):
     result = mod._import_all([gone])
     assert result["files"] == [] and result["failed"] == [gone]
     assert result["errors"] == ["gone.png: the file is no longer there. Press Refresh."]
+
+
+def test_mask_stitch_names_itself_when_the_mask_is_wrong():
+    torch = pytest.importorskip("torch")
+    with pytest.raises(ValueError, match="^RulZ Mask Stitch: unsupported mask shape"):
+        load("mask_intelligent_crop")._normalize_mask(torch.zeros(1, 8, 8, 3), node="RulZ Mask Stitch")

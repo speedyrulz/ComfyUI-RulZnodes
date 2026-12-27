@@ -216,7 +216,8 @@ name without folder or extension, e.g. `beach_photo`), `each_mask` (one mask per
   cross, and the status line says so.
 - With the keyboard: Tab to the picture, go through the matches with the arrow keys, and press Enter or Space to
   select the yellow one. Shift+Enter adds or removes it.
-- In `each detected` mode every match is green, because all of them are used, and clicks do nothing.
+- In `each detected` mode every match is green and clicks do nothing. A run uses all of them except those smaller than
+  `min_area_percent`.
 - **Clear selection** removes the selection. The status line under the buttons says how many were found and selected, or why
   the preview is waiting.
 - The selection is saved with the workflow as click positions, so it is cleared when you change the image.

@@ -20,7 +20,9 @@ function getOrCreateWidget(node) {
   }
   widget.options = widget.options || {};
   widget.options.read_only = true;
-  widget.options.getMinHeight = () => 140; // room for the status line and some lines of the answer
+  // Room for the status line and some lines of the answer. A saved node keeps its size until it shows an answer.
+  widget.rulzRoomy = true;
+  widget.options.getMinHeight = () => (widget.rulzRoomy ? 140 : undefined);
   // Display only: never saved with the workflow and never sent to the backend as an input.
   widget.options.serialize = false;
   widget.serialize = false;
@@ -30,6 +32,7 @@ function getOrCreateWidget(node) {
 
 function show(node, status, answers) {
   const widget = getOrCreateWidget(node);
+  widget.rulzRoomy = true;
   const parts = [];
   if (status) parts.push(status);
   if (answers.length === 1) {
@@ -55,6 +58,13 @@ app.registerExtension({
     nodeType.prototype.onNodeCreated = function () {
       const r = onNodeCreated?.apply(this, arguments);
       getOrCreateWidget(this);
+      return r;
+    };
+
+    const onConfigure = nodeType.prototype.onConfigure;
+    nodeType.prototype.onConfigure = function () {
+      const r = onConfigure?.apply(this, arguments);
+      getOrCreateWidget(this).rulzRoomy = false;
       return r;
     };
 

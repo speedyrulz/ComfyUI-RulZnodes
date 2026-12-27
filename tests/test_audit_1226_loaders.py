@@ -799,7 +799,9 @@ node.widgets.find((w) => w.name === "clear list").callback(); seen.push(line());
 widget(node, "output_mode").value = true;
 addImages(node, ["c", "d"]);
 await run(node, { other: own }); seen.push(line());
+widget(node, "output_mode").value = false;
+updateStatus(node); seen.push(line());  // two still wait, one run each
 console.log(JSON.stringify(seen));
 """)
     assert out == ["2 images available", "1 image available", "done, last image stays", "empty, runs image above",
-                   "2 images, already sent"]
+                   "2 images, already sent", "2 images available"]

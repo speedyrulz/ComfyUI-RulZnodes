@@ -436,7 +436,8 @@ async function open(path) {
 
   const from = dir;
   const active = document.activeElement;
-  const keepFocus = dirList.contains(active) || list.contains(active) || active === upButton;
+  // For the keyboard only: after a click, Space must still pan ComfyUI's canvas.
+  const keepFocus = (dirList.contains(active) || list.contains(active) || active === upButton) && active.matches(":focus-visible");
   if (data.path !== dir) selected.clear();
   dir = data.path;
   parent = data.parent;
@@ -560,7 +561,7 @@ async function useFolder() {
     t.send(node, dir);
     toast("success", `${t.title} now reads ${dir}${note}.`);
     if (!images.length) {
-      toast("warn", "This folder has no images of its own. To read its subfolders, turn on \"include subfolders\" on the node.");
+      toast("warn", "This folder has no images of its own. To read its subfolders, turn on recursive on the node.");
     }
   } catch (e) {
     console.error("[RulZ Image Browser] could not set the folder", e);
@@ -717,24 +718,27 @@ targetSelect.onchange = () => {
   store(STORE_TARGET, target.type);
   updateCount();
 };
-allButton.onclick = () => {
-  const focused = document.activeElement === allButton;
+// These three move the focus for the keyboard only (a mouse click has a `detail` of 1 or more).
+allButton.onclick = (e) => {
+  const focused = e.detail === 0 && document.activeElement === allButton;
   for (const image of shown) selected.add(image.path);
   applySelection();
   if (focused && allButton.disabled) noneButton.focus(); // a disabled button cannot keep the focus
 };
-noneButton.onclick = () => {
-  const focused = document.activeElement === noneButton;
+noneButton.onclick = (e) => {
+  const focused = e.detail === 0 && document.activeElement === noneButton;
   selected.clear();
   applySelection();
   if (focused) (allButton.disabled ? filterInput : allButton).focus();
 };
-loadButton.onclick = async () => {
-  const focused = document.activeElement === loadButton;
+loadButton.onclick = async (e) => {
+  const focused = e.detail === 0 && document.activeElement === loadButton;
+  const sent = list.querySelector(".rulz-ib-item.selected");
   await (target.folder ? useFolder() : loadSelected());
   // The button is disabled while it works, and after sending there is nothing selected.
   if (focused && focusLost()) {
-    (loadButton.disabled ? list.querySelector(".rulz-ib-item") ?? targetSelect : loadButton).focus();
+    // Without scrolling, so the place in a long folder is kept.
+    (!loadButton.disabled ? loadButton : sent?.isConnected ? sent : targetSelect).focus({ preventScroll: true });
   }
 };
 // The pane's buttons and menus have no key handlers of their own, so without this
