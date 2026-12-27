@@ -250,7 +250,9 @@ def test_model_clip_vae_load_passes_only_the_settings_it_was_given(lmcv):
 # ---------------------------------------------------------------- load_image_reference
 
 @pytest.fixture
-def ref():
+def ref(monkeypatch):
+    progress = types.SimpleNamespace(update=lambda n: None)
+    monkeypatch.setattr(sys.modules["comfy.utils"], "ProgressBar", lambda total: progress, raising=False)
     return load("load_image_reference")
 
 

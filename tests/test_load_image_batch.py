@@ -17,11 +17,19 @@ def _folder_with_images(path, n):
     return path
 
 
+def _positions(state_file):
+    """The saved position of each folder, without the file names stored next to it."""
+    with open(state_file, encoding="utf-8") as f:
+        return {key: value for key, value in json.load(f).items() if not key.endswith("|names")}
+
+
 def test_corrupt_progress_file_is_kept_not_overwritten(dirs, tmp_path, monkeypatch):
     mod = load("load_image_batch")
     state_file = os.path.join(dirs["user"], "rulznodes", "batch_state.json")
     monkeypatch.setattr(mod, "STATE_FILE", state_file)
     monkeypatch.setattr(mod, "_LEGACY_STATE_FILE", os.path.join(str(tmp_path), "no-legacy.json"))
+    for name in ("_unsaved", "_known", "_blind"):
+        monkeypatch.setattr(mod, name, {})
     os.makedirs(os.path.dirname(state_file))
     broken = '{"C:/other/folder": 7, "D:/third": '  # cut off mid-write
     with open(state_file, "w", encoding="utf-8") as f:
@@ -37,8 +45,7 @@ def test_corrupt_progress_file_is_kept_not_overwritten(dirs, tmp_path, monkeypat
     with open(os.path.join(os.path.dirname(state_file), kept[0]), encoding="utf-8") as f:
         assert f.read() == broken
     # And the run still worked and saved fresh progress.
-    with open(state_file, encoding="utf-8") as f:
-        assert json.load(f) == {os.path.abspath(folder): 1}
+    assert _positions(state_file) == {os.path.abspath(folder): 1}
 
 
 def test_missing_progress_does_not_create_corrupt_file(dirs, tmp_path, monkeypatch):
@@ -101,6 +108,8 @@ def test_damaged_folder_entry_starts_from_the_first_image(dirs, tmp_path, monkey
 def _node(mod, tmp_path, monkeypatch):
     monkeypatch.setattr(mod, "STATE_FILE", str(tmp_path / "batch_state.json"))
     monkeypatch.setattr(mod, "_LEGACY_STATE_FILE", str(tmp_path / "no-legacy.json"))
+    for name in ("_unsaved", "_known", "_blind"):
+        monkeypatch.setattr(mod, name, {})
     return mod.LoadImageBatchSimple()
 
 
@@ -206,8 +215,7 @@ def test_recursive_keeps_its_own_progress_and_old_progress_carries_over(dirs, tm
     assert node.load(folder, False, True)["result"][1] == "img10.png"
     assert node.load(folder, False, True, True)["result"][1] == "a/img2.png"
     assert node.load(folder, False, True, True)["result"][1] == "a/img10.png"
-    saved = json.loads(state.read_text(encoding="utf-8"))
-    assert saved == {folder: 0, folder + "|recursive": 2}
+    assert _positions(state) == {folder: 0, folder + "|recursive": 2}
 
 
 def test_empty_subfolder_tree_fails_validation(dirs, tmp_path):

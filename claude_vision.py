@@ -6,19 +6,23 @@ Claude's reply and a summary of its thinking. You pick the model and how hard it
 - The API key comes from the `api_key` input, else the `ANTHROPIC_API_KEY` environment variable, else the first
   line of `anthropic_api_key.txt` in this folder, else whatever the SDK finds itself (`ANTHROPIC_AUTH_TOKEN` or
   an `ant auth login` profile). The key is never logged.
-- The model list is fetched from the API once per ComfyUI run (when a key is available at startup) and falls back
-  to a fixed list. A saved workflow that names a model missing from the list still runs.
+- The model list is fetched from the API in the background, once per ComfyUI run, when a key is found (a failed fetch
+  is tried again later). Until then a fixed list is used. A saved workflow that names a model missing from the list
+  still runs.
 - Thinking is sent the way each model family accepts it. Some models cannot turn thinking off, some reject
   certain levels, and older ones take a token budget instead of an effort. `_thinking_plan` holds those rules;
   a request that broke them would come back as HTTP 400. When the node has to bend a setting, the status line says so.
-- The request is streamed so that the Cancel button of ComfyUI works while Claude is still writing.
+- The request runs in a thread of its own, so the Cancel button of ComfyUI works at once, also while Claude is silent.
 - Several prompts (a list wired into `prompt`) or `one answer per image` give one request, and one answer, each.
 """
 import base64
+import concurrent.futures
 import io
+import json
 import logging
 import os
 import re
+import socket
 import threading
 
 import numpy as np
@@ -26,8 +30,9 @@ import torch
 from PIL import Image
 
 import comfy.model_management
+from server import PromptServer
 
-from . import llm_cache
+from . import llm_cache, llm_common
 
 logger = logging.getLogger("RulZnodes.claude_vision")
 
@@ -35,7 +40,8 @@ MAX_SEED = 0xFFFFFFFFFFFFFFFF
 THINKING_LEVELS = ["off", "low", "medium", "high", "xhigh", "max"]
 IMAGE_MODES = ["all images in one request", "one answer per image"]
 DEFAULT_MODEL = "claude-opus-5-5"
-FALLBACK_MODELS = ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5", "claude-fable-5-2", "claude-opus-5",
+FALLBACK_MODELS = ["claude-opus-5-5", "claude-opus-5-6", "claude-sonnet-5-6", "claude-sonnet-5-5", "claude-haiku-5-5",
+                   "claude-fable-5-2", "claude-opus-5",
                    "claude-sonnet-5", "claude-opus-4-8", "claude-haiku-4-5"]
 KEY_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "anthropic_api_key.txt")
 
@@ -49,6 +55,10 @@ FALLBACK_MODELS_WITH_BETA = ("claude-opus-5-5", "claude-fable-5-2", "claude-fabl
 # Thinking token budgets for models that take a budget instead of an effort, by level.
 LEGACY_BUDGETS = {"low": 2048, "medium": 8000, "high": 16000, "xhigh": 32000, "max": 32000}
 HAIKU_45_MAX_OUTPUT = 64000
+# The API takes at most 128 MB per request, prompt and images together.
+MAX_REQUEST = 128_000_000
+POLL = 0.1  # seconds between two looks at ComfyUI's Cancel while Claude works
+REQUEST_THREAD = "RulZ Claude Vision request"
 
 _AUTH_HELP = ("Claude did not accept the credentials (or none were found). Give a valid key in the api_key input, "
               "set the ANTHROPIC_API_KEY environment variable, put the key on the first line of anthropic_api_key.txt "
@@ -58,9 +68,6 @@ _AUTH_HELP = ("Claude did not accept the credentials (or none were found). Give 
 MIN_SDK = "0.108.0"
 _OLD_SDK_HELP = ("The installed anthropic package is too old for RulZ Claude Vision (it needs {min} or newer, "
                  "found {found}). Run: pip install -U anthropic (with ComfyUI's own Python), then restart ComfyUI.")
-
-_MODEL_CACHE = None
-_MODEL_LOCK = threading.Lock()
 
 
 def _at(values, index, default=None):
@@ -81,14 +88,7 @@ def _import_anthropic():
 
 def _key_from_file():
     """First non-empty line of anthropic_api_key.txt next to this module, or ''."""
-    try:
-        with open(KEY_FILE, "r", encoding="utf-8-sig") as f:
-            for line in f:
-                if line.strip():
-                    return line.strip()
-    except OSError:
-        pass
-    return ""
+    return llm_common.read_key_file(KEY_FILE)
 
 
 def _resolve_key(widget_key=""):
@@ -104,31 +104,46 @@ def _make_client(widget_key="", **kwargs):
     return anthropic.Anthropic(**kwargs)
 
 
-def get_models():
-    """The model ids for the dropdown: the live list when a key allows, else the fixed one. Fetched once."""
-    global _MODEL_CACHE
-    with _MODEL_LOCK:
-        if _MODEL_CACHE is not None:
-            return list(_MODEL_CACHE)
-        models = []
-        key = _resolve_key("")
-        if key:
-            try:
-                client = _make_client("", timeout=5.0, max_retries=0)
-                for count, item in enumerate(client.models.list(limit=100)):
-                    if count >= 300:
-                        break
-                    model_id = getattr(item, "id", "")
-                    if isinstance(model_id, str) and model_id.startswith("claude-") and model_id not in models:
-                        models.append(model_id)
-            except Exception as e:  # no network, a bad key, a missing package: use the fixed list
-                logger.info("RulZ Claude Vision: model list not fetched (%s); using the built-in list", type(e).__name__)
-                models = []
-        if not models:
-            models = list(FALLBACK_MODELS)
-        models = [DEFAULT_MODEL] + [model for model in models if model != DEFAULT_MODEL]
-        _MODEL_CACHE = models
-        return list(models)
+def _fetch_models():
+    """The Claude ids the API lists for the key, or [] when it cannot be asked. Runs in a thread of its own."""
+    models = []
+    try:
+        client = _make_client("", timeout=5.0, max_retries=0)
+        for count, item in enumerate(client.models.list(limit=100)):
+            if count >= 300:
+                break
+            model_id = getattr(item, "id", "")
+            if isinstance(model_id, str) and model_id.startswith("claude-") and model_id not in models:
+                models.append(model_id)
+    except Exception as e:  # no network, a bad key, a missing package: use the fixed list
+        logger.info("RulZ Claude Vision: model list not fetched (%s); using the built-in list", type(e).__name__)
+        return []
+    return models
+
+
+_MODELS = llm_common.ModelList(_fetch_models)
+
+
+def get_models(wait=None):
+    """The model ids for the dropdown: the live list once it was fetched with a key, else the fixed one.
+    `wait` is for ModelList.get: 0 only starts the fetch."""
+    models = (_MODELS.get(wait) if _resolve_key("") else None) or FALLBACK_MODELS
+    return [DEFAULT_MODEL] + [model for model in models if model != DEFAULT_MODEL]
+
+
+async def _on_server_start(_app):
+    get_models(wait=0)
+
+
+def _fetch_at_startup():
+    """Fetch the model list when ComfyUI's server starts, so the first page load does not wait for it.
+
+    Not already while this file loads: the fetch imports the anthropic package in a thread, and another node pack that
+    ComfyUI loads at that moment and that imports a part of the package too can fail with an import deadlock error."""
+    try:
+        PromptServer.instance.app.on_startup.append(_on_server_start)
+    except (AttributeError, RuntimeError):  # no server, or it runs already: the first INPUT_TYPES starts the fetch
+        pass
 
 
 def _is(model, base):
@@ -194,7 +209,7 @@ def _thinking_plan(model, level, max_tokens):
             notes.append("xhigh is not available on this model; used high")
         return adaptive, level, max_tokens, notes
 
-    # claude-opus-5-5, claude-fable-5*, claude-mythos-* and any newer model: thinking cannot be switched off.
+    # Opus 5.5 and 5.6, Sonnet 5.6, claude-fable-5*, claude-mythos-* and any newer model: thinking cannot be turned off.
     if level == "off":
         notes.append(f"off is not available on {_pretty(model)}; used low")
         level = "low"
@@ -256,15 +271,126 @@ def run_encoder(encoder=None):
     every prompt, so the same frame comes again and again. Only the last one is kept, so a run of many different
     images holds no more encoded data than before.
 
-    `encoder` is how a node calls its own module-global `encode_image` (so a patched one is used); default: this module's."""
+    `encoder` is how a node calls its own module-global `encode_image` (so a patched one is used); default: this module's.
+    Cancel is looked at before each image, because a large one takes seconds."""
     last = []
 
     def encode(frame):
+        comfy.model_management.throw_exception_if_processing_interrupted()
         key = (frame.data_ptr(), tuple(frame.shape), tuple(frame.stride()), frame.dtype, str(frame.device))
         if not last or last[0][0] != key:
             last[:] = [(key, (encoder or encode_image)(frame))]
         return last[0][1]
     return encode
+
+
+def _fit_request(images, text_size):
+    """The image blocks of one request so that they fit in it next to `text_size` characters of prompt, and a note
+    for the status line or None. Unchanged when they fit; else sent as JPEG, and an error when that is not enough."""
+    def size(blocks):
+        return text_size + sum(len(block["source"]["data"]) + 100 for block in blocks)  # 100: the JSON around it
+
+    if size(images) <= MAX_REQUEST:
+        return images, None
+    smaller = []
+    for block in images:
+        comfy.model_management.throw_exception_if_processing_interrupted()
+        if block["source"]["media_type"] == "image/png":
+            data = _jpeg(Image.open(io.BytesIO(base64.b64decode(block["source"]["data"]))))
+            if len(data) < len(block["source"]["data"]):
+                block = {"type": "image", "source": {"type": "base64", "media_type": "image/jpeg", "data": data}}
+        smaller.append(block)
+    if size(smaller) > MAX_REQUEST:
+        raise RuntimeError(f"The {len(images)} images of this request are too big together: {size(smaller) / 1e6:.0f} MB, "
+                           f"and Claude takes at most {MAX_REQUEST // 1_000_000} MB in one request. Send fewer or smaller "
+                           f"images, or set image_mode to 'one answer per image'.")
+    return smaller, f"images sent as JPEG to fit the {MAX_REQUEST // 1_000_000} MB request limit"
+
+
+class _Stopped(BaseException):
+    """Ends a request thread after Cancel. Not an Exception: the SDK would take that for a network error and retry."""
+
+
+class _Connection:
+    """The network connection of one SDK client, so that Cancel can cut it from another thread.
+
+    A thread that waits for data does not notice when its client is closed, and the SDK would send a failed request
+    again. So this is told by httpx about every request (retries too) and every new connection."""
+
+    def __init__(self):
+        self.streams, self.stopped = [], False
+
+    @classmethod
+    def of(cls, client):
+        """The _Connection of `client`, set up on its first request."""
+        known = getattr(client, "rulz_connection", None)
+        if known is None:
+            known = cls()
+            hooks = getattr(getattr(client, "_client", None), "event_hooks", None)
+            if hooks is not None:  # without them Cancel still returns at once, but the request ends by itself
+                hooks["request"].append(known.on_request)
+                client.rulz_connection = known
+        return known
+
+    def on_request(self, request):
+        if self.stopped:
+            raise _Stopped
+        request.extensions = {**request.extensions, "trace": self.on_event}
+
+    def on_event(self, name, info):
+        stream = info.get("return_value") if name.endswith(".complete") else None
+        if hasattr(stream, "get_extra_info"):  # a new connection, or the same one after its TLS handshake
+            self.streams.append(stream)
+            if self.stopped:
+                self.cut()
+
+    def cut(self):
+        self.stopped = True
+        for stream in list(self.streams):
+            try:
+                # Wakes the request thread, and Claude's server sees it. Not sock.shutdown(): on a TLS socket that
+                # switches the encryption off first, and an upload still running could send a piece as plain text.
+                socket.socket.shutdown(stream.get_extra_info("socket"), socket.SHUT_RDWR)
+            except (TypeError, OSError):  # closed already
+                pass
+
+
+def _final_message(client, open_stream, request):
+    """Send `request` and return Claude's finished message, or None when the stream held none.
+
+    The SDK can be silent for minutes (before the answer starts, between two thoughts, before a retry), so it runs in
+    a thread while this one looks at Cancel. An error in the thread is raised here."""
+    comfy.model_management.throw_exception_if_processing_interrupted()
+    connection, stopped, answer = _Connection.of(client), threading.Event(), concurrent.futures.Future()
+
+    def work(answer):
+        try:
+            with open_stream(**request) as stream:
+                for _event in stream:
+                    if stopped.is_set():
+                        raise _Stopped
+                try:
+                    final = stream.get_final_message()
+                except AssertionError:  # the SDK's way to say that no message came
+                    final = None
+            answer.set_result(final)
+        except BaseException as e:
+            answer.set_exception(e)
+        finally:
+            answer = None  # an error holds this frame: no reference cycle, or the images would stay in memory
+
+    threading.Thread(target=work, args=(answer,), daemon=True, name=REQUEST_THREAD).start()
+    try:
+        while not concurrent.futures.wait([answer], timeout=POLL).done:
+            comfy.model_management.throw_exception_if_processing_interrupted()
+    except BaseException:  # Cancel: nothing may go on in the background
+        stopped.set()
+        connection.cut()
+        raise
+    try:
+        return answer.result()
+    finally:
+        answer = None  # as above
 
 
 def _status_line(requested, final, level, notes):
@@ -295,6 +421,9 @@ def ask_claude(client, model, level, system_prompt, prompt, images, max_tokens):
     anthropic = _import_anthropic()
     thinking, effort, max_tokens, notes = _thinking_plan(model, level, int(max_tokens))
 
+    images, note = _fit_request(images, len(json.dumps([system_prompt, prompt])) + 1000)
+    if note:
+        notes.append(note)
     content = list(images)
     if prompt:
         content.append({"type": "text", "text": prompt})
@@ -313,11 +442,7 @@ def ask_claude(client, model, level, system_prompt, prompt, images, max_tokens):
         open_stream = client.messages.stream
 
     try:
-        comfy.model_management.throw_exception_if_processing_interrupted()
-        with open_stream(**request) as stream:
-            for _event in stream:
-                comfy.model_management.throw_exception_if_processing_interrupted()
-            final = stream.get_final_message()
+        final = _final_message(client, open_stream, request)
     except anthropic.AuthenticationError as e:
         raise RuntimeError(_AUTH_HELP) from e
     except TypeError as e:  # the SDK raises this when it finds no credentials at all
@@ -345,6 +470,8 @@ def ask_claude(client, model, level, system_prompt, prompt, images, max_tokens):
         raise RuntimeError(f"Claude request for {model} failed ({type(e).__name__}): {e}") from e
 
     stop = getattr(final, "stop_reason", None)
+    if stop is None:  # a proxy or VPN closed the stream early: what came is only a part of the answer
+        raise RuntimeError(f"The connection to Claude ended before {model} finished its answer.")
     if stop == "refusal":
         details = getattr(final, "stop_details", None)
         category = getattr(details, "category", None) or "unspecified"
@@ -352,7 +479,7 @@ def ask_claude(client, model, level, system_prompt, prompt, images, max_tokens):
         raise RuntimeError(f"Claude declined this request ({model}): category {category}: {explanation}")
     if stop == "max_tokens":
         notes.append("cut off at max_tokens")
-    elif stop is not None and stop not in ("end_turn", "stop_sequence", "tool_use"):
+    elif stop not in ("end_turn", "stop_sequence", "tool_use"):
         notes.append(f"stopped early: {stop}")
     text, thoughts = _blocks(final)
     if not text.strip() and stop != "max_tokens":
@@ -368,8 +495,8 @@ class RulZClaudeVision:
         return {
             "required": {
                 "model": (get_models(), {"default": DEFAULT_MODEL,
-                                         "tooltip": "Which Claude model answers. The list comes from your account when a key was set "
-                                                    "at startup, else a built-in one."}),
+                                         "tooltip": "Which Claude model answers. The list comes from your account when a key is set "
+                                                    "outside the workflow, else it is a built-in one."}),
                 "thinking": (THINKING_LEVELS, {"default": "medium",
                                                "tooltip": "How hard Claude thinks before it answers. Higher is slower and costs more. "
                                                           "Some models cannot switch thinking off; the status line says when a level was changed."}),
@@ -400,8 +527,8 @@ class RulZClaudeVision:
     def VALIDATE_INPUTS(cls, model=None):
         # Naming `model` here makes ComfyUI skip its dropdown check for that input only, so a workflow saved
         # with a model that is not in today's list (or when the list could not be fetched) still runs. No
-        # **kwargs: with them ComfyUI would skip the checks of every input. A linked model arrives as None.
-        value = model[0] if isinstance(model, list) and model else model
+        # **kwargs: with them ComfyUI would skip the checks of every input. A linked model arrives as (None,).
+        value = model[0] if isinstance(model, (list, tuple)) and model else model
         if value is None or (isinstance(value, str) and value.strip().startswith("claude-")):
             return True
         return "Pick a Claude model: its id must start with claude-."
@@ -429,7 +556,7 @@ class RulZClaudeVision:
 
         # One job per item of the list inputs, paired by position (a shorter list repeats its last item),
         # and per image when asked.
-        jobs = []
+        jobs, empty = [], set()  # empty: the jobs whose connected image batch holds no image
         paired = (prompt, image, system_prompt, seed)
         for i in range(max(1, *(len(values or []) for values in paired))):
             text = str(_at(prompt, i, "") or "").strip()
@@ -443,6 +570,8 @@ class RulZClaudeVision:
                 if len(frames) > MAX_IMAGES:
                     raise ValueError(f"Claude takes at most {MAX_IMAGES} images in one request and {len(frames)} were given. "
                                      f"Use image_mode 'one answer per image' or send fewer.")
+                if picture is not None and not frames:
+                    empty.add(len(jobs))
                 jobs.append((text, system, frames, number))
         for text, _system, frames, _number in jobs:
             if not text and not frames:
@@ -459,6 +588,7 @@ class RulZClaudeVision:
         encode = run_encoder(lambda frame: encode_image(frame))  # the jobs hold every frame for the whole run, so a key cannot be reused by another tensor
         answers, thoughts, statuses = [], [], []
         for text, system, frames, number in jobs:
+            @llm_common.request_number(len(answers), len(jobs), cache_mode)
             def send(text=text, system=system, frames=frames):
                 blocks = [encode(frame) for frame in frames]
                 return ask_claude(client(), model_id, level, system, text, blocks, tokens)
@@ -469,10 +599,14 @@ class RulZClaudeVision:
                 send)
             answers.append(answer)
             thoughts.append(thought)
+            if len(statuses) in empty:
+                status = llm_common.add_note(status, llm_common.EMPTY_BATCH_NOTE)
             statuses.append(status)
             logger.info("RulZ Claude Vision: %s", status)
         return {"ui": {"text": ["\n".join(statuses)], "generated": answers}, "result": (answers, thoughts)}
 
+
+_fetch_at_startup()
 
 NODE_CLASS_MAPPINGS = {"RulZClaudeVision": RulZClaudeVision}
 NODE_DISPLAY_NAME_MAPPINGS = {"RulZClaudeVision": "RulZ Claude Vision"}

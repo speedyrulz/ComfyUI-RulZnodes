@@ -32,6 +32,9 @@ app.registerExtension({
       for (const [name, control] of PAIRS) {
         const w = this.widgets?.find((w) => w.name === control);
         if (!w) continue;
+        // Only the browser uses the switch. Sent as it is, changing it would make ComfyUI sample a finished
+        // image again, so the prompt always says "fixed". The saved workflow keeps the real setting.
+        w.serializeValue = () => "fixed";
         // ComfyUI calls this once per queued run, after the run's values were sent.
         const afterQueued = w.afterQueued;
         w.afterQueued = (...args) => {

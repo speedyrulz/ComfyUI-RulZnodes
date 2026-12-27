@@ -52,13 +52,13 @@ Together they let you edit a person (or anything masked) at full resolution and 
 | Input | Description |
 |---|---|
 | `original` | The image that went into the crop node. |
-| `edited` | The crop after editing. It can be any size (an upscale, a resize to a multiple of 64): it is resized back to the crop box. |
+| `edited` | The crop after editing. It can be any size (an upscale, a resize to a multiple of 64): it is resized back to the crop box. Resize the crop with its whole content, not cut or padded: in **RulZ Resize Image Advanced** set `keep_proportion` to `resize` or `stretch` (its default, `crop`, cuts the sides off, and the paste comes back distorted). |
 | `crop_box` | The `crop_box` output of the crop node. A box from a different-sized image stops the run with an error. |
 | `blend` | `mask` (default): paste only where `mask` is, so the background of the crop stays as it was. Without a mask connected, the whole crop is pasted. `whole crop`: paste the whole crop. |
-| `feather_px` | Width of the soft edge, in pixels of the original. 0 to 256, default `16`. `0` is a hard edge. The sides of the crop box that are inside the image also fade out over this width, so no seam shows where the crop ends; sides on the image border don't fade. |
+| `feather_px` | Width of the soft edge, in pixels of the original. 0 to 256, default `16`. `0` is a hard edge. The sides of the crop box that are inside the image also fade out over this width, so no seam shows where the crop ends; sides on the image border don't fade. An area narrower than about twice this width is never pasted at full strength, so lower it for small masks (an eye, a distant face). |
 | `grow_px` | Grows the mask by this many pixels before feathering, or shrinks it when negative. -128 to 128, default `0`. |
 | `resize_method` | How `edited` is resized back to the box when its size changed: `lanczos` (default), `bicubic`, `bilinear`, `area` or `nearest-exact`. |
-| `mask` (optional) | The cropped mask: the `mask` output of the crop node, or an edited version of it. Any size; it is resized to the box. |
+| `mask` (optional) | The cropped mask: the `mask` output of the crop node, or an edited version of it, not the full mask that went into the crop node. Any size; it is resized to the box. An empty mask pastes nothing. |
 | `combine_list` (optional) | For crops that come as a list, such as one per person from Person Select's `each_mask`. Off (**one per item**, default): one image per crop, each with only that crop's edit. On (**one image**): every crop is pasted into the same image, one after the other. |
 
 | Output | Description |
@@ -67,6 +67,9 @@ Together they let you edit a person (or anything masked) at full resolution and 
 | `blend_mask` | Where and how strongly the edit was pasted (1 = fully), in the original's coordinates. Useful to check the feathering. |
 
 - With `feather_px` at `0`, stitching an unedited crop gives back the original exactly.
+- The console shows a warning when the result is probably not what you want: the edit has another shape than the
+  crop, the mask is empty, the mask is the full-size one instead of the cropped one, or `feather_px` is too wide for
+  the edit to reach full strength. The output is made all the same.
 - **Batches:** an edit with one frame is pasted into every frame of the original, and a single original takes
   every frame of an edit. Other mismatched frame counts stop the run with an error.
 - **Lists:** with a list of masks (one person each, for example), the crop and edit run once per item. With
@@ -92,19 +95,19 @@ No dependency on ComfyUI-KJNodes.
 | `width` / `height` | Target size. Default `512` x `512`. `0` takes that edge from `image_1`: in `resize`, `total_pixels` and the pad modes, and whenever `upscale_mode` is on, it follows `image_1`'s aspect ratio; in `stretch` and `crop` it is `image_1`'s own width or height (as in KJ's original). |
 | `upscale_mode` | `disabled` (default) / `upscale_by` / `total_megapixels`. Applied to the target size (`width` x `height`, or the input size from `use_input_size`), before the `keep_proportion` logic runs. It does not scale `image_1` itself unless the target size comes from it. |
 | `upscale_by` | 0.01 to 100. Multiplies both edges of the target size. |
-| `total_megapixels` | 0.01 to 1000. Rescales the target size (keeping its aspect ratio) to that total pixel count. 1 MP = 1024×1024 px, same as ComfyUI's *ImageScaleToTotalPixels*. After rounding to `divisible_by` the total is approximate. |
+| `total_megapixels` | 0.01 to 1000. Rescales the target size (keeping its aspect ratio) to that total pixel count. 1 MP = 1024×1024 px, same as ComfyUI's *ImageScaleToTotalPixels*. After rounding to `divisible_by` the total is approximate. `keep_proportion` = `resize` fits the image inside that target, so the output has fewer pixels when the two have different shapes; set `use_input_size` to `image_1` to reach the total. |
 | `upscale_method` | `nearest-exact`, `bilinear`, `area`, `bicubic`, `lanczos` (default) or `nvidia_rtx_vsr`. `lanczos` is CPU only: with `device` = `gpu` it stops with an error. |
 | `keep_proportion` | `stretch`, `resize`, `pad`, `pad_edge`, `pad_edge_pixel`, `crop` (default), `pillarbox_blur` or `total_pixels`. |
-| `pad_color` | Colour of the padding, `pad` mode only (the other pad modes use the image's edge or a blur). `R, G, B`, `R, G, B, A`, values from 0 to 1 as fractions, `#RRGGBB`, `#fff`, `#RRGGBBAA`, a colour name or one grey value. An alpha value is dropped for RGB images. Anything it can't read falls back to black with a warning in the console. Default `0, 0, 0`. |
+| `pad_color` | Colour of the padding, `pad` mode only (the other pad modes use the image's edge or a blur). `R, G, B`, `R, G, B, A`, values from 0 to 1 as fractions, `#RRGGBB`, `#fff`, `#RRGGBBAA`, a colour name or one grey value from 0 to 255. The `#` of a six- or eight-digit hex colour can be left out (`ff8800`, `808080`), except when it reads as a number up to 255: `000080` is grey 80, `#000080` is navy. An alpha value is dropped for RGB images. Anything it can't read falls back to black with a warning in the console. Default `0, 0, 0`. |
 | `crop_position` | `center` (default), `top`, `bottom`, `left` or `right`. In `crop` mode it picks the part that is kept; in the pad modes it picks the side the image sits against. |
 | `divisible_by` | 0 to 512, default `32`. All computed sizes are rounded to the **nearest** multiple (KJ's original rounds down), but never below one multiple. `0` or `1` turns rounding off. In the pad modes (`pad`, `pad_edge`, `pad_edge_pixel`, `pillarbox_blur`) the rounded size is the canvas: the image is fitted inside it and the rest is padding, so the output is exactly that size. |
 | `device` (optional) | `cpu` (default) or `gpu`. |
-| `scale_direction` (optional) | `both` (default) / `downscale_only` / `upscale_only`. Limits `upscale_by` and `total_megapixels` against `image_1`'s own pixel count. `downscale_only`: if the target is larger than `image_1`, the output stays at `image_1`'s pixel count instead (e.g. a 3 MP image with `total_megapixels` = 4 comes out at about 3 MP). `upscale_only`: if the target is smaller than `image_1`, the output stays at `image_1`'s pixel count (the same 3 MP image with `total_megapixels` = 2 comes out at about 3 MP; with 4 it is upscaled to 4 MP). The size is still rounded to `divisible_by`, so it can be a few pixels off `image_1`'s. No effect when `upscale_mode` is `disabled`. It sits at the bottom of the node so saved workflows keep their settings. |
+| `scale_direction` (optional) | `both` (default) / `downscale_only` / `upscale_only`. Limits `upscale_by` and `total_megapixels` against `image_1`'s own pixel count. The limit is on the target size, before the `keep_proportion` logic: with `resize`, an image of another shape than `width` x `height` is fitted inside the target and comes out smaller, also with `upscale_only`. Set `use_input_size` to `image_1` to avoid that. `downscale_only`: if the target is larger than `image_1`, the output stays at `image_1`'s pixel count instead (e.g. a 3 MP image with `total_megapixels` = 4 comes out at about 3 MP). `upscale_only`: if the target is smaller than `image_1`, the output stays at `image_1`'s pixel count (the same 3 MP image with `total_megapixels` = 2 comes out at about 3 MP; with 4 it is upscaled to 4 MP). The size is still rounded to `divisible_by`, so it can be a few pixels off `image_1`'s. No effect when `upscale_mode` is `disabled`. It sits at the bottom of the node so saved workflows keep their settings. |
 | `flip_horizontal` (optional) | Off by default. Mirrors `image_1` and its `mask` left to right. The flip comes before the crop or padding, so `crop_position` applies to the mirrored image: `left` keeps the left side of what you see in the output. `image_2` is not affected. |
 
 | Output | Description |
 |---|---|
-| `image` | The resized image. Batches of more than 64 images are processed 64 at a time. |
+| `image` | The resized image. Batches are processed in groups of up to 64 images. With `lanczos`, padding, a flip or the GPU, which need extra memory, the groups are smaller for large images (two at a time at 3840x2160). The result is the same. |
 | `width` / `height` | The output size. |
 | `mask` | The resized mask. In the pad modes it is white over the padding when no mask is connected. With no mask connected in the other modes it is an empty 64×64 mask, and a connected all-black 64×64 mask is treated as no mask (ComfyUI's placeholder). |
 
@@ -133,7 +136,7 @@ a single frame does not fit does the batch run on the CPU.
 | Input | Description |
 |---|---|
 | `image` | Image batch. RGBA is fine; the alpha channel is kept. For a batch, detection uses the median over the frames, so every frame gets the same fix. |
-| `mask` (optional) | White = apply the fix. Overrides `mask_mode`. A face-parsing or SAM skin mask gives the cleanest result. If the mask covers less than 0.5% of the image (this includes an `auto_skin` mask that finds almost no skin), the image passes through unchanged. |
+| `mask` (optional) | White = apply the fix. Overrides `mask_mode`. A face-parsing or SAM skin mask gives the cleanest result. If the mask covers less than 0.5% of the image (this includes an `auto_skin` mask that finds almost no skin, and the mask without frames that **SAM3 Detect** gives with `individual_masks` on when it finds nothing), the image passes through unchanged. |
 | `detect` | `auto` (default) finds the pattern size from the spectrum: cells of about 2 to 33 px. `manual` uses `period_px`. |
 | `period_px` | Pattern cell size in pixels, `manual` mode only. 2 to 256, default `8`. |
 | `band_width` | How wide a band of detail sizes to remove, relative to the detected size. Lower keeps more real pores but may leave some pattern. 0.2 to 3, default `1`. |
@@ -165,6 +168,10 @@ a single frame does not fit does the batch run on the CPU.
 - **Fine striping at 100%:** that's the screen door, which is only fixed inside the mask. For a background that has
   it too, run a second node with `detect` = `manual`, `mask_mode` = `whole_image`, `strength` `0` and
   `screen_door` `1` (`manual`, so `auto` doesn't pass the image through when it finds no honeycomb).
+- **Clean images in the set:** at the default `auto_threshold` nearly every image is changed, also one without any
+  pattern. Clean photos measure about 2 to 6 times the natural level themselves (most of them 2 to 4), and a faint
+  pattern is no higher. To let clean images through, compare the value in `info` for a few images with and without
+  the pattern and set `auto_threshold` between them. `4` to `5` is a good first try; it also skips faint patterns.
 - **Wrong size detected:** `auto` picks the strongest pattern, which can be fabric or hair if the honeycomb is
   faint. `info` shows what it chose; use `manual` in that case.
 
@@ -182,13 +189,13 @@ still appears, and the preview and runs stop with an error that asks you to upda
 
 | Input | Description |
 |---|---|
-| `image` | The image to load, from ComfyUI's `input` folder. **Upload image** or dropping a file on the node adds one (the first file, if you drop several). HEIC/HEIF works when `pillow-heif` is installed. |
+| `image` | The image to load, from ComfyUI's `input` folder. **Upload image** or dropping a file on the node adds one (the first image, if you drop several; a file that is no image is refused). HEIC/HEIF works when `pillow-heif` is installed. TIFF is converted for the preview, since most browsers cannot show it. |
 | `sam3_model` | The SAM 3 checkpoint. Lists every checkpoint, with names containing "sam" first; any other file gives an error. The node loads it itself; no loader node is needed. |
 | `prompt` | What SAM 3 looks for. Default `person`; empty also means `person`. Separate several things with commas, e.g. `person, dog`. A part can set its own maximum, e.g. `person:5, dog:2`. |
 | `max_detections` | Most matches to find per prompt part. 1 to 64, default `20`. |
 | `threshold` | Detection confidence. Lower it if someone is not found. 0 to 1, default `0.5`. |
 | `device` | Where SAM 3 runs. `default` is ComfyUI's main GPU. Pick another GPU (listed by name) to click and queue images while a workflow is using the main GPU. |
-| `mode` (optional) | `clicked` (default): the people you clicked. `each detected`: everyone SAM 3 finds for `prompt`, with no clicking. Clicks are ignored in this mode. |
+| `mode` (optional) | `clicked` (default): the people you clicked. `each detected`: everyone SAM 3 finds for `prompt`, with no clicking. Clicks are ignored in this mode. An empty value (an old workflow) counts as `clicked`. |
 | `min_area_percent` (optional) | `each detected` only: leave out matches that cover less than this share of the image, such as people far in the background. 0 to 100, default `0.5`. |
 
 **Outputs:** `image` (the first frame, for files with several), `mask` (what you clicked; in `each detected`,
@@ -209,6 +216,10 @@ name without folder or extension, e.g. `beach_photo`), `each_mask` (one mask per
 - **Clear selection** removes the selection. The status line next to it says how many were found and selected, or why
   the preview is waiting.
 - The selection is saved with the workflow as click positions, so it is cleared when you change the image.
+  Ctrl+Z takes back a click.
+- Picking an image sets the node's height to suit it. A saved workflow opens with the size you gave the node.
+- If you replace the image file under the same name, the preview shows the new picture with its next update (a
+  click, a changed setting or loading the workflow).
 - The preview runs SAM 3 when the image or a setting changes: a few seconds the first time while the model
   loads, then about 3 seconds per new image on `default` and about a second on a second GPU. On `default` it
   waits while a workflow is running and tries again every few seconds.

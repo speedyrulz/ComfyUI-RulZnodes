@@ -158,16 +158,18 @@ def analyse(frame, want_hash=True):
 
 def _flatten(images, names):
     """-> list of (frame view [1,H,W,C], name) in input order. One name per list item; the frames
-    of a batch get _01, _02, ...; a missing name becomes image_001 by overall position."""
+    of a batch get _01, _02, ...; a missing name becomes image_001 by overall position. When there are
+    as many names as frames in all the batches together, each frame gets its own."""
     if isinstance(images, torch.Tensor):
         images = [images]
     if isinstance(names, str):
         names = [names]
     names = list(names) if names is not None else []
+    images = [item.unsqueeze(0) if item.dim() == 3 else item for item in images]
+    if len(names) != len(images) and len(names) == sum(item.shape[0] for item in images):
+        images = [item[j:j + 1] for item in images for j in range(item.shape[0])]
     frames = []
     for i, item in enumerate(images):
-        if item.dim() == 3:
-            item = item.unsqueeze(0)
         count = item.shape[0]
         name = names[i] if i < len(names) and names[i] is not None and str(names[i]).strip() else None
         width = max(2, len(str(count)))
@@ -224,7 +226,8 @@ class RulZDatasetCheck:
                 "filename": ("STRING", {
                     "forceInput": True,
                     "tooltip": "The file names, one per image, e.g. from a RulZ loader. Used in the report "
-                               "and passed on. A batch gets _01, _02, ... Missing names become image_001, ...",
+                               "and passed on. A batch with one name gets _01, _02, ... Missing names become "
+                               "image_001, ...",
                 }),
             },
         }

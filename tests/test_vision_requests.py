@@ -1,7 +1,7 @@
 """Claude Vision / OpenRouter Vision: requests, answers and errors, with every network layer faked.
 
-No real network call is made: `requests.get/post` and the `anthropic` client are replaced by fakes, API keys are
-fake values set with monkeypatch, and retry waits are zero.
+No test makes a real network call: `requests.get`, the POST of a session and the `anthropic` client are replaced by
+fakes, API keys are fake values set with monkeypatch, and retry waits are zero.
 """
 import base64
 import io
@@ -21,6 +21,15 @@ from conftest import load
 cv = load("claude_vision")
 orv = load("openrouter_vision")
 KEY = "sk-test-SECRET-0123456789"
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _no_model_list_fetch_running():
+    """OpenRouter Vision asks for its model list when it is imported. That must be over before a test changes state."""
+    deadline = time.monotonic() + sum(orv.LIST_TIMEOUT) + 5
+    while orv._INFLIGHT is not None and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert orv._INFLIGHT is None
 
 
 @pytest.fixture(autouse=True)
@@ -89,7 +98,11 @@ def _fake_anthropic_models(monkeypatch, listing):
             self.models = _Models()
 
     monkeypatch.setitem(sys.modules, "anthropic", types.SimpleNamespace(Anthropic=_Client))
-    monkeypatch.setattr(cv, "_MODEL_CACHE", None)
+    _new_model_list(monkeypatch)
+
+
+def _new_model_list(monkeypatch):
+    monkeypatch.setattr(cv, "_MODELS", cv.llm_common.ModelList(cv._fetch_models))
 
 
 def test_claude_model_list_filters_dedupes_and_puts_default_first(monkeypatch):
@@ -98,14 +111,18 @@ def test_claude_model_list_filters_dedupes_and_puts_default_first(monkeypatch):
     _fake_anthropic_models(monkeypatch, [types.SimpleNamespace(id=i) for i in ids])
     models = cv.get_models()
     assert models == ["claude-opus-5-5", "claude-haiku-5-5", "claude-sonnet-5-5"]
-    monkeypatch.setenv("ANTHROPIC_API_KEY", "")
-    assert cv.get_models() == models  # fetched once per run: cached, and a copy
+    models.append("changed by the caller")
+    _no_client(monkeypatch)
+    assert cv.get_models() == models[:-1]  # fetched once per run: cached, and a copy
+
+
+def _no_client(monkeypatch):
+    monkeypatch.setattr(cv, "_make_client", lambda *a, **k: pytest.fail("no request may be sent"))
 
 
 def test_claude_model_list_falls_back_without_key_or_on_error(monkeypatch):
     _fake_anthropic_models(monkeypatch, lambda: (_ for _ in ()).throw(OSError("offline")))
     assert cv.get_models() == [cv.DEFAULT_MODEL] + [m for m in cv.FALLBACK_MODELS if m != cv.DEFAULT_MODEL]
-    monkeypatch.setattr(cv, "_MODEL_CACHE", None)
     monkeypatch.setenv("ANTHROPIC_API_KEY", KEY)  # a key, but the call fails
     assert cv.get_models()[0] == cv.DEFAULT_MODEL and "claude-haiku-5-5" in cv.get_models()
 
@@ -117,7 +134,7 @@ def test_claude_model_list_stops_at_300(monkeypatch):
 
 
 def test_claude_input_types_and_validate(monkeypatch):
-    monkeypatch.setattr(cv, "_MODEL_CACHE", ["claude-opus-5-5"])
+    monkeypatch.setattr(cv, "get_models", lambda: ["claude-opus-5-5"])
     spec = cv.RulZClaudeVision.INPUT_TYPES()
     assert spec["required"]["model"][0] == ["claude-opus-5-5"]
     assert spec["required"]["max_tokens"][1]["default"] == 16000
@@ -425,17 +442,31 @@ def test_ask_claude_missing_credentials_typeerror_is_explained():
 
 def test_ask_claude_cancel_stops_the_stream(monkeypatch):
     mm = sys.modules["comfy.model_management"]
-    seen = []
+    seen, read, closed = [], [], threading.Event()
 
     def interrupted():
         seen.append(1)
         if len(seen) >= 3:
             raise mm.InterruptProcessingException()
 
+    class _SlowStream(_FakeStream):
+        def __iter__(self):
+            for event in range(200):
+                time.sleep(0.02)
+                read.append(event)
+                yield event
+
+        def __exit__(self, *exc):
+            closed.set()
+            return False
+
+    client = _FakeClient()
+    client.beta.messages.stream = lambda **request: _SlowStream(_final())
     monkeypatch.setattr(mm, "throw_exception_if_processing_interrupted", interrupted)
     with pytest.raises(mm.InterruptProcessingException):
-        cv.ask_claude(_FakeClient(events=50), "claude-opus-5-5", "low", "", "x", [], 10)
-    assert len(seen) == 3  # checked before the request and between events: it stopped reading at once
+        cv.ask_claude(client, "claude-opus-5-5", "low", "", "x", [], 10)
+    assert len(seen) == 3  # checked before the request and while Claude writes: it stopped at the first Cancel
+    assert closed.wait(2) and len(read) < 100  # and the request thread stopped reading too
 
 
 # =====================================================================================================
@@ -871,7 +902,7 @@ def test_status_line():
 
 
 # =====================================================================================================
-# OpenRouter: the HTTP exchange (requests.post faked)
+# OpenRouter: the HTTP exchange (Session.post faked)
 # =====================================================================================================
 class _PostResponse:
     def __init__(self, status=200, lines=(), body=b"", headers=None, stream=True, break_after=None):
@@ -881,14 +912,13 @@ class _PostResponse:
         self.lines, self.body, self.break_after = list(lines), body, break_after
         self.closed = False
 
-    def iter_lines(self, chunk_size=0):
+    def iter_content(self, size):
         for i, line in enumerate(self.lines):
             if self.break_after is not None and i >= self.break_after:
                 raise orv.requests.exceptions.ChunkedEncodingError(f"cut {KEY}")
-            yield line
-
-    def iter_content(self, size):
-        yield self.body
+            yield line + b"\n"
+        if self.body:
+            yield self.body
 
     def close(self):
         self.closed = True
@@ -911,17 +941,17 @@ def _text_chunks(text="Hello", finish="stop", **extra):
 
 @pytest.fixture
 def post(monkeypatch):
-    """Fake requests.post answering from a list (the last answer repeats). Retry waits are zero."""
+    """Fake POST answering from a list (the last answer repeats). Retry waits are zero."""
     state = types.SimpleNamespace(calls=[], responses=[])
 
-    def fake_post(url, data=None, headers=None, **kwargs):
-        state.calls.append(types.SimpleNamespace(url=url, body=json.loads(data), headers=headers, kwargs=kwargs))
+    def fake_post(_session, url, data=None, headers=None, **kwargs):
+        state.calls.append(types.SimpleNamespace(url=url, body=json.load(data), headers=headers, kwargs=kwargs))
         item = state.responses[min(len(state.calls), len(state.responses)) - 1]
         if isinstance(item, Exception):
             raise item
         return item
 
-    monkeypatch.setattr(orv.requests, "post", fake_post)
+    monkeypatch.setattr(orv.requests.Session, "post", fake_post)
     monkeypatch.setattr(orv, "RETRY_WAITS", (0.0, 0.0))
     return state
 
@@ -1100,7 +1130,7 @@ def test_request_cancel_stops_waiting_and_the_worker(post, monkeypatch):
     release = threading.Event()
 
     class _Hanging(_PostResponse):
-        def iter_lines(self, chunk_size=0):
+        def iter_content(self, size):
             release.wait(5)
             return iter(())
 
@@ -1230,8 +1260,8 @@ def test_openrouter_node_end_to_end_with_real_encoding_and_faked_http(or_node, p
     monkeypatch.setattr(orv, "get_models", lambda **k: None)
     monkeypatch.setattr(orv, "_META", {})
     monkeypatch.setattr(orv, "RETRY_WAITS", (0.0, 0.0))
-    monkeypatch.setattr(orv.requests, "post", lambda url, data=None, headers=None, **k: (
-        post.calls.append(types.SimpleNamespace(body=json.loads(data), headers=headers)) or
+    monkeypatch.setattr(orv.requests.Session, "post", lambda _session, url, data=None, headers=None, **k: (
+        post.calls.append(types.SimpleNamespace(body=json.load(data), headers=headers)) or
         _PostResponse(lines=_sse(*_text_chunks("Fine")))))
     with caplog.at_level(logging.DEBUG):
         out = node.ask(**{**base, "image": [_frames(1)], "api_key": [KEY]})

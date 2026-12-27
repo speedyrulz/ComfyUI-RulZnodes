@@ -30,6 +30,7 @@ import os
 import re
 import threading
 from collections import OrderedDict
+from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
 import torch
@@ -68,6 +69,9 @@ _text_keys = OrderedDict()  # (model name, prompt text) -> [(prompt key, max det
 _images = OrderedDict()  # (image path, mtime) -> _CachedImage
 _latest = OrderedDict()  # preview client id -> newest request number
 _latest_lock = threading.Lock()
+# Previews run one at a time anyway. On a thread of their own the waiting ones do not
+# take up the threads the server needs to send files.
+_preview_thread = ThreadPoolExecutor(max_workers=1, thread_name_prefix="rulz-person-select")
 # .preview is True while a preview request runs; .request is its
 # (client id, request number, runs on the main GPU), None for the node itself.
 _tls = threading.local()
@@ -406,7 +410,16 @@ def _prompt_text(prompt, max_detections):
     """'person, dog' -> 'person:20, dog:20' (SAM 3 returns one match per prompt
     unless told a maximum). A ':N' the user typed is kept."""
     parts = [p.strip() for p in str(prompt).split(",") if p.strip()] or ["person"]
-    return ", ".join(p if re.search(r":\s*[\d.]+$", p) else f"{p}:{max_detections}" for p in parts)
+    text = ", ".join(p if re.search(r":\s*[\d.]+$", p) else f"{p}:{max_detections}" for p in parts)
+    if len(parts) == 1:
+        # ComfyUI takes the ':N' and any brackets off before SAM 3 reads the text, except for a
+        # single prompt with a maximum of 1: SAM 3 would look for "person:1". Without a ':N'
+        # the maximum is 1 too, so leave it out here.
+        plain = text.replace("(", "").replace(")", "").strip()
+        limit = re.fullmatch(r"(.+?)(?:\s*:\s*[\d.]+)*?\s*:\s*(\d+(?:\.\d*)?|\.\d+)", plain)
+        if limit and round(float(limit[2])) <= 1:
+            return limit[1]
+    return text
 
 
 def _tensor_key(*tensors):
@@ -655,6 +668,7 @@ class _Run:
         self.cached = cached
         self.model_name = model_name
         self.device = device  # None = ComfyUI's main GPU
+        self.parts = 1  # comma-separated parts of the prompt
         self._stack = stack
         self._sam = None
         self._image = image  # the float32 image, when the run has it already
@@ -717,7 +731,9 @@ def _candidates(run, text, part, key):
         found = _Candidates(out, run.cached.height, run.cached.width)
         del out
         dets[det_key] = found
-        while len(dets) > _DETS_PER_IMAGE:
+        # Keep every part of a longer prompt: each would be dropped just before the next click
+        # needs it again. When the image alone is over the size limit, _DETS_PER_IMAGE holds.
+        while len(dets) > _DETS_PER_IMAGE and (len(dets) > run.parts or run.cached.nbytes > _CACHE_MAX_BYTES):
             dets.popitem(last=False)
     dets.move_to_end(det_key)
     return found
@@ -785,12 +801,10 @@ def _resolve(image_name, model_name, device, prompt, max_detections, threshold, 
         # runs in it too.
         with torch.inference_mode(), on_device:
             return _resolve_on(image_name, model_name, device, prompt, max_detections, threshold, points)
-    except torch.cuda.OutOfMemoryError:
-        raise RuntimeError(
-            f"Not enough free VRAM on {run_on} for SAM 3. A workflow running on it, or a model an earlier workflow "
-            "left loaded, is holding the memory. Set device to another GPU, wait until the running workflow has "
-            "finished, or free VRAM by unloading models (Unload Models / Free model and node cache)."
-        )
+    except torch.cuda.OutOfMemoryError as e:
+        # Raised again below, not here: in this block the error still holds the failed pass's
+        # tensors, and the clean-up could not give their memory back.
+        print(f"[RulZ Person Select] {e}")
     finally:
         handle = _models.get(model_name)
         if device is None and handle is not None:
@@ -801,6 +815,11 @@ def _resolve(image_name, model_name, device, prompt, max_detections, threshold, 
             # activation blocks SAM 3 reserved on this card would stay held.
             with torch.cuda.device(run_on):
                 torch.cuda.empty_cache()
+    raise RuntimeError(
+        f"Not enough free VRAM on {run_on} for SAM 3. A workflow running on it, or a model an earlier workflow "
+        "left loaded, is holding the memory. Set device to another GPU, wait until the running workflow has "
+        "finished, or free VRAM by unloading models (Unload Models / Free model and node cache)."
+    )
 
 
 def _resolve_on(image_name, model_name, device, prompt, max_detections, threshold, points):
@@ -810,7 +829,9 @@ def _resolve_on(image_name, model_name, device, prompt, max_detections, threshol
         run = _Run(cached, model_name, device, stack, loaded)
         try:
             masks, shown = [], []
-            for part, (key, max_det) in enumerate(_prompt_keys(run.handle, model_name, text)):
+            keys = _prompt_keys(run.handle, model_name, text)
+            run.parts = len(keys)
+            for part, (key, max_det) in enumerate(keys):
                 found = _candidates(run, text, part, key)
                 for index in found.kept(threshold, max_det):
                     masks.append(_refined(run, found, index))
@@ -955,7 +976,7 @@ async def detect(request):
     try:
         loop = asyncio.get_running_loop()
         request_info = (client, number, device is None)
-        return web.json_response(await loop.run_in_executor(None, _preview, body, device, request_info))
+        return web.json_response(await loop.run_in_executor(_preview_thread, _preview, body, device, request_info))
     except _Stale:
         return web.json_response({"error": "stale"}, status=409)
     except _Busy:
@@ -968,6 +989,16 @@ async def detect(request):
 
 
 MODES = ["clicked", "each detected"]
+
+
+def _mode(value):
+    """`mode` widget value -> one of MODES. Anything else counts as "clicked": the widget is
+    newer than the node, and an older workflow can load with an empty value in it."""
+    if value in MODES:
+        return value
+    if value:
+        print(f"[RulZ Person Select] there is no mode '{value}'; using '{MODES[0]}'. The modes are: {', '.join(MODES)}.")
+    return MODES[0]
 
 
 def _each_detected(masks, n_detected, size, min_area_percent):
@@ -1040,7 +1071,7 @@ class RulZPersonSelect:
 
     def select(self, image, sam3_model, prompt, max_detections, threshold, selection, device=DEFAULT_DEVICE,
                mode="clicked", min_area_percent=0.5):
-        each = mode == "each detected"
+        each = _mode(mode) == "each detected"
         points = [] if each else _parse_points(selection)
         if not each and not points:
             raise ValueError("RulZ Person Select: nothing is selected. Click a person on the node's preview first.")
@@ -1080,12 +1111,15 @@ class RulZPersonSelect:
         return LoadImageWithFilenameHEIC.IS_CHANGED(image)
 
     @classmethod
-    def VALIDATE_INPUTS(cls, image, device=DEFAULT_DEVICE):
+    def VALIDATE_INPUTS(cls, image, device=DEFAULT_DEVICE, mode=MODES[0]):
         # Taking `device` here skips ComfyUI's "Value not in list" check for it:
         # a saved GPU that is now numbered differently, or missing, is resolved
-        # by name or falls back to the main GPU in _target_device.
+        # by name or falls back to the main GPU in _target_device. The same goes
+        # for `mode`, which an older workflow can have empty (_mode).
         if not folder_paths.exists_annotated_filepath(image):
             return f"Invalid image file: {image}"
+        if mode and mode not in MODES:
+            return f"mode: '{mode}' not in {MODES}"
         return True
 
 

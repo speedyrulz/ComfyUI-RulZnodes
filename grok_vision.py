@@ -6,13 +6,14 @@ summary of its thinking. It needs no package beyond `requests`, which ComfyUI it
 
 - The API key comes from the `api_key` input, else the `XAI_API_KEY` environment variable, else the first line of
   `xai_api_key.txt` in this folder. The key is never logged and never appears in an error message.
-- The model list is fetched from the API once per ComfyUI run (when a key is available at startup) and falls back to
-  a fixed list. A saved workflow that names a model missing from the list still runs.
+- The model list is fetched from the API in the background (when a key is available, from startup on), kept for the
+  ComfyUI run, and falls back to a fixed list. A saved workflow that names a model missing from the list still runs.
 - Thinking is sent the way each model accepts it (`_thinking_plan`): most Grok models cannot turn it off, and some
   take no level at all. When the node has to bend a setting, the status line says so.
 - `max_tokens` limits the answer only: xAI does not count thinking towards it (Claude does).
 - Requests are sent with `store: false`, so xAI does not keep them for later retrieval (its default is 30 days).
-- The request is streamed and run in a worker thread, so the Cancel button of ComfyUI works at once.
+- The request is streamed and run in a worker thread, so the Cancel button of ComfyUI works at once and ends the
+  connection.
 - Several prompts (a list wired into `prompt`) or `one answer per image` give one request, and one answer, each.
 """
 import json
@@ -29,7 +30,7 @@ from urllib3.exceptions import ReadTimeoutError
 
 import comfy.model_management
 
-from . import llm_cache
+from . import llm_cache, llm_common
 from .claude_vision import IMAGE_MODES, MAX_EDGE, MAX_SEED, THINKING_LEVELS, _at, encode_image, run_encoder
 from .openrouter_vision import EFFORT_RANK, POLL, STALL_LIMIT, _cost, _short, _stream_worker
 
@@ -47,7 +48,8 @@ MIN_EDGE = 8
 MIN_PIXELS = 512
 
 LIST_TIMEOUT = 5
-# Connecting, then the longest pause between two bytes: xAI asks for at least 900 s, since a model may think in silence.
+# Connecting (and each piece of the upload), then the longest pause between two bytes: xAI asks for at least 900 s,
+# since a model may think in silence.
 TIMEOUT = (15, 900)
 
 _KEY_PLACES = ("in the api_key input, set the XAI_API_KEY environment variable, or put the key on the first line of "
@@ -55,23 +57,14 @@ _KEY_PLACES = ("in the api_key input, set the XAI_API_KEY environment variable, 
 _NO_KEY_HELP = "No xAI API key found. Give one " + _KEY_PLACES
 _AUTH_HELP = "xAI did not accept the API key. Give a valid key " + _KEY_PLACES
 
-_MODEL_CACHE = None  # the ids for the dropdown, once made
-_META = {}           # what the API said about each model, by id and by alias
-_MODEL_LOCK = threading.Lock()
+_META = {}  # what the API said about each model, by id and by alias
 
 
 # ---- the key ----
 
 def _key_from_file():
     """First non-empty line of xai_api_key.txt next to this module, or ''."""
-    try:
-        with open(KEY_FILE, "r", encoding="utf-8-sig") as f:
-            for line in f:
-                if line.strip():
-                    return line.strip()
-    except OSError:
-        pass
-    return ""
+    return llm_common.read_key_file(KEY_FILE)
 
 
 def _resolve_key(widget_key=""):
@@ -113,25 +106,27 @@ def _parse_models(payload):
     return meta, ids
 
 
-def get_models():
-    """The model ids for the dropdown: the live list when a key allows, else the fixed one. Fetched once."""
-    global _MODEL_CACHE, _META
-    with _MODEL_LOCK:
-        if _MODEL_CACHE is not None:
-            return list(_MODEL_CACHE)
-        models = []
-        if _resolve_key(""):
-            try:
-                response = requests.get(f"{BASE_URL}/language-models", timeout=LIST_TIMEOUT, allow_redirects=False,
-                                        headers={"Authorization": f"Bearer {_checked_key('')}"})
-                if response.status_code != 200:
-                    raise ValueError(f"HTTP {response.status_code}")
-                _META, models = _parse_models(response.json())
-            except Exception as e:  # no network, a bad key, an odd reply: use the fixed list
-                logger.info("RulZ Grok Vision: model list not fetched (%s); using the built-in list", type(e).__name__)
-        models = models or FALLBACK_MODELS
-        _MODEL_CACHE = [DEFAULT_MODEL] + [model for model in models if model != DEFAULT_MODEL]
-        return list(_MODEL_CACHE)
+def _fetch_models():
+    """The ids from GET /language-models; also keeps what the API says about each model. Runs in a worker thread."""
+    global _META
+    try:
+        response = requests.get(f"{BASE_URL}/language-models", timeout=LIST_TIMEOUT, allow_redirects=False,
+                                headers={"Authorization": f"Bearer {_checked_key('')}"})
+        if response.status_code != 200:
+            raise ValueError(f"HTTP {response.status_code}")
+        _META, ids = _parse_models(response.json())
+        return ids
+    except Exception as e:  # no network, a bad key, an odd reply: use the fixed list
+        logger.info("RulZ Grok Vision: model list not fetched (%s); using the built-in list", type(e).__name__)
+
+
+_MODELS = llm_common.ModelList(_fetch_models)
+
+
+def get_models(wait=None):
+    """The model ids for the dropdown: the live list when a key allows and it is there in time, else the fixed one."""
+    models = (_MODELS.get(wait) if _resolve_key("") else None) or FALLBACK_MODELS
+    return [DEFAULT_MODEL] + [model for model in models if model != DEFAULT_MODEL]
 
 
 # ---- what to send ----
@@ -331,7 +326,7 @@ def _request(model, key, body):
     headers = {"Authorization": f"Bearer {key}", "Content-Type": "application/json",
                "Accept": "text/event-stream", "Accept-Encoding": "identity"}
     data = json.dumps(body).encode("utf-8")
-    q, stop = queue.Queue(), threading.Event()
+    q, stop = queue.Queue(), llm_common.StopSignal()
     answer = _Answer(model)
     try:
         comfy.model_management.throw_exception_if_processing_interrupted()
@@ -401,8 +396,8 @@ class RulZGrokVision:
         return {
             "required": {
                 "model": (get_models(), {"default": DEFAULT_MODEL,
-                                         "tooltip": "Which Grok model answers. The list comes from your account when a key was set "
-                                                    "at startup, else a built-in one."}),
+                                         "tooltip": "Which Grok model answers. The list comes from your account when a key is set "
+                                                    "in the environment or the key file, else a built-in one."}),
                 "thinking": (THINKING_LEVELS, {"default": "medium",
                                                "tooltip": "How hard Grok thinks before it answers. Higher is slower and costs more. "
                                                           "Most Grok models cannot switch thinking off; the status line says when a level was changed."}),
@@ -433,8 +428,8 @@ class RulZGrokVision:
     def VALIDATE_INPUTS(cls, model=None):
         # Naming `model` here makes ComfyUI skip its dropdown check for that input only, so a workflow saved
         # with a model that is not in today's list (or when the list could not be fetched) still runs. No
-        # **kwargs: with them ComfyUI would skip the checks of every input. A linked model arrives as None.
-        value = model[0] if isinstance(model, list) and model else model
+        # **kwargs: with them ComfyUI would skip the checks of every input. A linked model arrives as (None,).
+        value = model[0] if isinstance(model, (list, tuple)) and model else model
         if value is None or (isinstance(value, str) and value.strip().startswith("grok-")):
             return True
         return "Pick a Grok model: its id must start with grok-."
@@ -463,7 +458,7 @@ class RulZGrokVision:
 
         # One job per item of the list inputs, paired by position (a shorter list repeats its last item),
         # and per image when asked.
-        jobs = []
+        jobs, empty = [], set()  # empty: the jobs whose connected image batch holds no image
         paired = (prompt, image, system_prompt, seed)
         for i in range(max(1, *(len(values or []) for values in paired))):
             text = str(_at(prompt, i, "") or "").strip()
@@ -477,29 +472,38 @@ class RulZGrokVision:
                 if len(frames) > MAX_IMAGES:
                     raise ValueError(f"RulZ Grok Vision sends at most {MAX_IMAGES} images in one request and {len(frames)} were given. "
                                      f"Use image_mode 'one answer per image' or send fewer.")
+                if picture is not None and not frames:
+                    empty.add(len(jobs))
                 jobs.append((text, system, frames, number))
         for text, _system, frames, _number in jobs:
             if not text and not frames:
                 raise ValueError("RulZ Grok Vision needs a prompt or an image: both are empty.")
 
         encode = run_encoder(lambda frame: encode_image(_big_enough(frame)))  # the jobs hold every frame for the whole run, so a key cannot be reused by another tensor
+        digest = llm_cache.run_digests()  # each frame hashed once per run, however many prompts reuse it
         answers, thoughts, statuses = [], [], []
-        for text, system, frames, number in jobs:
-            def send(text=text, system=system, frames=frames):
+        for index, (text, system, frames, number) in enumerate(jobs):
+            def send(index=index, text=text, system=system, frames=frames):
                 key = _checked_key(widget_key)  # only when something is sent: a run answered from the cache needs none
-                blocks = [encode(frame) for frame in frames]
-                return ask_grok(key, model_id, level, system, text, blocks, tokens)
+                with llm_common.request_number(index, len(jobs), cache_mode):
+                    blocks = [encode(frame) for frame in frames]
+                    return ask_grok(key, model_id, level, system, text, blocks, tokens)
 
             answer, thought, status = llm_cache.cached_call(
                 cache_mode, "grok", frames,
                 dict(model=model_id, thinking=level, system=system, prompt=text, max_tokens=tokens, seed=number),
-                send)
+                send, digest=digest)
             answers.append(answer)
             thoughts.append(thought)
+            if index in empty:
+                status = llm_common.add_note(status, llm_common.EMPTY_BATCH_NOTE)
             statuses.append(status)
             logger.info("RulZ Grok Vision: %s", status)
         return {"ui": {"text": ["\n".join(statuses)], "generated": answers}, "result": (answers, thoughts)}
 
+
+# Start the fetch in the background now (when there is a key), so the browser's first node list does not wait for it.
+get_models(wait=0)
 
 NODE_CLASS_MAPPINGS = {"RulZGrokVision": RulZGrokVision}
 NODE_DISPLAY_NAME_MAPPINGS = {"RulZGrokVision": "RulZ Grok Vision"}

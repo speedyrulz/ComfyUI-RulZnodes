@@ -7,18 +7,23 @@ file next to each image for training datasets.
 
   * filename + suffix -> <output>/<subfolder>/<filename><suffix>.<ext>
   * a batch adds _01, _02, ... ; an existing file gets " (1)", " (2)", ... unless
-    on_exists is overwrite
+    on_exists is overwrite (a file written earlier in the same run is never overwritten)
   * caption (optional) -> the same name with .txt (or .caption), UTF-8
+  * as many captions (or file names) as there are frames in the batches: each frame gets its own
 """
 
+import contextlib
 import json
 import os
 import re
+import shutil
+import uuid
 
 import numpy as np
 from PIL import Image
 from PIL.PngImagePlugin import PngInfo
 
+import comfy.model_management
 import folder_paths
 
 try:
@@ -30,6 +35,7 @@ FORMATS = ["png", "jpeg", "webp"]
 EXTENSIONS = {"png": ".png", "jpeg": ".jpg", "webp": ".webp"}
 ON_EXISTS = ["add number", "overwrite"]
 CAPTION_EXTENSIONS = [".txt", ".caption"]
+MAX_SIDE = {"jpeg": 65500, "webp": 16383}  # the most pixels per side libjpeg and WebP can store
 
 # Characters Windows does not allow in file names, and control characters.
 _BAD_CHARS = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
@@ -85,13 +91,39 @@ def join_caption(prefix, caption):
     return f"{prefix}, {caption}"
 
 
-def _free_stem(folder, stem, ext, caption_ext, overwrite):
-    """`stem`, or `stem (n)` when the image (or its caption) is already there."""
-    if overwrite:
-        return stem
+def _whole_text(text):
+    """`text` as UTF-8 can store it. An emoji that a server streamed in two halves is put together again, and a
+    half on its own becomes the replacement character."""
+    return text.encode("utf-16-le", "surrogatepass").decode("utf-16-le", "replace")
+
+
+class _Run:
+    """What the node remembers between the calls of one run (one call per list item)."""
+
+    def __init__(self, prompt=None):
+        self.prompt = prompt     # ComfyUI passes the same object for every item of a queued run
+        self.saving = False
+        self.last_images = None  # id of the images of the list item before this one
+        self.calls = self.frames = 0
+        self.metadata = {}       # (format, embed) -> _metadata; the workflow is the same for the whole run
+        self.files = {}          # lower-case path -> the files written under it
+
+    def add(self, path):
+        self.files.setdefault(path.lower(), []).append(path)
+
+    def wrote(self, path):
+        """True when `path` was written in this run. On a disk that ignores case, IMG.png is img.png."""
+        return any(path == other or (os.path.exists(path) and os.path.samefile(path, other))
+                   for other in self.files.get(path.lower(), ()))
+
+
+def _free_stem(folder, stem, ext, caption_ext, overwrite, run):
+    """`stem`, or `stem (n)` when the image (or its caption) is already there. With overwrite only the
+    files of this run count, so images with the same name do not replace each other."""
+    taken = run.wrote if overwrite else os.path.exists
     candidate, n = stem, 0
-    while os.path.exists(os.path.join(folder, candidate + ext)) or (
-        caption_ext and os.path.exists(os.path.join(folder, candidate + caption_ext))
+    while taken(os.path.join(folder, candidate + ext)) or (
+        caption_ext and taken(os.path.join(folder, candidate + caption_ext))
     ):
         n += 1
         candidate = f"{stem} ({n})"
@@ -99,7 +131,12 @@ def _free_stem(folder, stem, ext, caption_ext, overwrite):
 
 
 def _to_pil(frame):
-    array = np.clip(255.0 * frame.float().cpu().numpy(), 0, 255).astype(np.uint8)
+    if frame.element_size() < 4:
+        # Half precision holds a level only roughly. Multiplied as it is, it rounds back to that level.
+        array = (frame * 255.0).float().cpu().numpy()
+    else:
+        array = 255.0 * frame.float().cpu().numpy()
+    array = np.clip(array, 0, 255, out=array).astype(np.uint8)
     if array.shape[-1] == 1:
         return Image.fromarray(array[..., 0], "L")
     if array.shape[-1] == 2:  # grey + alpha
@@ -140,14 +177,17 @@ def _metadata(fmt, prompt, extra_pnginfo, embed):
 
 def _save(img, path, fmt, quality, metadata):
     """Save one image with `metadata` from _metadata; returns a note when it could not be embedded."""
+    if max(img.size) > MAX_SIDE.get(fmt, float("inf")):
+        raise ValueError(f"the image is {img.width}x{img.height} px, and {fmt} can store at most {MAX_SIDE[fmt]} px "
+                         "per side. Set format to png or make the image smaller.")
     if fmt == "png":
-        img.save(path, pnginfo=metadata, compress_level=4)
+        img.save(path, format="PNG", pnginfo=metadata, compress_level=4)
         return None
     if fmt == "jpeg" and img.mode not in ("RGB", "L"):
         img = img.convert("RGB")  # JPEG has no alpha
     options = {"quality": int(quality)}
     if fmt == "webp" and int(quality) >= 100:
-        options = {"lossless": True}
+        options = {"lossless": True, "exact": True}  # exact: keep the colours under transparent areas
     pil_format = "JPEG" if fmt == "jpeg" else "WEBP"
     if metadata is not None:
         try:
@@ -163,6 +203,80 @@ def _save(img, path, fmt, quality, metadata):
     return None
 
 
+def _write_files(folder, files):
+    """Write `files`, a list of (name, function that writes to the path it gets). Each one goes to a temporary
+    file next to its place first, and they take their names when all of them are complete, so a full disk or
+    an image the format cannot store leaves the files that were there as they were."""
+    parts = []
+    try:
+        for name, write in files:
+            path = os.path.join(folder, name)
+            if os.path.islink(path):
+                path = os.path.realpath(path)
+            if os.path.exists(path) and not os.access(path, os.W_OK):
+                raise PermissionError("the file is read-only")
+            part = os.path.join(os.path.dirname(path), f".{uuid.uuid4().hex[:8]}~")
+            parts.append((name, part, path))
+            write(part)
+        for name, part, path in parts:
+            with contextlib.suppress(OSError):  # a new file has no permissions to keep
+                shutil.copymode(path, part)
+            try:
+                os.replace(part, path)
+            except OSError:
+                # Windows does not replace a file that another program has open, but it can be written over.
+                shutil.copyfile(part, path)
+    except (OSError, ValueError) as e:
+        kind = OSError if isinstance(e, OSError) else ValueError
+        raise kind(f"Save Image: cannot write '{name}': {e}") from e
+    finally:
+        for _, part, _ in parts:
+            with contextlib.suppress(OSError):
+                os.remove(part)
+
+
+def _write_text(path, text):
+    with open(path, "w", encoding="utf-8", newline="\n") as f:
+        f.write(text + "\n")
+
+
+def _frame_count(images):
+    shape = tuple(getattr(images, "shape", ()))
+    return shape[0] if len(shape) == 4 else 1
+
+
+def _split_lists(images, inputs):
+    """The calls of save() that whole lists of inputs stand for: per entry of the output, a list of
+    (images, inputs). As ComfyUI does it, that is one call per list item, and shorter lists repeat their last
+    entry. But when there are as many captions (or file names) as frames in all the batches together, each
+    frame gets its own."""
+    def pick(values, i):
+        return values[min(i, len(values) - 1)]
+
+    calls = max([len(images), *(len(values) for values in inputs.values())])
+    counts = [_frame_count(item) for item in images]
+    frames = sum(counts)
+    captions, names = len(inputs.get("caption", ())), len(inputs.get("filename", ()))
+    if calls != frames or frames == len(images) or frames not in (captions, names):
+        return [[(pick(images, i), {key: pick(values, i) for key, values in inputs.items()})] for i in range(calls)]
+    split, position = [], 0
+    for i, (item, count) in enumerate(zip(images, counts)):
+        parts = []
+        for j in range(count):
+            own = {key: values[position] if len(values) == frames else pick(values, i)
+                   for key, values in inputs.items()}
+            if count > 1 and names != frames:
+                own["number"] = _batch_number(j, count)
+            parts.append((item[j:j + 1], own))
+            position += 1
+        split.append(parts)
+    return split
+
+
+def _batch_number(i, count):
+    return f"_{i + 1:0{max(2, len(str(count)))}d}"
+
+
 class RulZSaveImage:
     @classmethod
     def INPUT_TYPES(cls):
@@ -171,8 +285,9 @@ class RulZSaveImage:
                 "images": ("IMAGE", {"tooltip": "The images to save."}),
                 "filename": ("STRING", {
                     "default": "ComfyUI",
-                    "tooltip": "File name without extension. Connect a loader's filename output to keep the "
-                               "original names. Characters Windows does not allow become _.",
+                    "tooltip": "File name without extension. To keep the original names, connect a loader's filename "
+                               "output (on RulZ Simple Load Image Batch the name output: its filename includes the "
+                               "extension). Characters Windows does not allow become _.",
                 }),
                 "suffix": ("STRING", {"default": "", "tooltip": "Added after the name, e.g. _edit."}),
                 "subfolder": ("STRING", {"default": "", "tooltip": "Folder inside ComfyUI's output folder, e.g. dataset/v1."}),
@@ -188,13 +303,17 @@ class RulZSaveImage:
                 }),
                 "on_exists": (ON_EXISTS, {
                     "default": "add number",
-                    "tooltip": "add number: name (1).png, name (2).png, ... overwrite: replace the file (and its caption). With overwrite and a caption, an old caption of the same name with the other extension is deleted.",
+                    "tooltip": "add number: name (1).png, name (2).png, ... overwrite: replace the file (and its caption); "
+                               "images with the same name in one run still get a number, and replace the files with those "
+                               "numbered names. With overwrite and a caption, "
+                               "an old caption of the same name with the other extension is deleted.",
                 }),
             },
             "optional": {
                 "caption": ("STRING", {
                     "forceInput": True,
-                    "tooltip": "Text to save next to each image (for training datasets), e.g. from a vision node.",
+                    "tooltip": "Text to save next to each image (for training datasets), e.g. from a vision node. One "
+                               "caption goes to every image of a batch; a list with one per image is paired with them.",
                 }),
                 "caption_prefix": ("STRING", {
                     "default": "",
@@ -209,7 +328,7 @@ class RulZSaveImage:
     RETURN_TYPES = ("STRING",)
     RETURN_NAMES = ("paths",)
     OUTPUT_TOOLTIPS = ("The saved files, relative to the output folder, one per line.",)
-    FUNCTION = "save"
+    FUNCTION = "save_items"
     OUTPUT_NODE = True
     CATEGORY = "RulZnodes"
     DESCRIPTION = (
@@ -217,9 +336,56 @@ class RulZSaveImage:
         "optionally with a caption .txt next to each one."
     )
 
+    # ComfyUI calls the node once per list item. check_lazy_status and save_items switch the node object to whole
+    # lists only when they are needed: with them, one blocked item in a list would stop the whole node.
+    INPUT_IS_LIST = False
+    OUTPUT_IS_LIST = (False,)
+    _run = None
+
+    @property
+    def check_lazy_status(self):
+        # ComfyUI looks this up before it reads INPUT_IS_LIST for a run, so a run that was blocked or cancelled
+        # does not leave the node on whole lists.
+        self.INPUT_IS_LIST = False
+        return self._look_at_item
+
+    def _look_at_item(self, images=None, prompt=None, **_inputs):
+        """No input is lazy, but ComfyUI calls check_lazy_status for every list item before it saves the first
+        one. So this is where a new run starts, and where a batch that meets a longer list shows: the same images
+        come twice in a row. Which caption belongs to which frame can then only be told from the whole lists."""
+        if self._run is None or self._run.saving or self._run.prompt is not prompt:
+            self._run = _Run(prompt)
+        run = self._run
+        again = run.last_images == id(images)
+        run.calls += 1
+        run.frames += 0 if again else _frame_count(images)
+        self.INPUT_IS_LIST = again and run.calls <= run.frames
+        run.last_images = id(images)
+        return []
+
+    def save_items(self, images, **inputs):
+        """One list item, or the whole lists when check_lazy_status asked for them."""
+        if self._run is not None:
+            self._run.saving = True
+        lists = isinstance(images, (list, tuple))
+        self.OUTPUT_IS_LIST = (lists,)
+        if not lists:
+            return self.save(images, **inputs)
+        shown, paths = [], []
+        for parts in _split_lists(images, inputs):
+            lines = []
+            for part, own in parts:
+                comfy.model_management.throw_exception_if_processing_interrupted()
+                saved = self.save(part, **own)
+                shown += saved["ui"]["images"]
+                lines.append(saved["result"][0])
+            paths.append("\n".join(lines))
+        return {"ui": {"images": shown}, "result": (paths,)}
+
     def save(self, images, filename="ComfyUI", suffix="", subfolder="", format="png", quality=95,
              embed_workflow=True, on_exists="add number", caption=None, caption_prefix="",
-             caption_extension=".txt", prompt=None, extra_pnginfo=None):
+             caption_extension=".txt", prompt=None, extra_pnginfo=None, number=""):
+        """Save one image or batch. `number` is added to the name of a frame that was taken out of a batch."""
         if format not in EXTENSIONS:
             raise ValueError(f"Save Image: unknown format '{format}'.")
         shape = tuple(getattr(images, "shape", ()))
@@ -233,38 +399,37 @@ class RulZSaveImage:
         folder, rel_folder = output_folder(subfolder)
         os.makedirs(folder, exist_ok=True)
         ext = EXTENSIONS[format]
-        text = join_caption(caption_prefix, caption)
+        text = _whole_text(join_caption(caption_prefix, caption))
         caption_ext = caption_extension if text else None
         embed = bool(embed_workflow) and not _metadata_disabled()
         overwrite = on_exists == "overwrite"
         base = clean_name(f"{filename}{suffix}")
-        metadata = _metadata(format, prompt, extra_pnginfo, embed)
+        run = self._run or _Run()
+        if (format, embed) not in run.metadata:
+            run.metadata[format, embed] = _metadata(format, prompt, extra_pnginfo, embed)
+        metadata = run.metadata[format, embed]
 
         count = images.shape[0]
-        width = max(2, len(str(count)))
-        results, paths, notes = [], [], []
+        results, paths = [], []
         for i in range(count):
-            stem = base if count == 1 else f"{base}_{i + 1:0{width}d}"
-            stem = _free_stem(folder, stem, ext, caption_ext, overwrite)
+            stem = base + (number if count == 1 else _batch_number(i, count))
+            stem = _free_stem(folder, stem, ext, caption_ext, overwrite, run)
             name = stem + ext
-            try:
-                note = _save(_to_pil(images[i]), os.path.join(folder, name), format, quality, metadata)
-            except OSError as e:
-                raise OSError(f"Save Image: cannot write '{name}': {e}") from e
-            if note:
-                notes.append(f"{name}: {note}")
+            img, notes = _to_pil(images[i]), []
+            files = [(name, lambda path: notes.append(_save(img, path, format, quality, metadata)))]
             if text:
-                try:
-                    with open(os.path.join(folder, stem + caption_ext), "w", encoding="utf-8", newline="\n") as f:
-                        f.write(text + "\n")
-                except OSError as e:
-                    raise OSError(f"Save Image: cannot write '{stem + caption_ext}': {e}") from e
+                files.append((stem + caption_ext, lambda path: _write_text(path, text)))
+            _write_files(folder, files)
+            for written, _ in files:
+                run.add(os.path.join(folder, written))
+            if notes[0]:
+                print(f"[RulZ Save Image] {name}: {notes[0]}")
             if overwrite and text:
                 # An old caption with the other extension next to the overwritten image would no longer match it.
                 # Without a caption nothing is deleted: a .txt next to the image may be the user's own.
                 for old_ext in CAPTION_EXTENSIONS:
                     old = os.path.join(folder, stem + old_ext)
-                    if old_ext != caption_ext and os.path.isfile(old):
+                    if old_ext != caption_ext and os.path.isfile(old) and not run.wrote(old):
                         try:
                             os.remove(old)
                         except OSError as e:
@@ -272,8 +437,6 @@ class RulZSaveImage:
             results.append({"filename": name, "subfolder": rel_folder, "type": "output"})
             paths.append(f"{rel_folder}/{name}" if rel_folder else name)
 
-        for note in notes:
-            print(f"[RulZ Save Image] {note}")
         return {"ui": {"images": results}, "result": ("\n".join(paths),)}
 
 

@@ -185,6 +185,7 @@ let dir = null; // folder being shown ("" = list of drives)
 let parent = null; // its parent, null when there is none
 let images = []; // [{name, path, mtime, size}] in display order
 let shown = []; // the images that match the filter, as rendered
+let unreadable = 0; // images and folders left out because their names are not valid UTF-8
 let filter = "";
 const selected = new Set(); // paths
 let anchor = -1; // last clicked index, for shift-click ranges
@@ -394,6 +395,7 @@ async function open(path) {
   dir = data.path;
   parent = data.parent;
   images = data.images;
+  unreadable = data.unreadable ?? 0;
   const present = new Set(images.map((i) => i.path));
   for (const p of [...selected]) if (!present.has(p)) selected.delete(p);
 
@@ -410,8 +412,9 @@ async function open(path) {
 
 function showCount() {
   const total = `${images.length} image${images.length === 1 ? "" : "s"}`;
-  if (!images.length) setInfo("No images in this folder");
-  else setInfo(shown.length === images.length ? total : `${shown.length} of ${total}`);
+  const left = unreadable ? ` (${unreadable} not shown: the name is not valid UTF-8)` : "";
+  if (!images.length) setInfo(`No images in this folder${left}`);
+  else setInfo((shown.length === images.length ? total : `${shown.length} of ${total}`) + left);
 }
 
 // ---- sending to the node ---------------------------------------------------
@@ -496,8 +499,8 @@ async function loadSelected() {
 async function useFolder() {
   const t = target;
   if (busy || opening) return;
-  const typed = pathInput.value.trim();
-  if (typed && typed !== dir && !(await open(typed))) return;
+  const typed = pathInput.value;
+  if (typed.trim() && typed !== dir && !(await open(typed))) return;
   if (!dir) return;
   try {
     const { node, note } = targetNode(t);
@@ -618,11 +621,11 @@ list.addEventListener("keydown", (e) => {
 list.addEventListener("mousedown", (e) => e.shiftKey && e.preventDefault());
 
 pathInput.addEventListener("keydown", (e) => {
-  if (e.key === "Enter") open(pathInput.value.trim());
+  if (e.key === "Enter") open(pathInput.value); // the server trims it, unless the name really ends in a space
   e.stopPropagation(); // keep ComfyUI's canvas shortcuts out of the text box
 });
 upButton.onclick = () => parent !== null && parent !== undefined && open(parent);
-refreshButton.onclick = () => open(pathInput.value.trim() || dir || "");
+refreshButton.onclick = () => open(pathInput.value.trim() ? pathInput.value : dir || "");
 sortSelect.onchange = () => {
   sort = sortSelect.value;
   store(STORE_SORT, sort);

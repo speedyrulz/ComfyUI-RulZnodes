@@ -223,20 +223,21 @@ _MEDIAN_SAMPLES = 200000
 
 
 class _StrideMedian:
-    """Median of the values where mask > 0.5 over a whole batch fed in chunks: an evenly
+    """Median of the values where mask > cut over a whole batch fed in chunks: an evenly
     strided subsample of at most _MEDIAN_SAMPLES of them (deterministic, and no full-size
     random permutation).  `total` is the number of selected pixels in the whole batch;
     taking the elements whose batch-wide index is a multiple of the stride gives the
     same subsample whatever the chunking."""
 
-    def __init__(self, total):
+    def __init__(self, total, cut=0.5):
         self.total = total
+        self.cut = cut
         self.step = max(1, math.ceil(total / _MEDIAN_SAMPLES))
         self.seen = 0
         self.parts = []
 
     def add(self, values, mask):
-        sel = values[mask > 0.5]
+        sel = values[mask > self.cut]
         # clone: a strided slice is a view that would keep all of `sel` in VRAM
         self.parts.append(sel[(-self.seen) % self.step::self.step].clone())
         self.seen += sel.numel()
@@ -505,6 +506,12 @@ def deskin(rgb, mask=None, period_px=None, band_width=1.0, strength=1.0,
     hcs, grids, grads = (_Parked(one, home) for _ in range(3))
     med_grad = med_hc = med_grid = 0.0
     held = 0.0
+    # The medians are taken where the mask is above 0.5. In a mask dimmed to half strength or
+    # less that is nowhere, and both layers would be off: there, above half of its own maximum.
+    cut = 0.5
+    if edge_protect > 0 and tot["selected"] == 0:
+        cut = 0.5 * max(mask_for(i, a, b).max().item() for i, a, b in each())
+        tot["selected"] = sum((mask_for(i, a, b) > cut).sum().item() for i, a, b in each())
 
     def core(component, med, amp=None, m=None):
         """`component` x its amplitude-coring weight, in place (the same numbers as
@@ -512,13 +519,13 @@ def deskin(rgb, mask=None, period_px=None, band_width=1.0, strength=1.0,
         nonlocal held
         keep = _core_keep(_amplitude(component) if amp is None else amp, med, edge_protect)
         if m is not None:
-            out_of = 1 - keep[m > 0.5]
+            out_of = 1 - keep[m > cut]
             if out_of.numel():                                        # a chunk may have no masked pixel
                 held += out_of.mean().item() * out_of.numel()
         return component.mul_(keep)
 
     if edge_protect > 0:
-        s_grad, s_hc, s_grid = (_StrideMedian(tot["selected"]) for _ in range(3))
+        s_grad, s_hc, s_grid = (_StrideMedian(tot["selected"], cut) for _ in range(3))
 
         def measure(i, a, b):
             x = src[a:b].to(dev)
@@ -624,6 +631,8 @@ def _prep_mask(mask, B, h, w, device):
     if mask.dim() != 4:
         raise ValueError(f"DeSkin Texture: unsupported mask shape {tuple(mask.shape)}, connect a MASK ([B,H,W])")
     mask = mask.float().to(device)
+    if mask.shape[0] == 0:                                          # SAM3 Detect with individual_masks on: nothing found
+        return torch.zeros(B, 1, h, w, device=device)
     if mask.shape[-2:] != (h, w):
         mask = F.interpolate(mask, size=(h, w), mode="bilinear", align_corners=False)
     if mask.shape[0] != B:
@@ -703,7 +712,7 @@ class DeSkinTexture:
                 "seed": ("INT", {"default": 0, "min": 0, "max": 0xffffffffffffffff,
                          "tooltip": "Grain pattern seed."}),
                 "auto_threshold": ("FLOAT", {"default": 1.3, "min": 1.0, "max": 10.0, "step": 0.05,
-                                   "tooltip": "auto mode only: apply if the detected bump is at least this many times the natural level (measured inside the mask). Lower it if auto keeps passing the image through."}),
+                                   "tooltip": "auto mode only: apply if the detected bump is at least this many times the natural level (measured inside the mask). Lower it if auto keeps passing the image through. Photos without any pattern measure about 2 to 6, so 1.3 changes nearly every image; to skip clean ones try 4 to 5 (faint patterns are then skipped too)."}),
                 "screen_door": ("FLOAT", {"default": 1.0, "min": 0.0, "max": 1.0, "step": 0.05,
                                 "tooltip": "Removes the fine pixel-aligned 2/4/8 px grid (VAE 'screen door') inside the mask. Surgical - leaves other detail alone. 0 = off."}),
                 "edge_protect": ("FLOAT", {"default": 4.0, "min": 0.0, "max": 20.0, "step": 0.5,

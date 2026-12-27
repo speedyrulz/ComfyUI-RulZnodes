@@ -37,13 +37,15 @@ node shows `line n / total`.
 - `{red|blue|green}` becomes one of the options. Options can be empty (`{|shiny }car`) and braces can be nested
   (`{red|{dark|light} blue}`). Braces without a `|` are left as they are.
 - `__colour__` becomes a random line of `colour.txt`, looked for in `input/wildcards` first and then in `input`.
-  `__animals/pets__` reads `input/wildcards/animals/pets.txt`. A name can't reach outside those folders. A
-  missing or empty file stops the run with an error that names it.
+  `__animals/pets__` reads `input/wildcards/animals/pets.txt`. A name can't reach outside those folders, but
+  files and folders you link into them (symbolic links) are read. A missing or empty file stops the run with an
+  error that names it.
 - A line from a wildcard file can contain choices and wildcards too; they are filled in up to 10 levels deep.
   A file that names itself stops the run with an error instead of looping.
 - The choices come from the seed after the line is picked, so the same seed gives the same text, and a
   different seed gives a different mix.
-- Editing a wildcard file is picked up on the next run.
+- Editing a wildcard file is picked up on the next run. When `seed` is connected, this holds for `input/wildcards` and
+  the files directly in `input`, not for other subfolders of `input`.
 
 ## RulZ Generate Text
 
@@ -101,11 +103,17 @@ the answers themselves.
   decode the difference is large: Qwen3 8B int8 on an RTX 4060 Ti wrote about 2.4 tokens/s with Generate Text and about
   20 with this node.
 - Prompts of different lengths share a batch. Text-only prompts are padded and masked; prompts with images
-  share a batch when their images have the same size.
+  share a batch when their images have the same size and their texts the same number of tokens.
+- The image of a prompt (or its video or sound) is encoded once for all its variations (not with the Gemma 3 text
+  encoder of LTX-2, see the limits below).
 - Each answer draws its random numbers from its own seed, whichever batch it lands in. A batch still changes
   the rounding of the model's arithmetic a little, so an answer written in a batch can differ from the same
   prompt and seed in another batch, usually after the first ten to fifty tokens. A run that writes a single
   answer writes exactly what Generate Text writes for that seed on the same decode.
+- That single answer is drawn in another way than the answers of a larger run, so `seed + n` with `variations` at
+  `1` gives a different text from variation *n*. To write one variation again, set the seed to `seed + n` and
+  `variations` to `2`, and take the first answer. The first variation has *n* = 0, so the fourth is `seed + 3`.
+  A model that runs one answer at a time (see the limits below) writes the same text either way.
 - The key/value cache of a batch takes VRAM for every answer's `max_length`, whether or not the answers get that
   long: about 150 KB per token and answer for a 4B model. The node cuts the batch to what fits in free VRAM, and
   halves a batch that still runs out. Keep `max_length` near what you need when you write many answers at once.
@@ -117,7 +125,11 @@ the answers themselves.
 
 - Some models run one answer at a time, and the status line says so: Qwen 3.5 (Qwen Image 2.1 prompt enhancers,
   with or without a multi-token-prediction head), which writes through its own decoder, and Gemma 4, whose
-  decoder takes inputs that cannot be stacked. Gemma 4 and Gemma 3 are untested.
+  decoder takes inputs that cannot be stacked. The Gemma 3 text encoder of LTX-2 also runs one answer at a
+  time, because its CLIP keeps the model where this node does not look for it. Gemma 4 and Gemma 3 are untested.
+- What a model does not take is left out, and the status line says so (`image not used`). Qwen3-VL takes images
+  but no video, for example. With `use_default_template` off, a prompt for Qwen3-VL has to hold
+  the image tokens itself for the image to be used.
 - If the CLIP was already loaded for encoding before this node first ran, ComfyUI has laid its weights out in a
   way the graph decode cannot use (switching it on in place makes the model write garbage, so the node never
   does that). The node then loads a second copy of the model for writing, which takes that much more RAM
@@ -136,7 +148,7 @@ every run is billed to your Anthropic account.
 
 | Input | Description |
 |---|---|
-| `model` | Which Claude model answers. The list is fetched from your account once per ComfyUI run when a key is set at startup (environment variable or key file), otherwise a built-in list is shown. A workflow saved with a model that is not in the list still runs. Default `claude-opus-5-5`. |
+| `model` | Which Claude model answers. The list is fetched from your account once per ComfyUI run, in the background when ComfyUI starts, when a key is set in the environment variable or the key file. Without a key, or while the list has not come, a built-in list is shown. A failed fetch is tried again by the first page load. After that, a page load at least five minutes later starts a new one in the background; reload once more (or press **R**) a few seconds after that to see the list. A workflow saved with a model that is not in the list still runs. Default `claude-opus-5-5`. |
 | `thinking` | `off`, `low`, `medium`, `high`, `xhigh` or `max`. Default `medium`. Sent the way each model accepts it; see below. |
 | `system_prompt` | Standing instructions for Claude. Can stay empty. |
 | `prompt` | What to ask. Wire a list to ask several things, one answer each. |
@@ -165,7 +177,7 @@ that answered, the effort, the tokens used and any note.
 
 | Model | `off` | Other levels |
 |---|---|---|
-| Opus 5.5, Fable 5.x, Mythos | Cannot be turned off: runs at `low` | Adaptive thinking at that effort |
+| Opus 5.6 and 5.5, Sonnet 5.6, Fable 5.x, Mythos | Cannot be turned off: runs at `low` | Adaptive thinking at that effort |
 | Sonnet 5.5 | Thinking between tool calls only, at `low` | Adaptive thinking at that effort |
 | Haiku 5.5, Opus 5 | Thinking disabled | Adaptive thinking at that effort |
 | Opus 4.8 and 4.7, Sonnet 5 | Thinking disabled | Adaptive thinking at that effort |
@@ -178,13 +190,19 @@ the other sampling settings are not sent.
 
 **How it works:**
 
-- The request is streamed, so the **Cancel** button of ComfyUI stops the node while Claude is still writing.
+- The **Cancel** button of ComfyUI stops the node at once, also while Claude is thinking and sends nothing, and closes
+  the connection. What Claude did until then can still be billed.
+- An answer that is cut off because the connection closes early is an error, not a short answer, and is not cached.
 - Images are sent as PNG. An image over 8000 pixels on an edge is scaled down to fit, and one whose PNG is over
   5 MB is sent as JPEG and, if still too big, shrunk until it fits. Alpha is dropped.
 - For Opus 5.5, Fable 5.x, Opus 5 and Sonnet 5.5 the node asks the API to re-run a refused request on a fallback
   model. The status line names the model that answered when it was not the one you picked. A request that is still
   refused raises an error with Claude's reason.
 - An empty prompt with no image is an error. A reply cut off at `max_tokens` is returned with a note.
+- When `image` is connected but the batch holds no image, the prompt is sent alone and the status line says so.
+- Claude takes at most 128 MB in one request. When the images of a request are bigger together, they are sent as JPEG
+  and the status line says so; if that is still too big, nothing is sent and an error asks for fewer or smaller images.
+- When one request of a run fails, the error says which one. Set `cache` to `read and write` to keep the answers before it.
 
 ## RulZ Grok Vision
 
@@ -195,7 +213,7 @@ your xAI account. It needs no extra Python package.
 
 | Input | Description |
 |---|---|
-| `model` | Which Grok model answers. The list is fetched from your account once per ComfyUI run when a key is set at startup (environment variable or key file), otherwise a built-in list is shown. A workflow saved with a model that is not in the list still runs. Default `grok-4.7`. |
+| `model` | Which Grok model answers. The list is fetched from your account in the background when a key is set (environment variable or key file), from when ComfyUI starts. Until it is there, and without a key, a built-in list is shown. A workflow saved with a model that is not in the list still runs. Default `grok-4.7`. |
 | `thinking` | `off`, `low`, `medium`, `high`, `xhigh` or `max`. Default `medium`. Sent the way each model accepts it; see below. |
 | `system_prompt` | Standing instructions for Grok. Can stay empty. |
 | `prompt` | What to ask. Wire a list to ask several things, one answer each. |
@@ -237,8 +255,8 @@ your account, the levels it gives for a model are used instead of this table:
 
 **How it works:**
 
-- The request is streamed, so the **Cancel** button of ComfyUI stops the node at once, also while it waits for Grok
-  to start. What Grok wrote until then may still be billed.
+- The request is streamed, so the **Cancel** button of ComfyUI stops the node at once and ends the connection, also
+  while it waits for Grok to start. What Grok wrote until then may still be billed.
 - Requests are sent with `store: false`, so xAI does not keep them for later retrieval (otherwise it does for 30
   days).
 - A request is tried again, up to twice, only when xAI answers 408, 429, 502 or 503 before any text arrives. After a
@@ -246,8 +264,9 @@ your account, the levels it gives for a model are used instead of this table:
 - Images are sent as PNG. An image over 8000 pixels on an edge is scaled down to fit, and one whose PNG is over
   5 MB is sent as JPEG and, if still too big, shrunk until it fits. One smaller than xAI takes (8 pixels per edge,
   512 pixels in all) is enlarged. Alpha is dropped.
-- An empty prompt with no image is an error. A reply cut off at `max_tokens` is returned with a note. A request that
-  Grok declines raises an error with its reason.
+- An empty prompt with no image is an error. A connected image batch that holds no image counts as no image, and the
+  status line says so. A reply cut off at `max_tokens` is returned with a note. A request that Grok declines raises an
+  error with its reason.
 
 ## RulZ OpenRouter Vision
 
@@ -307,22 +326,24 @@ to try `any provider`.
 **How it works:**
 
 - The model list is fetched from openrouter.ai, without a key and without any information about you, when ComfyUI
-  first loads the node list. The node waits at most a few seconds for it and shows a built-in list when it does not
-  arrive, then tries again at most every five minutes in the background, without making the node list wait again. The list is not refreshed during a ComfyUI run once it is in.
+  starts. When it has not arrived after about two seconds, the page shows a built-in list; a list that comes later
+  shows up the next time you refresh the node list (**R**). A failed fetch is tried again at most every five minutes
+  in the background. The list is not refreshed during a ComfyUI run once it is in.
   It leaves out batch-priced `:batch` entries and models that output images, audio or video. It also holds what each
   model accepts (temperature, seed, thinking levels, the most tokens it writes), and the node leaves out what a model
   does not accept and says so in the status line. A run still works when the list could not be fetched, only
   without that knowledge. Sending an image to a model that OpenRouter lists as text-only is an error before anything
   is sent. The full list is on [openrouter.ai/models](https://openrouter.ai/models).
-- The request is streamed, so the **Cancel** button of ComfyUI stops the node at once, also while it waits for the
-  model to start. Whether the provider then stops generating, and stops billing, depends on the provider.
+- The request is streamed, so the **Cancel** button of ComfyUI stops the node at once and ends the connection, also
+  while it waits for the model to start. Whether the provider then stops generating, and stops billing, depends on the
+  provider.
 - A request is tried again, up to twice, only when OpenRouter answers 408, 429, 502 or 503 before any text arrives.
   After a lost connection it is not tried again, because the request may already have been billed.
 - Images are sent as PNG. An image over 8000 pixels on an edge is scaled down to fit, and one whose PNG is over
   5 MB is sent as JPEG and, if still too big, shrunk until it fits. Alpha is dropped.
-- An empty prompt with no image is an error. A reply cut off at `max_tokens` is returned with a note, and when
-  thinking used up all the tokens and no text is left, the note says so. A model that declines the request raises
-  an error with its reason.
+- An empty prompt with no image is an error. A connected image batch that holds no image counts as no image, and the
+  status line says so. A reply cut off at `max_tokens` is returned with a note, and when thinking used up all the
+  tokens and no text is left, the note says so. A model that declines the request raises an error with its reason.
 
 ## RulZ LLM Suite Vision
 
@@ -367,12 +388,17 @@ read: the list is fetched in the background and shows up the next time you refre
 the page. OpenRouter models that LLM Suite lists are never used: they cost money, and **RulZ OpenRouter Vision** is
 for them.
 
+With `loaded model`, the node asks again when you load another model in LLM Suite, even if nothing in the workflow
+changed. ComfyUI checks that each time you queue the workflow. When LLM Suite is closed or has no model loaded, the
+node keeps the answer it has.
+
 **Images.** The model needs a vision projector: load a vision model in LLM Suite with its mmproj file. When LLM Suite
 says the loaded model has none, the node stops before sending anything and says so.
 
 **Thinking.** `model default` sends nothing. `off` and `on` turn the model's thinking switch off or on. `low`, `medium`
 and `high` turn it on and also set the effort. Not every model has thinking or effort levels: a chat template without
-the switch ignores the setting. The status line shows what was sent.
+the switch ignores the setting. The status line shows what was sent. Thinking that a model writes into its answer
+between `<think>` tags goes to the `thinking` output, also when it was cut off before the closing tag.
 
 **Which GPU.** The GPU a model runs on is set in LLM Suite, in the load settings under **GPUs**: choose the card
 ComfyUI does not render on. The node reads those settings and shows in the status line which card the model is on (or
@@ -396,8 +422,10 @@ variable. The node ignores proxy settings: a call to your own PC never goes thro
 
 **How it works and its limits:**
 
-- The request is streamed, so the **Cancel** button of ComfyUI stops the node at once, and LLM Suite stops the
-  generation. A request is never tried again, because a retry could make LLM Suite load a model.
+- The request is streamed, so the **Cancel** button of ComfyUI stops the node at once and ends the connection. LLM
+  Suite then stops as well, also when it was still reading the prompt and the images. A request is never tried again,
+  because a retry could make LLM Suite load a model.
+- When LLM Suite sends nothing but keep-alive signals for 30 minutes, the node gives up with an error.
 - There is one small gap: when you unload the model between the node's check and its request, LLM Suite would load
   it again. Nothing in LLM Suite's API can forbid that.
 - When **API server sampling override** is on for a model in LLM Suite, it replaces the `temperature` the node sends.
@@ -406,8 +434,9 @@ variable. The node ignores proxy settings: a call to your own PC never goes thro
 - Images are sent as PNG. An image over 8000 pixels on an edge is scaled down to fit, and one whose PNG is over
   5 MB is sent as JPEG and, if still too big, shrunk until it fits. Alpha is dropped. LLM Suite takes requests up to
   64 MiB: with many large images, send fewer or use `one answer per image`.
-- An empty prompt with no image is an error. A reply cut off at `max_tokens` is returned with a note, and when
-  thinking used up all the tokens and no text is left, the note says so.
+- An empty prompt with no image is an error. A connected image batch that holds no image counts as no image, and the
+  status line says so. A reply cut off at `max_tokens` is returned with a note, and when thinking used up all the
+  tokens and no text is left, the note says so.
 
 ## Answer cache
 
@@ -425,6 +454,13 @@ answers you already have. Set `cache` on the node:
 and every image's pixels, plus `temperature` and `data_policy` where the node has them. For LLM Suite the model is
 the one actually loaded (its file), so loading another model gives new answers even with `loaded model` picked.
 Change the `seed` to get a new answer without leaving `read and write`.
+
+**Set the seed's `control after generate` to `fixed`** when you use the cache. It starts on `randomize`, which changes
+the seed after every run, so every run is a new request and nothing comes from the cache. This is also true where the
+seed itself is not sent to the model.
+
+When one request of a run with several fails, the error says which one. With `read and write`, the finished answers
+before it are in the cache, so running again with the same seed sends only the rest. With `off` they are lost.
 
 - Each request is looked up on its own: in a run with a list of prompts or **one answer per image**, only the new
   ones are sent.

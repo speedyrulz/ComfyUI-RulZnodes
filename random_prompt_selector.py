@@ -8,11 +8,11 @@ import folder_paths
 
 def _list_text_files():
     input_dir = folder_paths.get_input_directory()
-    files = [
-        f
-        for f in os.listdir(input_dir)
-        if f.lower().endswith(".txt") and os.path.isfile(os.path.join(input_dir, f))
-    ]
+    try:
+        names = os.listdir(input_dir)
+    except OSError:  # no input folder (yet), or its drive is gone: an empty list, so the node still shows
+        return []
+    files = [f for f in names if f.lower().endswith(".txt") and os.path.isfile(os.path.join(input_dir, f))]
     return sorted(files, key=str.lower)
 
 
@@ -49,10 +49,14 @@ def _wildcard_dirs():
 
 def _wildcard_file(name):
     for base in _wildcard_dirs():
-        base = os.path.realpath(base)
-        path = os.path.realpath(os.path.join(base, name.strip() + ".txt"))
-        # Stay inside the folder: no "..", no absolute paths.
-        if os.path.commonpath([base, path]) == base and os.path.isfile(path):
+        base = os.path.abspath(base)
+        path = os.path.abspath(os.path.join(base, name.strip() + ".txt"))
+        # Stay inside the folder: no "..", no absolute paths. Links that the user put in it are followed.
+        try:
+            inside = os.path.commonpath([base, path]) == base
+        except ValueError:  # Windows: on another drive
+            inside = False
+        if inside and os.path.isfile(path):
             return path
     return None
 
@@ -102,15 +106,28 @@ def _hash_wildcard_files(m):
     wild_dir, input_dir = _wildcard_dirs()
     paths = []
     if os.path.isdir(wild_dir):
-        for folder, dirs, files in os.walk(wild_dir):
-            dirs.sort()
+        seen = {os.path.realpath(wild_dir)}
+        for folder, dirs, files in os.walk(wild_dir, followlinks=True):
             paths += [os.path.join(folder, n) for n in sorted(files) if n.lower().endswith(".txt")]
+            # A folder is read once, however many links lead to it, so links that go round in a circle end here.
+            new = []
+            for name in sorted(dirs):
+                real = os.path.realpath(os.path.join(folder, name))
+                if real in seen:
+                    m.update(f"{os.path.join(folder, name)} -> {real}".encode("utf-8", "replace"))
+                else:
+                    seen.add(real)
+                    new.append(name)
+            dirs[:] = new
     if os.path.isdir(input_dir):
         paths += [os.path.join(input_dir, n) for n in _list_text_files()]
     for path in paths:
         m.update(path.encode("utf-8", "replace"))
-        with open(path, "rb") as f:
-            m.update(hashlib.sha256(f.read()).digest())
+        try:
+            with open(path, "rb") as f:
+                m.update(hashlib.sha256(f.read()).digest())
+        except OSError:
+            pass  # a dead link, say: select() names the file if the prompt needs it
 
 
 class RandomPromptSelector:
@@ -166,8 +183,16 @@ class RandomPromptSelector:
                 m.update(f.read())
         except OSError:
             return float("nan")  # select() then gives the clear "was not found" message
-        if wildcards:
+        if wildcards or wildcards is None:  # None: connected
             _hash_wildcard_files(m)
+            if seed is not None:
+                # The text itself also tells of edits to files in the other folders of input.
+                for picked in MODES if mode is None else (mode,):
+                    try:
+                        text = cls().select(prompt_file, seed, picked, True)["result"]
+                        m.update(repr(text).encode("utf-8", "replace"))
+                    except Exception:
+                        pass  # the run raises it again
         return m.hexdigest()
 
     def select(self, prompt_file, seed, mode="random", wildcards=False):
