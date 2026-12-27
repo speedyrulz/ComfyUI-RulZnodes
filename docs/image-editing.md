@@ -59,7 +59,7 @@ Together they let you edit a person (or anything masked) at full resolution and 
 | `grow_px` | Grows the mask by this many pixels before feathering, or shrinks it when negative. -128 to 128, default `0`. |
 | `resize_method` | How `edited` is resized back to the box when its size changed: `lanczos` (default), `bicubic`, `bilinear`, `area` or `nearest-exact`. |
 | `mask` (optional) | The cropped mask: the `mask` output of the crop node, or an edited version of it, not the full mask that went into the crop node. Any size; it is resized to the box. An empty mask pastes nothing. |
-| `combine_list` (optional) | For crops that come as a list, such as one per person from Person Select's `each_mask`. Off (**one per item**, default): one image per crop, each with only that crop's edit. On (**one image**): every crop is pasted into the same image, one after the other. |
+| `combine_list` (optional) | For crops that come as a list, such as one per person from Person Select's `each_mask`. **off** (default): one image per crop, each with only that crop's edit. On (**combine**): every crop is pasted into the same image, one after the other. |
 
 | Output | Description |
 |---|---|
@@ -112,7 +112,7 @@ No dependency on ComfyUI-KJNodes.
 | `mask` | The resized mask. In the pad modes it is white over the padding when no mask is connected. With no mask connected in the other modes it is an empty 64×64 mask, and a connected all-black 64×64 mask is treated as no mask (ComfyUI's placeholder). |
 
 After a run the node shows `W x H  (MP)  |  image_1 W x H`, plus `|  image_2 W x H` when `image_2` is
-connected. Before the first run it reads *output resolution (run to compute)*.
+connected. Before the first run it reads *output resolution (run to compute)*, or is empty in Nodes 2.0.
 
 Everything else (the resize, pad, crop and pillarbox modes, mask handling, the GPU option and the NVIDIA RTX
 VSR method) matches the original. The `nvidia_rtx_vsr` method needs the `nvidia-vfx` library and an NVIDIA RTX
@@ -153,7 +153,7 @@ a single frame does not fit does the batch run on the CPU.
 | `image` | The fixed image. |
 | `texture_removed` | What was taken out, amplified ×8 around mid-grey. A clean lattice on grey means the settings are right. |
 | `mask_used` | The mask that was applied. Use it to check the auto skin mask. |
-| `info` | Detected cell size and strength, mask coverage and amount removed. Connect it to a **Preview Any** node to read it; it is also printed in the console. |
+| `info` | Detected cell size and strength, mask coverage and amount removed. Connect it to a **Preview as Text** node to read it; it is also printed in the console. |
 
 **Tuning:**
 
@@ -212,8 +212,12 @@ name without folder or extension, e.g. `beach_photo`), `each_mask` (one mask per
 - **Click** a person to select only them. Clicking the only selected person again deselects them.
 - **Shift-click** (or Ctrl/Cmd-click) adds or removes a person, so several can be selected.
 - Clicking something that was not detected asks SAM 3 for whatever is at that point and selects that. Where two
-  people overlap, the click picks the smaller one. A click that finds nothing shows as a red dot.
-- **Clear selection** removes the selection. The status line next to it says how many were found and selected, or why
+  people overlap, the click picks the smaller one. A click that finds nothing shows as a red
+  cross, and the status line says so.
+- With the keyboard: Tab to the picture, go through the matches with the arrow keys, and press Enter or Space to
+  select the yellow one. Shift+Enter adds or removes it.
+- In `each detected` mode every match is green, because all of them are used, and clicks do nothing.
+- **Clear selection** removes the selection. The status line under the buttons says how many were found and selected, or why
   the preview is waiting.
 - The selection is saved with the workflow as click positions, so it is cleared when you change the image.
   Ctrl+Z takes back a click.
@@ -235,7 +239,7 @@ name without folder or extension, e.g. `beach_photo`), `each_mask` (one mask per
   unload other models. Picking another `sam3_model` drops the old copy.
 - The SAM 3 text encoder runs on the CPU, once per prompt, whatever the `device`.
 - Queuing with nothing selected stops the workflow with an error, so an empty mask is never passed on. So does
-  queuing when the clicked points found nothing: click the person again.
+  queuing when the clicked points found nothing: click another part of the person, or lower `threshold`.
 - If the GPU has too little free VRAM for SAM 3, the error says so and suggests another GPU or waiting until
   the workflow using it has finished.
 

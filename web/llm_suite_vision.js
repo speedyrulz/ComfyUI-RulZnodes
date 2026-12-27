@@ -20,6 +20,7 @@ function getOrCreateWidget(node) {
   }
   widget.options = widget.options || {};
   widget.options.read_only = true;
+  widget.options.getMinHeight = () => 140; // room for the status line and some lines of the answer
   // Display only: never saved with the workflow and never sent to the backend as an input.
   widget.options.serialize = false;
   widget.serialize = false;

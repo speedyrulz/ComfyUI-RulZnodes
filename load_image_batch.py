@@ -199,6 +199,9 @@ def _load_image(path):
     return decode_image_file(path, first_frame_only=True)
 
 
+_SUBFOLDER_HINT = ". Turn on recursive to include subfolders."
+
+
 class LoadImageBatchSimple:
     """
     Steps through every image in a directory, one image per queued run.
@@ -210,13 +213,13 @@ class LoadImageBatchSimple:
         return {
             "required": {
                 "directory": ("STRING", {"default": "", "tooltip": "Folder to read. Empty = ComfyUI's input folder. ~ and quoted paths work."}),
-                "reset": ("BOOLEAN", {"default": False, "label_on": "restart from first image", "label_off": "resume", "tooltip": "Off: continue from where the last run stopped (progress is remembered per folder). On: load the first image. While it is on, every run loads the first image, so turn it off again after one run."}),
-                "loop": ("BOOLEAN", {"default": True, "label_on": "wrap around at end", "label_off": "stay on last image", "tooltip": "What happens after the last image. On: start again from the first. Off: keep loading the last image."}),
+                "reset": ("BOOLEAN", {"default": False, "label_on": "restart", "label_off": "resume", "tooltip": "Off: continue from where the last run stopped (progress is remembered per folder). On: load the first image. While it is on, every run loads the first image, so turn it off again after one run."}),
+                "loop": ("BOOLEAN", {"default": True, "label_on": "wrap", "label_off": "stay", "tooltip": "What happens after the last image. On: start again from the first. Off: keep loading the last image."}),
             },
             # Optional and last, so workflows saved before it existed load unchanged.
             "optional": {
                 "recursive": ("BOOLEAN", {
-                    "default": False, "label_on": "include subfolders", "label_off": "this folder only",
+                    "default": False, "label_on": "subfolders", "label_off": "off",
                     "tooltip": "Also read images in subfolders, in natural path order. Hidden folders and "
                                "folders starting with $ are skipped.",
                 }),
@@ -247,7 +250,8 @@ class LoadImageBatchSimple:
         return float("nan")
 
     @classmethod
-    def VALIDATE_INPUTS(cls, directory, reset, loop, recursive=False):
+    def VALIDATE_INPUTS(cls, directory, recursive=False):
+        # Only what is checked here: ComfyUI repeats the message for every input this takes.
         if directory is None:  # it comes from a connected node, so load() checks it
             return True
         directory = _resolve_dir(directory)
@@ -258,7 +262,7 @@ class LoadImageBatchSimple:
         except OSError as e:
             return f"Cannot read {directory}: {e}"
         if not has_images:
-            return f"No images found in: {directory}"
+            return f"No images found in: {directory}{_SUBFOLDER_HINT if recursive is False else ''}"
         return True
 
     def load(self, directory, reset, loop, recursive=False):
@@ -266,12 +270,13 @@ class LoadImageBatchSimple:
         try:
             files = _list_images(directory, recursive)
         except OSError as e:
-            raise RuntimeError(f"Load Image Batch: cannot read the folder '{directory}': {e}") from e
+            raise RuntimeError(f"RulZ Simple Load Image Batch: cannot read the folder '{directory}': {e}") from e
         key = _state_key(directory, recursive)
         total = len(files)
         if total == 0:
-            found = "No images found in" if os.path.isdir(directory) else "Directory not found:"
-            raise FileNotFoundError(f"{found} {directory}")
+            if not os.path.isdir(directory):
+                raise FileNotFoundError(f"Directory not found: {directory}")
+            raise FileNotFoundError(f"No images found in {directory}{'' if recursive else _SUBFOLDER_HINT}")
 
         names_key = key + "|names"
 

@@ -58,11 +58,12 @@ app.registerExtension({
     nodeType.prototype.onNodeCreated = function () {
       const r = onNodeCreated?.apply(this, arguments);
       const browse = this.addWidget("button", "browse for text file", null, () => openPicker(this));
+      browse.label = "Browse for text file";
       browse.serialize = false; // keep it out of the workflow's saved widget values
       return r;
     };
 
-    // Shows "line n / total" after each run.
+    // Shows "prompt n of total" after each run.
     const onExecuted = nodeType.prototype.onExecuted;
     nodeType.prototype.onExecuted = function (message) {
       onExecuted?.apply(this, arguments);

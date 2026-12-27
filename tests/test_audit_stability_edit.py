@@ -40,7 +40,7 @@ def test_b4_one_channel_image_in_auto_skin_mode():
 
 def test_b4_two_channel_image_is_a_clear_error():
     """B4: 2 channels -> ValueError naming the node and shape."""
-    with pytest.raises(ValueError, match="DeSkin Texture.*2 channels"):
+    with pytest.raises(ValueError, match="RulZ DeskinTexture.*2 channels"):
         run_deskin(torch.rand(1, 48, 48, 2))
 
 
@@ -61,7 +61,7 @@ def test_b5_deskin_accepts_mask_shapes(shape):
 
 def test_b5_deskin_rejects_odd_mask():
     """B5: a mask that is not a mask is a clear error."""
-    with pytest.raises(ValueError, match="DeSkin Texture"):
+    with pytest.raises(ValueError, match="RulZ DeskinTexture"):
         deskin._prep_mask(torch.ones(1, 3, 48, 48), 1, 48, 48, "cpu")
 
 

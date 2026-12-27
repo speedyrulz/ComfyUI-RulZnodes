@@ -481,7 +481,7 @@ def test_chat_400_passes_message(monkeypatch):
 
 
 def test_chat_status_variants(monkeypatch):
-    for status, needle in ((503, "tried to load"), (404, "did not find"), (413, "64 MiB"), (409, "HTTP 409")):
+    for status, needle in ((503, "Load it again"), (404, "did not find"), (413, "64 MiB"), (409, "HTTP 409")):
         def h(handler, status=status):
             data = json.dumps({"error": {"message": "msg" + str(status)}}).encode()
             handler.send_response(status)

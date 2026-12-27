@@ -117,7 +117,7 @@ function setWidgetVisible(widget, visible) {
 }
 
 function updateStatus(node) {
-  const { rulz_queue: queue } = state(node);
+  const { rulz_queue: queue, rulz_spent: spent } = state(node);
   const status = widgetByName(node, "queue");
   const upload = node._rulzUpload;
   if (status && upload) {
@@ -125,8 +125,10 @@ function updateStatus(node) {
   } else if (status) {
     const n = queue.length;
     const count = `${n} image${n === 1 ? "" : "s"}`;
-    if (!n) status.value = "drop images here";
+    // With an empty list a run still loads the picture the node shows.
+    if (!n) status.value = comboWidget(node)?.value ? "empty, runs image above" : "drop images here";
     else if (modeLinked(node)) status.value = `${count}, output_mode is connected`;
+    else if (spent) status.value = listMode(node) ? `${count}, already sent` : "done, last image stays";
     else status.value = listMode(node) ? `${count}, sent as one list` : `${count} available`;
   }
   app.graph.setDirtyCanvas(true, true);
@@ -321,6 +323,7 @@ app.registerExtension({
           } else if (s.rulz_queue.length === 1) {
             s.rulz_spent = true;
           }
+          updateStatus(this);
         };
       }
 
@@ -328,13 +331,14 @@ app.registerExtension({
       const upload = this.widgets?.find((w) => w.type === "button" && w !== status);
       if (upload) {
         upload.callback = () => openPicker(this);
-        upload.label = "choose images to upload";
+        upload.label = "Choose images to upload";
       }
 
-      this.addWidget("button", "clear list", null, () => {
+      const clear = this.addWidget("button", "clear list", null, () => {
         Object.assign(state(this), { rulz_queue: [], rulz_spent: false });
         updateStatus(this);
       }, { serialize: false });
+      if (clear) clear.label = "Clear list";
 
       // Nodes 2.0 does not show the stock button. This one takes its place there and stays out of the classic
       // view, which has the stock one. Last and not saved, so saved widget values keep their positions.
@@ -345,7 +349,7 @@ app.registerExtension({
           surfaces: { canvas: "never", vueNode: "shown", panel: "shown" },
         });
         pick.serialize = false;
-        pick.label = "choose images to upload";
+        pick.label = "Choose images to upload";
       }
 
       // Replace the stock single-file drop handler.

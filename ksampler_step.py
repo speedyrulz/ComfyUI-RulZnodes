@@ -13,7 +13,8 @@ def _after_run(what):
     return (list(AFTER_RUN), {
         "default": "fixed",
         "tooltip": f"What happens to the {what} after each run. fixed: it stays. increment: the next one in the "
-                   "list is selected, and after the last one the first.",
+                   "list is selected, and after the last one the first. With both on increment, sampler and scheduler "
+                   "move on together.",
     })
 
 
@@ -41,7 +42,7 @@ class RulZKSamplerStep:
     CATEGORY = "RulZnodes"
     DESCRIPTION = (
         "KSampler that can select the next sampler and / or scheduler in the list after each run, to try them "
-        "one after another."
+        "one after another. To compare them fairly, set the seed's 'control after generate' to fixed."
     )
     SEARCH_ALIASES = ["ksampler", "sampler", "increment sampler", "next scheduler", "compare samplers"]
 

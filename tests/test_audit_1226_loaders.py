@@ -240,11 +240,11 @@ def test_a_new_folder_goes_on_after_a_first_run_that_could_not_read_the_progress
 
 def test_a_folder_from_a_connected_node_passes_the_check(batch, tmp_path):
     node = batch.mod.LoadImageBatchSimple  # ComfyUI passes None for a connected input
-    assert node.VALIDATE_INPUTS(None, False, False) is True
+    assert node.VALIDATE_INPUTS(None) is True
     (tmp_path / "outer").mkdir()
     batch.folder.rename(tmp_path / "outer" / "pics")
-    assert node.VALIDATE_INPUTS(str(tmp_path / "outer"), False, False, None) is True
-    assert "No images found" in node.VALIDATE_INPUTS(str(tmp_path / "outer"), False, False, False)
+    assert node.VALIDATE_INPUTS(str(tmp_path / "outer"), None) is True
+    assert "No images found" in node.VALIDATE_INPUTS(str(tmp_path / "outer"), False)
     with pytest.raises(FileNotFoundError, match="Directory not found: .*gone"):
         node().load(str(tmp_path / "gone"), False, False)
 
@@ -759,7 +759,7 @@ console.log(JSON.stringify({
     assert out["oldFrontend"] == before  # one button there: the stock one
     assert out["oldVue"] == out["now"] == before + ["upload images"]  # last, so saved values keep their positions
     shown = {"canvas": "never", "vueNode": "shown", "panel": "shown"}
-    assert out["button"] == ["choose images to upload", False, shown]
+    assert out["button"] == ["Choose images to upload", False, shown]
     assert out["seen"] == ["uploading 1 / 3", "uploading 2 / 3", "uploading 3 / 3", "2 images available"]
     assert out["queue"] == ["p2.png", "p10.png"]
     assert out["toasts"] == ["Could not upload 1 image: bad.png: 500 Server Error"]
@@ -783,3 +783,23 @@ console.log(JSON.stringify(out));
     assert json.loads(result.stdout) == [
         "2 images", "2 images (1 not shown: the name is not valid UTF-8)",
         "No images in this folder (1 not shown: the name is not valid UTF-8)"]
+
+
+@needs_node
+def test_the_queue_line_says_what_the_next_run_does(tmp_path):
+    out = _page(tmp_path, r"""
+const node = makeNode();
+const line = () => widget(node, "queue").value;
+const seen = [];
+addImages(node, ["a", "b"]);
+seen.push(line());
+await run(node, { other: own }); seen.push(line());
+await run(node, { other: own }); seen.push(line());
+node.widgets.find((w) => w.name === "clear list").callback(); seen.push(line());
+widget(node, "output_mode").value = true;
+addImages(node, ["c", "d"]);
+await run(node, { other: own }); seen.push(line());
+console.log(JSON.stringify(seen));
+""")
+    assert out == ["2 images available", "1 image available", "done, last image stays", "empty, runs image above",
+                   "2 images, already sent"]

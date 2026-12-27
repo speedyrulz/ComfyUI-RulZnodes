@@ -31,20 +31,21 @@
 
 `LoadImageBatchHEIC`: the same loader and outputs as **RulZ Load Image (HEIC)**, but it holds a list of images.
 
-- Drag several images onto the node, or pick several with **choose images to upload**, to add them to the list.
+- Drag several images onto the node, or pick several with **Choose images to upload**, to add them to the list.
   They are uploaded to ComfyUI's input folder and added in natural filename order (`img2` before `img10`).
   Dropping more adds them to the end. If an upload fails, an error message names the file and the reason.
-- The `queue` line shows how many images are available (*drop images here* when the list is empty), and the
-  preview shows the first one. While files upload it counts them, for example *uploading 3 / 12*.
+- The `queue` line shows how many images are available, and the preview shows the first one. When the list is empty
+  it reads *empty, runs image above*: a run then loads the picture in the `image` dropdown. While files upload it counts them, for example *uploading 3 / 12*.
 - Each queued run uses the first image and then moves on: the count drops by 1 and the preview shows the next
-  image. On the last image it stays put and the count stays at 1. Images added after that replace it.
+  image. After the last image the line reads *done, last image stays*: another run loads that image again, and
+  images added after that replace it.
   A run that does not include this node (it is muted or bypassed, or you ran only another branch) leaves the list as
   it is.
-- Picking a file from the `image` dropdown or pasting an image adds it to the list too. **clear list** empties
-  the list. An image you have just saved in ComfyUI's Mask Editor takes the place of the current one instead.
+- Picking a file from the `image` dropdown or pasting an image adds it to the list too. **Clear list** empties
+  the list but keeps the picture in `image`, so a run still loads that one. An image you have just saved in ComfyUI's Mask Editor takes the place of the current one instead.
 - The list is saved with the workflow (in the node's properties), so it survives a reload.
-- The **output_mode** toggle picks what a run sends. Off (**one image per run**, the default) works as described
-  above. On (**all images as a list**), one run loads every image in the list and the `queue` line reads, for
+- The **output_mode** toggle picks what a run sends. Off (**one image**, the default) works as described
+  above. On (**list**), one run loads every image in the list and the `queue` line reads, for
   example, *3 images, sent as one list*. The toggle can also come from a connected node.
   The `queue` line then says *output_mode is connected* instead of how the images are sent. When it is a plain on/off
   node, the list behaves as described here. When the value is worked out during the run, the run still loads what it
@@ -52,9 +53,9 @@
 - In list mode `image`, `mask` and `filename` are lists with one entry per image, in list order. Each image keeps
   its own size (nothing is resized) and has its own mask and its own name (without folder or extension), and the
   nodes after it run once per image. The node shows its progress, and **Cancel** stops it between two images.
-  After the run the list is spent: it stays shown, and images added next
+  After the run the line says *already sent*: the list stays, another run sends it again, and images added next
   replace it. A workflow run through the API without a list loads just the `image` file.
-- The three outputs are lists in both modes; in **one image per run** each holds one item, which downstream nodes
+- The three outputs are lists in both modes; in **one image** mode each holds one item, which downstream nodes
   treat like a plain output.
 
 ## RulZ Load Image (HEIC) - Reference
@@ -75,14 +76,16 @@ has as many outputs as `count`.
 - **Upload image N** takes several files at once. They are uploaded to ComfyUI's `input` folder and fill the
   slots in natural filename order (`img2` before `img10`), starting at slot N. `count` grows to fit.
 - Drag images onto a thumbnail to fill from that slot on. Dropping on the node anywhere else fills from slot 1.
-  Files beyond slot 16 are ignored and a message says how many. If an upload fails, an error message names the
+  While files upload the first slot counts them. Files beyond slot 16 are ignored and a message says how many. If an upload fails, an error message names the
   file and the reason.
 - Uploaded files can be picked in the other slots' dropdowns too.
+- Only slot 1 of a new node starts with a file. The slots that `count` adds start empty, so nothing is sent that you
+  did not choose: pick or upload an image for each, or lower `count`.
 - Lowering `count` hides the slots above it and removes their outputs, which drops any links on them. The file
   chosen in a hidden slot is kept, and a hidden slot with a missing file does not stop the run. Raising `count`
   brings the slots and outputs back, but not the links.
 - A visible slot with a missing file stops the run with an error that names the slot, for example
-  *Image 3: invalid image file: x.png*. The node runs again when the file in any visible slot changes, and not
+  *Image 3: 'x.png' was not found in ComfyUI's input folder*. So does an empty one. The node runs again when the file in any visible slot changes, and not
   when a hidden slot's does.
 
 ## RulZ Image Browser
@@ -95,7 +98,8 @@ from a file manager, or points **RulZ Simple Load Image Batch** at the folder it
 ComfyUI frontend with sidebar tabs; on an older one the console says the browser is unavailable.
 
 - Type or paste a folder path and press Enter, or move around with the folder list and **Up**. On Windows,
-  **Up** from a drive root lists the drives. **Refresh** reloads the folder and keeps the selection.
+  **Up** from a drive root lists the drives. **Refresh** opens the path in the box, or reloads
+  the folder and keeps the selection. Escape in the box puts back the folder being shown.
 - The first time it opens it shows the last folder used, or else your home folder.
 - Folders and images whose names start with `.` or `$` are not listed. On Linux, names that are not valid UTF-8 (from
   an old disk or zip file, for example) cannot be opened from the browser; the line above the thumbnails says how
@@ -126,7 +130,8 @@ ComfyUI frontend with sidebar tabs; on an older one the console says the browser
 
   "First" means first in the order shown. When the node takes fewer images than are selected, a message says
   how many were not sent.
-- For the targets that take images, the button sends the selected ones in the order shown and then clears the selection. Images from outside ComfyUI's input folder are copied into it. An
+- For the targets that take images, the button sends the selected ones in the order shown and then clears the selection. An image that
+  could not be sent stays selected and a message says why. Images from outside ComfyUI's input folder are copied into it. An
   image that is already in the input folder (or a subfolder of it) is used where it is, and one with the same
   name and content as a file there is not copied again. A different file with the same name is copied as
   `name (1).jpg`.
@@ -150,9 +155,9 @@ ComfyUI frontend with sidebar tabs; on an older one the console says the browser
 | Input | Description |
 |---|---|
 | `directory` | Folder to read. Empty (the default) reads ComfyUI's `input` folder. `~` and paths in quotes (Windows **Copy as path**) work. **RulZ Image Browser** can fill it in: pick this node in its **To:** menu. The image count is detected automatically. |
-| `reset` | Default off (**resume**): continue from where the last run stopped. On (**restart from first image**): start from the first image. While it is on, every run loads the first image, so turn it off again after one run. |
-| `loop` | Default on (**wrap around at end**): go back to the first image after the last one. Off (**stay on last image**): keep returning the last image. |
-| `recursive` | Default off (**this folder only**). On (**include subfolders**): also reads the images in every subfolder, in natural path order (`a/img2` before `a/img10`, and folder `a` before folder `b`). Folders whose names start with `.` or `$` are skipped. |
+| `reset` | Default off (**resume**): continue from where the last run stopped. On (**restart**): start from the first image. While it is on, every run loads the first image, so turn it off again after one run. |
+| `loop` | Default on (**wrap**): go back to the first image after the last one. Off (**stay**): keep returning the last image. |
+| `recursive` | Default **off**. On (**subfolders**): also reads the images in every subfolder, in natural path order (`a/img2` before `a/img10`, and folder `a` before folder `b`). Folders whose names start with `.` or `$` are skipped. |
 
 | Output | Description |
 |---|---|
@@ -178,6 +183,8 @@ After each run the node shows `current / total — filename`.
   `batch_state.json.corrupt-<date-time>` (with a message in the console) instead of being overwritten, and progress
   starts again from the first image.
 - A folder that doesn't exist or has no images stops the run with an error naming it.
+- An image that cannot be read stops that run with an error that names it, and the next run goes on with the next
+  image. With `reset` on, or when it is the last image and `loop` is off, remove or replace the file first.
 - `mask`, `name` and `recursive` were added in 1.21.0 after the existing outputs and inputs, so older workflows
   load with their links and settings unchanged.
 
@@ -197,7 +204,7 @@ Put it between a loader and a captioning node. To compare images with each other
 | `images` | The images to check. They can differ in size. |
 | `min_side` | Reject an image whose shorter side has fewer pixels than this. Default `512`. `0` turns the check off. |
 | `min_sharpness` | Reject an image whose sharpness score is below this. Default `40`. Higher is stricter, `0` turns the check off. |
-| `duplicates` | Default on (**reject duplicates**): of several images that look the same, keep the best one. |
+| `duplicates` | Default on (**reject**): of several images that look the same, keep the best one. |
 | `duplicate_distance` | How much two images may differ and still count as the same. Default `10`, from 0 to 32. Lower is stricter: `0` finds only near-identical copies. |
 | `filename` | Optional. The loader's `filename` output. The names are used in the report and passed on. |
 

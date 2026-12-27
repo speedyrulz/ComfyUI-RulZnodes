@@ -49,9 +49,9 @@ def _normalize_mask(mask: torch.Tensor) -> torch.Tensor:
         elif mask.shape[-1] == 1:
             mask = mask[..., 0]
         else:
-            raise ValueError(f"Unsupported mask shape {tuple(mask.shape)}")
+            raise ValueError(f"RulZ Mask Intelligent Crop: unsupported mask shape {tuple(mask.shape)}, connect a MASK ([B,H,W])")
     elif mask.dim() != 3:
-        raise ValueError(f"Unsupported mask shape {tuple(mask.shape)}")
+        raise ValueError(f"RulZ Mask Intelligent Crop: unsupported mask shape {tuple(mask.shape)}, connect a MASK ([B,H,W])")
     return mask.float()
 
 
@@ -265,7 +265,7 @@ class MaskIntelligentCrop:
                 },
                 "padding_reference": (PADDING_REFERENCES, {
                     "default": "crop",
-                    "tooltip": "crop: percentage of the final cropped image, so the subject sits inside a border of that size. mask: percentage of the mask bounding box. image: percentage of the full input image.",
+                    "tooltip": "crop: percentage of the final cropped image, so the subject sits inside a border of that size. Two opposite sides together count for at most 90%, so with uniform padding values above 45 change nothing more. mask: percentage of the mask bounding box. image: percentage of the full input image.",
                 }),
                 "aspect_limit": (list(ASPECT_LIMITS.keys()), {
                     "default": "2:3 / 3:2",
@@ -273,7 +273,7 @@ class MaskIntelligentCrop:
                 }),
                 "divisible_by": ("INT", {
                     "default": 1, "min": 1, "max": 1024, "step": 1,
-                    "tooltip": "Grow the crop so its width and height are multiples of this value. 1 disables it.",
+                    "tooltip": "Grow the crop so its width and height are multiples of this value. If the image is too small for that, the crop is shrunk instead, but never into the mask; a side can then stay the full image size and not be a multiple. 1 disables it.",
                 }),
                 "mask_threshold": ("FLOAT", {
                     "default": 0.0, "min": 0.0, "max": 1.0, "step": 0.01,

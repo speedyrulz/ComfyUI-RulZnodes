@@ -53,7 +53,7 @@ LIST_TIMEOUT = 5
 TIMEOUT = (15, 900)
 
 _KEY_PLACES = ("in the api_key input, set the XAI_API_KEY environment variable, or put the key on the first line of "
-               "xai_api_key.txt in the RulZnodes folder. Keys are made at https://console.x.ai.")
+               "xai_api_key.txt in this node pack's folder (custom_nodes/ComfyUI-RulZnodes). Keys are made at https://console.x.ai.")
 _NO_KEY_HELP = "No xAI API key found. Give one " + _KEY_PLACES
 _AUTH_HELP = "xAI did not accept the API key. Give a valid key " + _KEY_PLACES
 
@@ -243,7 +243,8 @@ def _transport_error(exc, model):
     if isinstance(exc, requests.ConnectionError):
         return RuntimeError(f"Could not reach the xAI API for {model}. Check the network connection.")
     if isinstance(exc, requests.RequestException):
-        return RuntimeError(f"The connection to xAI broke while {model} was answering ({type(exc).__name__}).")
+        return RuntimeError(f"The connection to xAI broke while {model} was answering ({type(exc).__name__})."
+                            " Run again to ask once more; this request may already have been billed.")
     return RuntimeError(f"RulZ Grok Vision failed while talking to xAI ({type(exc).__name__}).")
 
 
@@ -342,7 +343,8 @@ def _request(model, key, body):
             if kind == "chunk":
                 answer.feed(event[1])
             elif kind in ("done", "end"):  # before the event that carries the whole response
-                raise RuntimeError(f"The connection to xAI ended before {model} finished its answer.")
+                raise RuntimeError(f"The connection to xAI ended before {model} finished its answer."
+                                   " Run again to ask once more; this request may already have been billed.")
             elif kind == "body":
                 try:
                     reply = json.loads(event[1])
@@ -409,7 +411,9 @@ class RulZGrokVision:
                                        "tooltip": "The most tokens Grok may write in its answer. Thinking is not counted, but it is "
                                                   "billed: use the thinking level to limit it. A token is about three quarters of a word."}),
                 "seed": ("INT", {"default": 0, "min": 0, "max": MAX_SEED, "control_after_generate": True,
-                                 "tooltip": "Not sent to Grok. It only changes so you can force the node to run again."}),
+                                 "tooltip": "Not sent to Grok. It only changes so you can force the node to run again. "
+                                            "With 'control after generate' on randomize, every Run sends and bills a new request; "
+                                            "set it to fixed to keep the answer you have."}),
             },
             "optional": {
                 "image": ("IMAGE", {"tooltip": "A picture, or a batch of pictures, to ask about. Can stay empty for a text-only question."}),
@@ -419,7 +423,7 @@ class RulZGrokVision:
                                        "tooltip": "Your xAI API key. WARNING: a key typed here is saved in the workflow file and in the "
                                                   "metadata of every PNG ComfyUI saves, so anyone you share them with gets the key. Safer: set "
                                                   "the XAI_API_KEY environment variable, or put the key on the first line of "
-                                                  "xai_api_key.txt in the RulZnodes folder, and leave this empty."}),
+                                                  "xai_api_key.txt in this node pack's folder (custom_nodes/ComfyUI-RulZnodes), and leave this empty."}),
                 "cache": (llm_cache.CACHE_MODES, {"default": "off", "tooltip": llm_cache.CACHE_TOOLTIP}),
             },
         }
@@ -436,6 +440,10 @@ class RulZGrokVision:
 
     RETURN_TYPES = ("STRING", "STRING")
     RETURN_NAMES = ("text", "thinking")
+    OUTPUT_TOOLTIPS = (
+        "The answers, one per request. Nodes connected here run once per answer.",
+        "The thinking the model showed, one per answer. Empty when it showed none.",
+    )
     OUTPUT_IS_LIST = (True, True)
     INPUT_IS_LIST = True
     OUTPUT_NODE = True
@@ -475,9 +483,7 @@ class RulZGrokVision:
                 if picture is not None and not frames:
                     empty.add(len(jobs))
                 jobs.append((text, system, frames, number))
-        for text, _system, frames, _number in jobs:
-            if not text and not frames:
-                raise ValueError("RulZ Grok Vision needs a prompt or an image: both are empty.")
+        llm_common.check_not_empty("RulZ Grok Vision", jobs)
 
         encode = run_encoder(lambda frame: encode_image(_big_enough(frame)))  # the jobs hold every frame for the whole run, so a key cannot be reused by another tensor
         digest = llm_cache.run_digests()  # each frame hashed once per run, however many prompts reuse it

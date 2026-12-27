@@ -61,7 +61,8 @@ app.registerExtension({
       }
       w.value = text;
       const size = this.computeSize();
-      this.setSize([Math.max(this.size[0], size[0]), Math.max(this.size[1], size[1])]);
+      // 340: Nodes 2.0 drops the "last run" label when a long sampler name leaves no room for it.
+      this.setSize([Math.max(this.size[0], size[0], 340), Math.max(this.size[1], size[1])]);
       app.graph.setDirtyCanvas(true, true);
     };
   },

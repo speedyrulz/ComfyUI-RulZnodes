@@ -188,7 +188,7 @@ def test_c5_missing_prompt_file(dirs):
     rps.RandomPromptSelector.IS_CHANGED("a.txt", 0)
     os.remove(os.path.join(dirs["input"], "a.txt"))
     rps.RandomPromptSelector.IS_CHANGED("a.txt", 0)
-    with pytest.raises(ValueError, match="Random Prompt: a.txt was not found in the input folder"):
+    with pytest.raises(ValueError, match="RulZ Random Prompt Selector: a.txt was not found in the input folder"):
         rps.RandomPromptSelector().select("a.txt", 0)
 
 

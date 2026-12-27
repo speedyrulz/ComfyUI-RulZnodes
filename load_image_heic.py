@@ -71,7 +71,7 @@ class LoadImageWithFilenameHEIC:
     @classmethod
     def VALIDATE_INPUTS(cls, image):
         if not folder_paths.exists_annotated_filepath(image):
-            return f"Invalid image file: {image}"
+            return f"'{image}' was not found in ComfyUI's input folder. Pick another file or upload it again."
         return True
 
 
@@ -101,8 +101,8 @@ class LoadImageBatchHEIC(LoadImageWithFilenameHEIC):
                     "tooltip": "Off: each queued run loads one image and then moves to the next in the list. "
                                "On: one run loads every image in the list and outputs them as lists.",
                     "default": False,
-                    "label_off": "one image per run",
-                    "label_on": "all images as a list",
+                    "label_off": "one image",
+                    "label_on": "list",
                 },
             ),
             # Filled in by the frontend at queue time; hidden there.
@@ -157,7 +157,7 @@ class LoadImageBatchHEIC(LoadImageWithFilenameHEIC):
         # unused when the list has entries.
         for entry in cls._entries(image, output_mode, image_list):
             if not folder_paths.exists_annotated_filepath(entry):
-                return f"Invalid image file: {entry}"
+                return f"'{entry}' was not found in ComfyUI's input folder. Pick another file or upload it again."
         return True
 
 

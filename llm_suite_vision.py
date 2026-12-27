@@ -78,7 +78,7 @@ POLL = 0.1
 
 _KEY_HELP = ("RulZ LLM Suite did not accept the API key. Give the key in the api_key input, set the "
              "RULZ_LLM_SUITE_API_KEY environment variable, or put the key on the first line of "
-             "llm_suite_api_key.txt in the RulZnodes folder. (LLM Suite: Developer tab, API server.)")
+             "llm_suite_api_key.txt in this node pack's folder (custom_nodes/ComfyUI-RulZnodes). (LLM Suite: Developer tab, API server.)")
 
 _LOCK = threading.Lock()
 _DROPDOWN = None      # the ids for the dropdown from the last fetch; None until a fetch ended
@@ -468,15 +468,16 @@ def _http_error(status, text, model):
     if status == 401:
         return RuntimeError(f"{_KEY_HELP} ({detail})")
     if status == 404:
-        return RuntimeError(f"LLM Suite did not find {model} (HTTP 404): {detail}")
+        return RuntimeError(f"LLM Suite did not find {model} (HTTP 404): {detail}. "
+                            "Check in LLM Suite that the model is still loaded.")
     if status == 409:
         return RuntimeError(f"RulZ LLM Suite refused the request for {model} (HTTP 409): {detail}")
     if status == 413:
         return RuntimeError("The images are too large for LLM Suite's 64 MiB request limit: send fewer or smaller "
                             "images, or use one answer per image.")
     if status == 503:
-        return RuntimeError(f"RulZ LLM Suite answered HTTP 503 for {model}: {detail}. LLM Suite tried to load a "
-                            f"model, which should not happen: the model was probably unloaded just before the request.")
+        return RuntimeError(f"RulZ LLM Suite answered HTTP 503 for {model}: {detail}. The model was probably "
+                            "unloaded just before the request. Load it again in LLM Suite, then run again.")
     return RuntimeError(f"LLM Suite / llama-server refused the request for {model} (HTTP {status}): {detail}")
 
 
@@ -724,8 +725,10 @@ class RulZLLMSuiteVision:
                 "model": (get_models(), {"default": LOADED_MODEL,
                                          "tooltip": "Which model answers. 'loaded model' uses the one model that is loaded in "
                                                     "RulZ LLM Suite. This node never loads a model: a model that is not loaded "
-                                                    "there is an error. The list is read from LLM Suite when the node list "
-                                                    "loads; any model name also works in a saved workflow."}),
+                                                    "there is an error. 'loaded model' skips models on a rented "
+                                                    "computer; pick one by name to use it. The list is read from LLM Suite "
+                                                    "when the node list loads; press R to read it again after you load "
+                                                    "another model."}),
                 "thinking": (THINKING_CHOICES, {"default": "model default",
                                                 "tooltip": "How the model thinks before it answers. 'model default' sends nothing. "
                                                            "Not every model has thinking or effort levels; a chat template "
@@ -756,7 +759,7 @@ class RulZLLMSuiteVision:
                                                   "key typed here is saved in the workflow file and in the metadata of every PNG "
                                                   "ComfyUI saves, so anyone you share them with gets the key. Safer: set the "
                                                   "RULZ_LLM_SUITE_API_KEY environment variable, or put the key on the first line of "
-                                                  "llm_suite_api_key.txt in the RulZnodes folder, and leave this empty."}),
+                                                  "llm_suite_api_key.txt in this node pack's folder (custom_nodes/ComfyUI-RulZnodes), and leave this empty."}),
                 # Last, so workflows saved before it existed keep their values in place.
                 "cache": (llm_cache.CACHE_MODES, {"default": "off", "tooltip": llm_cache.CACHE_TOOLTIP}),
             },
@@ -787,14 +790,19 @@ class RulZLLMSuiteVision:
 
     RETURN_TYPES = ("STRING", "STRING")
     RETURN_NAMES = ("text", "thinking")
+    OUTPUT_TOOLTIPS = (
+        "The answers, one per request. Nodes connected here run once per answer.",
+        "The thinking the model showed, one per answer. Empty when it showed none.",
+    )
     OUTPUT_IS_LIST = (True, True)
     INPUT_IS_LIST = True
     OUTPUT_NODE = True
     FUNCTION = "ask"
     CATEGORY = "RulZnodes"
     DESCRIPTION = ("Send an image (or several), a system prompt and a prompt to the model that is loaded in RulZ LLM "
-                   "Suite and get its answer and, when the model shows it, its thinking. Runs on your own PC, so it "
-                   "costs nothing. It never loads a model: load one in LLM Suite first.")
+                   "Suite and get its answer and, when the model shows it, its thinking. Runs on your own PC at no "
+                   "cost, unless you pick a model that LLM Suite runs on a rented computer: your prompt and images then go to "
+                   "that computer. It never loads a model: load one in LLM Suite first.")
 
     def ask(self, model, thinking, system_prompt, prompt, max_tokens, temperature, seed, image=None,
             image_mode=None, server_url=None, api_key=None, cache=None):
@@ -826,8 +834,7 @@ class RulZLLMSuiteVision:
                 if picture is not None and not frames:
                     empty.add(len(jobs))
                 jobs.append((text, system, frames, number))
-        if any(not job[0] and not job[2] for job in jobs):
-            raise ValueError("RulZ LLM Suite Vision needs a prompt or an image: both are empty.")
+        llm_common.check_not_empty("RulZ LLM Suite Vision", jobs)
 
         key = _checked_key(widget_key)
         entry = pick_model(list_models(base, key), wanted)

@@ -100,9 +100,9 @@ class LoadImageReferenceHEIC:
         for i, name in enumerate(SLOT_NAMES[:n], start=1):
             value = slots.get(name)
             if not isinstance(value, str) or not value:
-                return f"Image {i}: no image file selected"
+                return f"Image {i}: no image file selected. Pick or upload one, or lower count."
             if not folder_paths.exists_annotated_filepath(value):
-                return f"Image {i}: invalid image file: {value}"
+                return f"Image {i}: '{value}' was not found in ComfyUI's input folder. Pick another file or upload it again."
         return True
 
 
