@@ -51,7 +51,8 @@ MAX_IMAGE_B64 = 5_000_000
 MAX_IMAGES = 100
 # Models that can re-run a refused request on a fallback model, and the beta that switches that on.
 FALLBACK_BETA = "server-side-fallback-2026-07-01"
-FALLBACK_MODELS_WITH_BETA = ("claude-opus-5-5", "claude-fable-5-2", "claude-fable-5-1", "claude-opus-5", "claude-sonnet-5-5")
+FALLBACK_MODELS_WITH_BETA = ("claude-opus-5-6", "claude-opus-5-5", "claude-opus-5", "claude-sonnet-5-6", "claude-sonnet-5-5",
+                             "claude-fable-5-2", "claude-fable-5-1", "claude-fable-5", "claude-mythos-5-2", "claude-mythos-5-1")
 # Thinking token budgets for models that take a budget instead of an effort, by level.
 LEGACY_BUDGETS = {"low": 2048, "medium": 8000, "high": 16000, "xhigh": 32000, "max": 32000}
 HAIKU_45_MAX_OUTPUT = 64000

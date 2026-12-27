@@ -31,7 +31,8 @@ head and block of 128 queries (separately for the positive and negative prompt),
 that hold `tau` of the attention. Text blocks are always kept. For the rest of the run it computes only those
 blocks, with a copy of SageAttention's kernel that skips the others. With every block kept the kernel is as
 accurate as SageAttention (the same error against exact attention in testing, though not bit-for-bit the same
-output).
+output). The extra blocks of a Qwen Image 2.1 Fun Control patch get an estimate of their own, and several target
+images in one latent are made sparse together.
 
 | Input | Description |
 |---|---|
@@ -45,7 +46,8 @@ Use it instead of **Patch Sage Attention KJ**, or after it. Whatever the node do
 the first step, masked attention, the `dense_layers`, layers where the estimate keeps more than 85% of the
 blocks anyway, and attention that isn't fp16 / bf16 with a head size of 64 or 128. Dense attention goes through
 the attention patch before this node if there is one; otherwise unmasked fp16 / bf16 attention uses
-SageAttention and the rest uses ComfyUI's own attention. A Sage patch placed after this node replaces it.
+SageAttention and the rest uses ComfyUI's own attention. So does attention that a model asks to run in full
+precision, such as the image attention of Wan image-to-video. A Sage patch placed after this node replaces it.
 
 After the second step the console reports how many layers run sparse and the average share of key blocks
 they keep.
@@ -60,11 +62,16 @@ ComfyUI's built-in **Model Sparse Attention** node (method `sol-attn`) handles t
 int8 at 1792x2336 and a 4 MP reference, 4 steps, it took steps from 10.8 s to 8.4 s on an RTX 5060 Ti and from 14.4 s
 to 10.8 s on an RTX 4060 Ti at `tau` 0.8, with no visible change.
 
-- Needs SageAttention 2 (`sageattention`, tested with 2.2) and an RTX 40 (sm89) or RTX 50 / DGX Spark (sm120 /
-  sm121) GPU.
+- Needs SageAttention 2.1 or newer (`sageattention`, tested with 2.2) and an RTX 40 (sm89) or RTX 50 / DGX Spark
+  (sm120 / sm121) GPU.
 - Needs the CUDA toolkit (`nvcc`), `ninja` and a C++ compiler: the first run builds the kernel, which takes 2 to
   3 minutes, and later runs load it. Without them, or on other GPUs, attention stays dense and the console says
-  why. A failed build is not tried again until ComfyUI restarts.
+  why. A failed build is not tried again until ComfyUI restarts, and its full log is printed once. Without
+  SageAttention the node changes nothing.
+- If the kernel stops with an error while sampling, the console says so once and the run goes on with dense
+  attention. Running out of memory is still an error.
+- If the first start was stopped during the build, an older PyTorch (2.12 has this, 2.14 does not) waits at every
+  later start. The console then names the lock file: close ComfyUI, delete that file and start again.
 - Tested on Linux (WSL2) with ComfyUI 0.44.0, PyTorch 2.15 and CUDA 13.4.
 
 ## RulZ Load Model, CLIP and VAE

@@ -32,7 +32,7 @@ import comfy.model_management
 
 from . import llm_cache, llm_common
 from .claude_vision import IMAGE_MODES, MAX_EDGE, MAX_SEED, THINKING_LEVELS, _at, encode_image, run_encoder
-from .openrouter_vision import EFFORT_RANK, POLL, STALL_LIMIT, _cost, _short, _stream_worker
+from .openrouter_vision import EFFORT_RANK, POLL, STALL_LIMIT, _cost, _run_again, _short, _stream_worker
 
 logger = logging.getLogger("RulZnodes.grok_vision")
 
@@ -212,8 +212,8 @@ def _error_text(err):
     return (_short(err) if isinstance(err, str) else "") or "no message given"
 
 
-def _http_error(status, text, model):
-    """The RuntimeError for an HTTP error reply `text` (JSON or not) with status `status`."""
+def _http_error(status, text, model, wait=None):
+    """The RuntimeError for an HTTP error reply `text` (JSON or not) with status `status`. `wait` as in _run_again."""
     try:
         detail = _error_text(json.loads(text))
     except ValueError:
@@ -227,7 +227,7 @@ def _http_error(status, text, model):
         return RuntimeError(f"xAI has no model called {model} for this account (not found): {detail}")
     if status == 429:
         return RuntimeError(f"xAI is rate limiting requests for {model} (HTTP 429): {detail}. "
-                            f"Wait a little and run again.")
+                            f"{_run_again(wait)}")
     if status in (400, 422):
         return RuntimeError(f"xAI refused the request for {model} as invalid (HTTP {status}): {detail}")
     return RuntimeError(f"xAI returned an error for {model} (HTTP {status}): {detail}")
@@ -353,7 +353,7 @@ def _request(model, key, body):
                                        f"{_short(event[1], 200)}")
                 answer.finish(reply)
             elif kind == "http":
-                raise _http_error(event[1], event[2], model)
+                raise _http_error(event[1], event[2], model, event[3])
             elif kind == "stalled":
                 raise RuntimeError(f"xAI sent no answer for {STALL_LIMIT} s from {model}; try again, or lower the "
                                    f"thinking level.")
