@@ -165,7 +165,9 @@ def _import_one(src, input_dir):
     if (src and os.path.splitext(src)[1].lower() in _image_utils.HEIF_EXTENSIONS
             and not _image_utils.HEIF_AVAILABLE and os.path.isfile(src)):
         raise RuntimeError("HEIC/HEIF images need pillow-heif: pip install pillow-heif")
-    if not src or not _is_image(src) or not os.path.isfile(src):
+    if src and _is_image(src) and not os.path.isfile(src):
+        raise FileNotFoundError("the file is no longer there. Press Refresh.")
+    if not src or not _is_image(src):
         raise FileNotFoundError(f"not an image file: {src}")
     # copy2 follows links, so a link named x.png must lead to an image file too.
     if not _is_image(os.path.realpath(src)):
@@ -210,14 +212,18 @@ def _import_all(paths):
         input_dir = os.path.abspath(folder_paths.get_input_directory())
         os.makedirs(input_dir, exist_ok=True)
     except OSError as e:
-        return {"files": [], "errors": [str(e)]}
-    files, errors = [], []
+        return {"files": [], "errors": [str(e)], "failed": list(paths)}
+    files, errors, failed = [], [], []
     for src in paths:
         try:
             files.append(_import_one(src, input_dir))
         except Exception as e:
             errors.append(f"{os.path.basename(str(src))}: {e}")
-    return {"files": files, "errors": errors}
+            failed.append(src)
+    result = {"files": files, "errors": errors}
+    if failed:
+        result["failed"] = failed  # the source paths, so the pane can keep them selected
+    return result
 
 
 def _error(status, message):

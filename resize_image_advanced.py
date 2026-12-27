@@ -65,7 +65,7 @@ def string_to_color(color_string: str) -> List[int]:
             else:
                 color_list = [int(v) for v in values]
         except (ValueError, OverflowError):
-            logging.warning(f"Invalid color format: {color_string}. Using default black.")
+            logging.warning(f"RulZ Resize Image Advanced: pad_color: invalid color format: {color_string}. Using default black.")
     elif digits_only_hex or color_string.startswith('#') or (color_string.lstrip('#').isalnum() and not color_string.lstrip('#').replace('.', '', 1).isdigit()):
         color_string_stripped = color_string.lstrip('#')
         if len(color_string_stripped) in [6, 8] and all(c in '0123456789ABCDEFabcdef' for c in color_string_stripped):
@@ -77,14 +77,14 @@ def string_to_color(color_string: str) -> List[int]:
             try:
                 color_list = list(ImageColor.getrgb(color_string))
             except ValueError:
-                logging.warning(f"Invalid color name or hex format: {color_string}. Using default black.")
+                logging.warning(f"RulZ Resize Image Advanced: pad_color: invalid color name or hex format: {color_string}. Using default black.")
     else:
         try:
             value = float(color_string.strip())
             value = int(value * 255) if 0 <= value <= 1 else int(value)
             color_list = [value, value, value]
         except (ValueError, OverflowError):
-            logging.warning(f"Invalid color format: {color_string}. Using default black.")
+            logging.warning(f"RulZ Resize Image Advanced: pad_color: invalid color format: {color_string}. Using default black.")
 
     return np.clip(color_list, 0, 255).tolist()
 
@@ -244,7 +244,7 @@ class ResizeImageV2Advanced:
                 "total_megapixels": ("FLOAT", {"default": 1.0, "min": 0.01, "max": 1000.0, "step": 0.01, "tooltip": "Target total pixel count in megapixels (1 MP = 1024*1024 px) used when upscale_mode is 'total_megapixels'."}),
                 "upscale_method": (s.upscale_methods, {"default": "lanczos", "tooltip": "How pixels are interpolated. lanczos runs on the CPU only: with device set to gpu it raises an error. nvidia_rtx_vsr uses NVIDIA RTX Video Super Resolution and needs the nvidia-vfx package and an NVIDIA GPU."}),
                 "keep_proportion": (s.keep_proportion_modes, {"default": "crop", "tooltip": "stretch: scale to width and height exactly, changing the aspect ratio.\nresize: fit inside width and height, keeping the aspect ratio.\npad: fit inside width and height and fill the rest with pad_color.\npad_edge: like pad, but each side is filled with the average colour of that edge row or column.\npad_edge_pixel: like pad, but the outermost pixels are repeated outwards.\ncrop: cut image_1 to the target aspect ratio, then scale it to width and height.\npillarbox_blur: like pad, but the fill is a blurred, darkened copy of the image.\ntotal_pixels: keep image_1's aspect ratio and use the pixel count of width x height."}),
-                "pad_color": ("STRING", {"default": "0, 0, 0", "tooltip": "Colour used for padding when keep_proportion is pad. Color name, hex like #ff8800, comma-separated values like 255, 128, 0, or one grey value from 0 to 255."}),
+                "pad_color": ("STRING", {"default": "0, 0, 0", "tooltip": "Colour used for padding when keep_proportion is pad. Color name, hex like #ff8800, comma-separated values like 255, 128, 0, or one grey value from 0 to 255. If every value is between 0 and 1, they are read as fractions, so 1 is white. A colour that cannot be read becomes black."}),
                 "crop_position": (["center", "top", "bottom", "left", "right"], {"default": "center", "tooltip": "crop: which part of image_1 is kept. The pad modes: which side the image sits against, with the padding on the opposite side. center splits the padding evenly."}),
                 "divisible_by": ("INT", {"default": 32, "min": 0, "max": 512, "step": 1, "tooltip": "Rounds the output width and height to the nearest multiple of this value. 0 or 1 turns the rounding off. With the pad modes the whole canvas is rounded."}),
             },
@@ -291,7 +291,8 @@ The resulting output resolution is shown on the node.
             width, height = W, H
         elif use_input_size == "image_2":
             if W2 is None or H2 is None:
-                raise ValueError("use_input_size is set to 'image_2' but no image_2 is connected.")
+                raise ValueError("RulZ Resize Image Advanced: use_input_size is image_2, but nothing is connected to "
+                                 "image_2. Connect an image there, or set use_input_size to off or image_1.")
             width, height = W2, H2
 
         if upscale_mode == "disabled":
@@ -347,9 +348,9 @@ The resulting output resolution is shown on the node.
                 elif mask.shape[-1] == 1:
                     mask = mask[..., 0]
                 else:
-                    raise ValueError(f"Resize Image Advanced: unsupported mask shape {tuple(mask.shape)}, connect a MASK ([B,H,W])")
+                    raise ValueError(f"RulZ Resize Image Advanced: unsupported mask shape {tuple(mask.shape)}, connect a MASK ([B,H,W])")
             elif mask.dim() != 3:
-                raise ValueError(f"Resize Image Advanced: unsupported mask shape {tuple(mask.shape)}, connect a MASK ([B,H,W])")
+                raise ValueError(f"RulZ Resize Image Advanced: unsupported mask shape {tuple(mask.shape)}, connect a MASK ([B,H,W])")
             if 1 < mask.shape[0] != B:
                 # ComfyUI's convention: a shorter mask batch cycles over the images, and a longer one is cut to
                 # them (pillarbox_blur would fail on it, the other modes would return more masks than images).
@@ -370,7 +371,8 @@ The resulting output resolution is shown on the node.
 
         if device == "gpu":
             if upscale_method == "lanczos":
-                raise ValueError("Lanczos is not supported on the GPU")
+                raise ValueError("RulZ Resize Image Advanced: lanczos runs on the CPU only. Set device to cpu, or "
+                                 "set upscale_method to another method such as bicubic.")
             device = model_management.get_torch_device()
         else:
             device = torch.device("cpu")
@@ -450,7 +452,8 @@ The resulting output resolution is shown on the node.
             try:
                 import nvvfx
             except ImportError:
-                raise ImportError("NVIDIA RTX Video Super Resolution is not available. Please install the nvidia-vfx library and ensure you have a compatible NVIDIA GPU.")
+                raise ImportError("RulZ Resize Image Advanced: nvidia_rtx_vsr needs the nvidia-vfx package and an NVIDIA RTX GPU. "
+                                  "Install the package in ComfyUI's Python, or set upscale_method to another method such as lanczos.")
             nvvfx_ctx = nvvfx.VideoSuperRes(nvvfx.effects.QualityLevel.ULTRA)
             nvvfx_sr = nvvfx_ctx.__enter__()
             try:

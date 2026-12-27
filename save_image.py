@@ -69,11 +69,11 @@ def output_folder(subfolder):
     if any(p.strip() in (".", "..") for p in parts) or os.path.isabs(str(subfolder or "").strip()) or (
         len(str(subfolder or "").strip()) > 1 and str(subfolder).strip()[1] == ":"
     ):
-        raise ValueError(f"Save Image: subfolder must be a folder inside the output folder, not '{subfolder}'.")
+        raise ValueError(f"RulZ Save Image: subfolder must be a folder inside the output folder, not '{subfolder}'.")
     parts = [clean_name(p, "_") for p in parts]
     folder = os.path.realpath(os.path.join(base, *parts))
     if os.path.commonpath([base, folder]) != base:
-        raise ValueError(f"Save Image: subfolder '{subfolder}' is outside the output folder.")
+        raise ValueError(f"RulZ Save Image: subfolder '{subfolder}' is outside the output folder.")
     return folder, "/".join(parts)
 
 
@@ -198,7 +198,8 @@ def _save(img, path, fmt, quality, metadata):
             if os.path.exists(path):
                 os.remove(path)
             img.save(path, format=pil_format, **options)
-            return f"workflow not embedded ({e})"
+            hint = ". A JPEG holds at most 64 KB; use png or webp to keep it" if fmt == "jpeg" else ""
+            return f"workflow not embedded ({e}){hint}"
     img.save(path, format=pil_format, **options)
     return None
 
@@ -228,7 +229,7 @@ def _write_files(folder, files):
                 shutil.copyfile(part, path)
     except (OSError, ValueError) as e:
         kind = OSError if isinstance(e, OSError) else ValueError
-        raise kind(f"Save Image: cannot write '{name}': {e}") from e
+        raise kind(f"RulZ Save Image: cannot write '{name}': {e}") from e
     finally:
         for _, part, _ in parts:
             with contextlib.suppress(OSError):
@@ -287,7 +288,8 @@ class RulZSaveImage:
                     "default": "ComfyUI",
                     "tooltip": "File name without extension. To keep the original names, connect a loader's filename "
                                "output (on RulZ Simple Load Image Batch the name output: its filename includes the "
-                               "extension). Characters Windows does not allow become _.",
+                               "extension). Characters Windows does not allow become _, also / and \\: use subfolder for "
+                               "folders. A batch gets _01, _02, ... after the name.",
                 }),
                 "suffix": ("STRING", {"default": "", "tooltip": "Added after the name, e.g. _edit."}),
                 "subfolder": ("STRING", {"default": "", "tooltip": "Folder inside ComfyUI's output folder, e.g. dataset/v1."}),
@@ -299,11 +301,14 @@ class RulZSaveImage:
                 "embed_workflow": ("BOOLEAN", {
                     "default": True,
                     "tooltip": "Store the workflow in the file, as ComfyUI's Save Image does. It includes any "
-                               "API key typed into a node, so turn it off for files you share.",
+                               "API key typed into a node, so turn it off for files you share. A JPEG can hold at most "
+                               "64 KB of it: a larger workflow is left out, so use png or webp to keep it.",
                 }),
                 "on_exists": (ON_EXISTS, {
                     "default": "add number",
-                    "tooltip": "add number: name (1).png, name (2).png, ... overwrite: replace the file (and its caption); "
+                    "tooltip": "add number: name (1).png, name (2).png, ... overwrite: replace the image, and "
+                               "its caption file when a caption or prefix is given; without one, an existing caption file "
+                               "is left as it is; "
                                "images with the same name in one run still get a number, and replace the files with those "
                                "numbered names. With overwrite and a caption, "
                                "an old caption of the same name with the other extension is deleted.",
@@ -387,11 +392,11 @@ class RulZSaveImage:
              caption_extension=".txt", prompt=None, extra_pnginfo=None, number=""):
         """Save one image or batch. `number` is added to the name of a frame that was taken out of a batch."""
         if format not in EXTENSIONS:
-            raise ValueError(f"Save Image: unknown format '{format}'.")
+            raise ValueError(f"RulZ Save Image: unknown format '{format}'.")
         shape = tuple(getattr(images, "shape", ()))
         if len(shape) != 4 or shape[1] < 1 or shape[2] < 1 or shape[3] < 1:
             raise ValueError(
-                "Save Image: expected images shaped [batch, height, width, channels] with at least 1 channel, "
+                "RulZ Save Image: expected images shaped [batch, height, width, channels] with at least 1 channel, "
                 f"got {shape}")
         if shape[0] == 0:
             print("[RulZ Save Image] no images to save")

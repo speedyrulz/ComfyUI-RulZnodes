@@ -777,7 +777,7 @@ def test_prepare_fast_choices(monkeypatch):
     monkeypatch.setattr(gt, "_graph_refusal", lambda c, m, d: "no graphs here")
     got, flags, note = gt._prepare_fast(clip)
     assert flags == {"fixed_kv": True, "graph_dynamic_vbar_blocks": False, "prefetch_dynamic_vbars": False}
-    assert note == "fixed-cache decode without graphs: no graphs here"
+    assert note == "fixed-cache decode without graphs (a bit slower, same quality): no graphs here"
 
     monkeypatch.setattr(gt, "_graph_refusal", lambda c, m, d: "")
     monkeypatch.setattr(gt, "_layout", lambda m: "units")

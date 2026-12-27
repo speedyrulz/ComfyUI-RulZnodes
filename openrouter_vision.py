@@ -70,9 +70,9 @@ PROVIDER_FOR_POLICY = {"no training on data": {"data_collection": "deny"},
 GENERIC_ERRORS = ("provider returned error", "internal server error", "error", "unknown error", "bad request")
 
 _NO_KEY_HELP = ("No OpenRouter API key found. Give one in the api_key input, set the OPENROUTER_API_KEY environment "
-                "variable, or put the key on the first line of openrouter_api_key.txt in the RulZnodes folder.")
+                "variable, or put the key on the first line of openrouter_api_key.txt in this node pack's folder (custom_nodes/ComfyUI-RulZnodes).")
 _AUTH_HELP = ("OpenRouter did not accept the API key. Give a valid key in the api_key input, set the OPENROUTER_API_KEY "
-              "environment variable, or put the key on the first line of openrouter_api_key.txt in the RulZnodes folder.")
+              "environment variable, or put the key on the first line of openrouter_api_key.txt in this node pack's folder (custom_nodes/ComfyUI-RulZnodes).")
 
 _LOCK = threading.Lock()
 _META = {}            # every model OpenRouter listed, by id
@@ -436,7 +436,8 @@ def _transport_error(exc, model):
     if isinstance(exc, requests.ConnectionError):
         return RuntimeError(f"Could not reach OpenRouter for {model}. Check the network connection.")
     if isinstance(exc, requests.RequestException):
-        return RuntimeError(f"The connection to OpenRouter broke while {model} was answering ({type(exc).__name__}).")
+        return RuntimeError(f"The connection to OpenRouter broke while {model} was answering ({type(exc).__name__})."
+                            " Run again to ask once more; this request may already have been billed.")
     return RuntimeError(f"RulZ OpenRouter Vision failed while talking to OpenRouter ({type(exc).__name__}).")
 
 
@@ -659,7 +660,8 @@ def _request(model, key, body, data_policy):
     finally:
         stop.set()
     if not complete and answer.finish is None:
-        raise RuntimeError(f"The connection to OpenRouter ended before {model} finished its answer.")
+        raise RuntimeError(f"The connection to OpenRouter ended before {model} finished its answer."
+                           " Run again to ask once more; this request may already have been billed.")
     return answer
 
 
@@ -713,7 +715,9 @@ class RulZOpenRouterVision:
                                           "tooltip": "How varied the answers are. -1 = the model's own default, nothing is sent."}),
                 "seed": ("INT", {"default": 0, "min": 0, "max": MAX_SEED, "control_after_generate": True,
                                  "tooltip": "Sent to models that take a seed (lowered to 31 bits), which makes their answers "
-                                            "repeatable but not guaranteed identical. It also lets you force the node to run again."}),
+                                            "repeatable but not guaranteed identical. It also lets you force the node to run again. "
+                                            "With 'control after generate' on randomize, every Run sends and bills a new request; "
+                                            "set it to fixed to keep the answer you have."}),
             },
             "optional": {
                 "image": ("IMAGE", {"tooltip": "A picture, or a batch of pictures, to ask about. Can stay empty for a text-only question."}),
@@ -728,7 +732,7 @@ class RulZOpenRouterVision:
                                        "tooltip": "Your OpenRouter API key. WARNING: a key typed here is saved in the workflow file and in the "
                                                   "metadata of every PNG ComfyUI saves, so anyone you share them with gets the key. Safer: set "
                                                   "the OPENROUTER_API_KEY environment variable, or put the key on the first line of "
-                                                  "openrouter_api_key.txt in the RulZnodes folder, and leave this empty."}),
+                                                  "openrouter_api_key.txt in this node pack's folder (custom_nodes/ComfyUI-RulZnodes), and leave this empty."}),
                 # Last, so workflows saved before it existed keep their values in place.
                 "cache": (llm_cache.CACHE_MODES, {"default": "off", "tooltip": llm_cache.CACHE_TOOLTIP}),
             },
@@ -746,6 +750,10 @@ class RulZOpenRouterVision:
 
     RETURN_TYPES = ("STRING", "STRING")
     RETURN_NAMES = ("text", "thinking")
+    OUTPUT_TOOLTIPS = (
+        "The answers, one per request. Nodes connected here run once per answer.",
+        "The thinking the model showed, one per answer. Empty when it showed none.",
+    )
     OUTPUT_IS_LIST = (True, True)
     INPUT_IS_LIST = True
     OUTPUT_NODE = True
@@ -789,9 +797,7 @@ class RulZOpenRouterVision:
                 if picture is not None and not frames:
                     empty.add(len(jobs))
                 jobs.append((text, system, frames, number))
-        for text, _system, frames, _number in jobs:
-            if not text and not frames:
-                raise ValueError("RulZ OpenRouter Vision needs a prompt or an image: both are empty.")
+        llm_common.check_not_empty("RulZ OpenRouter Vision", jobs)
 
         ready = []
 

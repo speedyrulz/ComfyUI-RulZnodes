@@ -47,10 +47,10 @@ def parse_values(text):
     """Split `text` on commas, semicolons, spaces and line breaks into a list of floats (repeats are kept)."""
     items = [item for item in _SPLIT_RE.split(str(text)) if item]
     if not items:
-        raise ValueError("Strength Sweep: the values box is empty. Type some numbers, for example 0, 0.5, 0.75, 1.0.")
+        raise ValueError("RulZ OFT + LoRA + LoKr Sweep: the values box is empty. Type some numbers, for example 0, 0.5, 0.75, 1.0.")
     if len(items) > MAX_VALUES:
         raise ValueError(
-            f"Strength Sweep: {len(items)} values were typed, but at most {MAX_VALUES} are allowed in one sweep."
+            f"RulZ OFT + LoRA + LoKr Sweep: {len(items)} values were typed, but at most {MAX_VALUES} are allowed in one sweep."
         )
     values = []
     for item in items:
@@ -59,12 +59,12 @@ def parse_values(text):
                 raise ValueError
             value = float(item)
         except ValueError:
-            raise ValueError(f"Strength Sweep: '{item}' is not a number. Use numbers such as 0, 0.5 or -0.25.") from None
+            raise ValueError(f"RulZ OFT + LoRA + LoKr Sweep: '{item}' is not a number. Use numbers such as 0, 0.5 or -0.25.") from None
         if not math.isfinite(value):
-            raise ValueError(f"Strength Sweep: '{item}' is not a usable number (not a number or infinite).")
+            raise ValueError(f"RulZ OFT + LoRA + LoKr Sweep: '{item}' is not a usable number (not a number or infinite).")
         if abs(value) > STRENGTH_LIMIT:
             raise ValueError(
-                f"Strength Sweep: the value '{item}' is outside the allowed range -{STRENGTH_LIMIT:g} to "
+                f"RulZ OFT + LoRA + LoKr Sweep: the value '{item}' is outside the allowed range -{STRENGTH_LIMIT:g} to "
                 f"{STRENGTH_LIMIT:g}."
             )
         values.append(value)
@@ -110,7 +110,8 @@ class RulZStrengthSweep:
                 )}),
                 "values": ("STRING", {"default": "0, 0.5, 0.75, 1.0", "multiline": False, "tooltip": (
                     f"The values to try, separated by commas, semicolons, spaces or new lines. At most "
-                    f"{MAX_VALUES}, each from -{STRENGTH_LIMIT:g} to {STRENGTH_LIMIT:g}. One picture is made per value. "
+                    f"{MAX_VALUES}, each from -{STRENGTH_LIMIT:g} to {STRENGTH_LIMIT:g}. "
+                    "Write decimals with a point: 0.5. 0,5 is read as the two values 0 and 5. One picture is made per value. "
                     "With 'all together' a value of 0 gives the model without the adapter; with one part only "
                     "it turns that part off."
                 )}),
@@ -147,7 +148,7 @@ class RulZStrengthSweep:
 
     def sweep(self, model, lora_name, strength_oft, strength_lora, strength_lokr, vary, values):
         if vary not in VARY_MODES:
-            raise ValueError(f"Strength Sweep: unknown 'vary' setting '{vary}'.")
+            raise ValueError(f"RulZ OFT + LoRA + LoKr Sweep: unknown 'vary' setting '{vary}'.")
         typed = [item for item in _SPLIT_RE.split(str(values)) if item]
         numbers = parse_values(values)
         base = {"oft": strength_oft, "lora": strength_lora, "lokr": strength_lokr}
@@ -169,7 +170,7 @@ class RulZStrengthSweep:
             for part, strength in strengths.items():
                 if abs(strength) > STRENGTH_LIMIT:
                     raise ValueError(
-                        f"Strength Sweep: the value '{item}' gives a {PART_LABELS[part]} strength of "
+                        f"RulZ OFT + LoRA + LoKr Sweep: the value '{item}' gives a {PART_LABELS[part]} strength of "
                         f"{format_number(strength)}, which is outside the allowed range -{STRENGTH_LIMIT:g} to "
                         f"{STRENGTH_LIMIT:g}. Use a smaller value or a smaller base strength."
                     )
@@ -195,7 +196,7 @@ class RulZStrengthSweep:
             if model.clone().add_patches(_load_part(file_parts[part], key_map), 1.0):
                 return
         raise ValueError(
-            f"Strength Sweep: the {_parts_text(varied)} part of this file fits no layer of this model, so every "
+            f"RulZ OFT + LoRA + LoKr Sweep: the {_parts_text(varied)} part of this file fits no layer of this model, so every "
             f"picture would look the same. Is the file for another model?"
         )
 
@@ -205,19 +206,19 @@ class RulZStrengthSweep:
             part = _VARY_PART[vary]
             if part not in held:
                 raise ValueError(
-                    f"Strength Sweep: '{vary}' needs a {PART_LABELS[part]} part, but this file holds only "
+                    f"RulZ OFT + LoRA + LoKr Sweep: '{vary}' needs a {PART_LABELS[part]} part, but this file holds only "
                     f"{_parts_text(held)}. Every picture would look the same. Choose another 'vary' setting."
                 )
             return
         if all(base[p] == 0 for p in PART_ORDER):
             raise ValueError(
-                "Strength Sweep: all three strengths are 0, so every picture would be the plain model. Set at "
+                "RulZ OFT + LoRA + LoKr Sweep: all three strengths are 0, so every picture would be the plain model. Set at "
                 "least one strength to a value other than 0."
             )
         if not any(base[p] != 0 for p in held):
             used = _parts_text(tuple(p for p in PART_ORDER if base[p] != 0))
             raise ValueError(
-                f"Strength Sweep: the strengths that are set ({used}) belong to parts this file does not hold. "
+                f"RulZ OFT + LoRA + LoKr Sweep: the strengths that are set ({used}) belong to parts this file does not hold. "
                 f"The file holds only {_parts_text(held)}. Every picture would look the same."
             )
 
@@ -300,13 +301,13 @@ def _frame_shapes(images):
     frames = []
     for index, image in enumerate(images):
         if not torch.is_tensor(image) or image.dim() not in (3, 4):
-            raise ValueError("Labeled Grid: every item of 'images' must be an image (or a batch of images).")
+            raise ValueError("RulZ Labeled Grid: every item of 'images' must be an image (or a batch of images).")
         shape = image.shape if image.dim() == 4 else (1, *image.shape)
         count, height, width, channels = shape
         if height < 1 or width < 1:
-            raise ValueError("Labeled Grid: an image is empty (it has no pixels).")
+            raise ValueError("RulZ Labeled Grid: an image is empty (it has no pixels).")
         if channels not in (1, 3, 4):
-            raise ValueError(f"Labeled Grid: an image has {channels} colour channels; 1, 3 or 4 are supported.")
+            raise ValueError(f"RulZ Labeled Grid: an image has {channels} colour channels; 1, 3 or 4 are supported.")
         frames.extend((index, height, width, channels) for _ in range(count))
     return frames
 
@@ -392,15 +393,15 @@ class RulZLabeledGrid:
     def build(self, images, columns=(0,), cell_size=(1024,), gap=(16,), theme=("dark",), labels=None):
         columns, cell_size, gap, theme = int(columns[0]), int(cell_size[0]), int(gap[0]), theme[0]
         if theme not in THEMES:
-            raise ValueError(f"Labeled Grid: unknown theme '{theme}'.")
+            raise ValueError(f"RulZ Labeled Grid: unknown theme '{theme}'.")
         if not images:
-            raise ValueError("Labeled Grid: there are no images to put in the grid.")
+            raise ValueError("RulZ Labeled Grid: there are no images to put in the grid.")
         bg_rgb, text_rgb = THEMES[theme]
 
         frames = _frame_shapes(images)
         n = len(frames)
         if not n:
-            raise ValueError("Labeled Grid: there are no images to put in the grid.")
+            raise ValueError("RulZ Labeled Grid: there are no images to put in the grid.")
         texts = _assign_labels(labels, [f[0] for f in frames], len(images))
         sizes = [_scaled_size(h, w, cell_size) for _, h, w, _ in frames]
         cell_h = max(s[0] for s in sizes)
@@ -424,7 +425,7 @@ class RulZLabeledGrid:
         height = gap + sum(cell_h + s + gap for s in strip_h)
         if width * height > MAX_PIXELS:
             raise ValueError(
-                f"Labeled Grid: the grid would be {width} x {height} pixels ({width * height / 1e6:.0f} "
+                f"RulZ Labeled Grid: the grid would be {width} x {height} pixels ({width * height / 1e6:.0f} "
                 f"megapixels), which is too big. Use a smaller cell_size or fewer pictures."
             )
 

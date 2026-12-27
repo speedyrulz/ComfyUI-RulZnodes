@@ -140,7 +140,7 @@ class RandomPromptSelector:
     def INPUT_TYPES(cls):
         return {
             "required": {
-                "prompt_file": (_list_text_files(), {"tooltip": "A .txt file in the input folder with one prompt per line. Blank lines are skipped; every other line is a prompt. Use the upload button to add a file."}),
+                "prompt_file": (_list_text_files(), {"tooltip": "A .txt file in the input folder with one prompt per line. Blank lines are skipped; every other line is a prompt. Press 'Browse for text file' to add one; it replaces a file with the same name in the input folder."}),
                 "seed": ("INT", {"default": 0, "min": 0, "max": 0xffffffffffffffff, "control_after_generate": True, "tooltip": "Picks the line: the same seed and file always give the same line. In sequential mode it is the line number, from 0."}),
             },
             # Optional and last, so workflows saved before they existed load unchanged.
@@ -168,7 +168,7 @@ class RandomPromptSelector:
     RETURN_NAMES = ("prompt", "index", "total")
     OUTPUT_TOOLTIPS = (
         "The chosen line (with wildcards expanded when that is on).",
-        "Which line it was, from 0.",
+        "Which prompt it was, counted from 0. Blank lines are not counted.",
         "How many prompts the file has.",
     )
     FUNCTION = "select"
@@ -199,9 +199,11 @@ class RandomPromptSelector:
         try:
             prompts = _read_prompts(_file_path(prompt_file))
         except FileNotFoundError:
-            raise ValueError(f"Random Prompt: {prompt_file} was not found in the input folder") from None
+            raise ValueError(f"RulZ Random Prompt Selector: {prompt_file} was not found in the input folder. "
+                             "Pick another file, or press 'Browse for text file' to add it again.") from None
         if not prompts:
-            raise ValueError(f"No prompts found in {prompt_file}")
+            raise ValueError(f"RulZ Random Prompt Selector: no prompts found in {prompt_file}. Write one prompt per line in "
+                             "it, or pick another file.")
         total = len(prompts)
         # A private generator, so the same seed and file always give the same line
         # and the global random state other nodes use is left alone.
@@ -216,7 +218,7 @@ class RandomPromptSelector:
         if wildcards:
             prompt = expand(prompt, rng)
         return {
-            "ui": {"text": [f"line {index + 1} / {total}"]},
+            "ui": {"text": [f"prompt {index + 1} of {total}"]},
             "result": (prompt, index, total),
         }
 

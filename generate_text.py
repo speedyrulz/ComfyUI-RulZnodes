@@ -319,16 +319,16 @@ def _prepare_fast(clip):
         # the model already decodes on its fixed cache (Qwen3-VL does, graphs included): leave it be
         return clip, {}, ""
     if not _flash_decode(model, device):
-        return clip, {}, "plain decode: the fixed-cache kernel does not run this model on this device"
+        return clip, {}, "plain decode (slower, same quality): the fixed-cache kernel does not run this model on this device"
     reason = _graph_refusal(clip, model, device)
     if reason:
-        return clip, {"fixed_kv": True, "graph_dynamic_vbar_blocks": False, "prefetch_dynamic_vbars": False}, f"fixed-cache decode without graphs: {reason}"
+        return clip, {"fixed_kv": True, "graph_dynamic_vbar_blocks": False, "prefetch_dynamic_vbars": False}, f"fixed-cache decode without graphs (a bit slower, same quality): {reason}"
     flags = {flag: True for flag in FLAGS}
     if _layout(model) != "scattered":
         return clip, flags, ""
     copy = _fast_copy(clip)
     if copy is None:
-        return clip, {}, ("plain decode: this CLIP was first loaded without the graph decode, and its loader cannot build "
+        return clip, {}, ("plain decode (slower, same quality): this CLIP was first loaded without the graph decode, and its loader cannot build "
                           "a second copy. Reload it and run RulZ Generate Text before anything else uses it")
     return copy, flags, "a second copy of the model, laid out for the graph decode, writes the text (this CLIP was first loaded for encoding)"
 
@@ -915,7 +915,7 @@ class RulZGenerateText:
                 "min_p": ("FLOAT", {"default": 0.05, "min": 0.0, "max": 1.0, "step": 0.01,
                                     "tooltip": "Drop any token less likely than this fraction of the likeliest one. 0 turns it off."}),
                 "repetition_penalty": ("FLOAT", {"default": 1.05, "min": 0.0, "max": 5.0, "step": 0.01,
-                                                 "tooltip": "Above 1.0 makes a token already used less likely again. 1.0 turns it off."}),
+                                                 "tooltip": "Above 1.0 makes a token already used less likely again. 1.0 turns it off. Must be above 0."}),
                 "presence_penalty": ("FLOAT", {"default": 0.0, "min": 0.0, "max": 5.0, "step": 0.01,
                                                "tooltip": "Subtracted from every token already used. 0 turns it off."}),
                 "seed": ("INT", {"default": 0, "min": 0, "max": MAX_SEED, "control_after_generate": True,
@@ -946,6 +946,10 @@ class RulZGenerateText:
 
     RETURN_TYPES = ("STRING", "STRING")
     RETURN_NAMES = ("generated_text", "thinking")
+    OUTPUT_TOOLTIPS = (
+        "The answers, one per request. Nodes connected here run once per answer.",
+        "The thinking the model showed, one per answer. Empty when it showed none.",
+    )
     OUTPUT_IS_LIST = (True, True)
     INPUT_IS_LIST = True
     OUTPUT_NODE = True

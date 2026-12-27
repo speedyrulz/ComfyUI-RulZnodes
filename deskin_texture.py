@@ -458,7 +458,8 @@ def deskin(rgb, mask=None, period_px=None, band_width=1.0, strength=1.0,
     else:
         info = f"auto skin mask {tot['skin'] / B * 100:.0f}% of frame"
     if max(coverage) < 0.005:
-        return rgb.clone(), torch.zeros_like(rgb), mask_used(), info + " - mask is empty, nothing done"
+        return rgb.clone(), torch.zeros_like(rgb), mask_used(), info + " - mask is empty, nothing done" + (
+            ". No skin colour was found: connect a mask, or set mask_mode to whole_image" if auto_mask else "")
 
     # 2. band -----------------------------------------------------------------
     if period_px:
@@ -624,12 +625,12 @@ def _prep_mask(mask, B, h, w, device):
         mask = mask[None]
     if mask.dim() == 4 and mask.shape[1] != 1:
         if mask.shape[-1] != 1:
-            raise ValueError(f"DeSkin Texture: unsupported mask shape {tuple(mask.shape)}, connect a MASK ([B,H,W])")
+            raise ValueError(f"RulZ DeskinTexture: unsupported mask shape {tuple(mask.shape)}, connect a MASK ([B,H,W])")
         mask = mask[..., 0]                                         # [B,H,W,1]
     if mask.dim() == 3:
         mask = mask[:, None]
     if mask.dim() != 4:
-        raise ValueError(f"DeSkin Texture: unsupported mask shape {tuple(mask.shape)}, connect a MASK ([B,H,W])")
+        raise ValueError(f"RulZ DeskinTexture: unsupported mask shape {tuple(mask.shape)}, connect a MASK ([B,H,W])")
     mask = mask.float().to(device)
     if mask.shape[0] == 0:                                          # SAM3 Detect with individual_masks on: nothing found
         return torch.zeros(B, 1, h, w, device=device)
@@ -729,7 +730,7 @@ class DeSkinTexture:
         "The fixed image.",
         "What was taken out, amplified (grey = nothing). Useful for tuning.",
         "The mask that was applied.",
-        "Detected cell size and settings.",
+        "What was detected and done, and why when nothing was changed.",
     )
     FUNCTION = "run"
     CATEGORY = "RulZnodes"
@@ -744,7 +745,7 @@ class DeSkinTexture:
             info = "empty image batch, nothing done"
             return (image, torch.zeros(0, h, w, 3), torch.zeros(0, h, w), info)
         if C == 2:
-            raise ValueError(f"DeSkin Texture: the image has 2 channels (shape {tuple(image.shape)}). "
+            raise ValueError(f"RulZ DeskinTexture: the image has 2 channels (shape {tuple(image.shape)}). "
                              "Connect a 1-channel (grey), 3-channel (RGB) or 4-channel (RGBA) image.")
         # On the CPU (with --gpu-only the image arrives on the GPU): frames wait there between stages.
         rgb = (image.repeat(1, 1, 1, 3) if C == 1 else image[..., :3]).cpu().permute(0, 3, 1, 2).float()     # [B,3,H,W]

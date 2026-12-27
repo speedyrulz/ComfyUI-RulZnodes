@@ -15,9 +15,9 @@ order, and can fill in wildcards.
 | `wildcards` | Default off. On (**expand**): fills in `{a\|b\|c}` and `__name__` in the chosen line; see below. |
 
 **Outputs:** `prompt`, `index` (which line, from 0) and `total` (how many prompts the file has). After a run the
-node shows `line n / total`.
+node shows `prompt n of total`; blank lines are not counted.
 
-- **browse for text file** uploads a file from your computer into ComfyUI's `input` folder and selects it.
+- **Browse for text file** uploads a file from your computer into ComfyUI's `input` folder and selects it.
   Browsers can't give a node the path of a local file, so the node reads that copy: after editing the original,
   browse for it again to replace the copy. A file with the same name in `input` is overwritten.
 - The file is read as UTF-8, or as UTF-16 when it starts with a byte order mark (Notepad's "Unicode"). Blank lines and spaces around a line are ignored. A
@@ -84,8 +84,8 @@ the order prompt, then image, then variation, so a node after this one runs once
 | `image_mode` (optional) | What an image batch means: `all images in one prompt` (as Generate Text) or `one answer per image`. |
 | `video`, `audio` (optional) | Video frames as an image batch, or sound, for a model that takes them. |
 | `thinking` (optional) | Lets a model that reasons think before it answers. |
-| `use_default_template` (optional) | Wraps the prompt in the model's own chat template and system prompt. Default on. |
-| `mtp` (optional) | Multi-token prediction, for a checkpoint that carries those heads. |
+| `use_default_template` (optional) | Wraps the prompt in the model's own chat template and system prompt. Default on. In Nodes 2.0, click **Show advanced inputs** on the node to see it. |
+| `mtp` (optional) | Multi-token prediction, for a checkpoint that carries those heads. In Nodes 2.0, click **Show advanced inputs** on the node to see it. |
 | `system_prompt` (optional) | Replaces the system prompt in the model's chat template. Read only with `use_default_template` on. |
 
 **Outputs:** `generated_text` and `thinking` (what a reasoning model thought before answering, empty otherwise).
@@ -165,13 +165,13 @@ that answered, the effort, the tokens used and any note.
 
 1. the `api_key` input;
 2. the `ANTHROPIC_API_KEY` environment variable;
-3. the first line of `anthropic_api_key.txt` in the RulZnodes folder (the file is git-ignored);
+3. the first line of `anthropic_api_key.txt` in this node pack's folder, `custom_nodes/ComfyUI-RulZnodes` (the file is git-ignored);
 4. whatever the Anthropic SDK finds itself: `ANTHROPIC_AUTH_TOKEN`, or a profile from `ant auth login`.
 
 > **Warning:** a key typed into `api_key` is saved in the workflow file and in the metadata of every PNG that
 > ComfyUI saves, so anyone you share those with gets your key. Use the environment variable or the key file instead.
 
-**Thinking by model.** The API rejects some combinations, so the node adjusts the request and says so in the status line:
+**Thinking by model.** The status line shows the effort used, or *thinking off*. The API rejects some combinations, so the node adjusts the request and says so in the status line:
 
 | Model | `off` | Other levels |
 |---|---|---|
@@ -231,7 +231,7 @@ note.
 
 1. the `api_key` input;
 2. the `XAI_API_KEY` environment variable;
-3. the first line of `xai_api_key.txt` in the RulZnodes folder (the file is git-ignored).
+3. the first line of `xai_api_key.txt` in this node pack's folder, `custom_nodes/ComfyUI-RulZnodes` (the file is git-ignored).
 
 Without a key the node stops with an error before anything is sent. Create a key at
 [console.x.ai](https://console.x.ai).
@@ -298,7 +298,7 @@ the cost in dollars and any note.
 
 1. the `api_key` input;
 2. the `OPENROUTER_API_KEY` environment variable;
-3. the first line of `openrouter_api_key.txt` in the RulZnodes folder (the file is git-ignored).
+3. the first line of `openrouter_api_key.txt` in this node pack's folder, `custom_nodes/ComfyUI-RulZnodes` (the file is git-ignored).
 
 Without a key the node stops with an error before anything is sent. Create a key at
 [openrouter.ai/keys](https://openrouter.ai/keys).
@@ -412,7 +412,7 @@ variable. The node ignores proxy settings: a call to your own PC never goes thro
 
 1. the `api_key` input;
 2. the `RULZ_LLM_SUITE_API_KEY` environment variable;
-3. the first line of `llm_suite_api_key.txt` in the RulZnodes folder (the file is git-ignored);
+3. the first line of `llm_suite_api_key.txt` in this node pack's folder, `custom_nodes/ComfyUI-RulZnodes` (the file is git-ignored);
 4. none: no key is sent.
 
 > **Warning:** a key typed into `api_key` is saved in the workflow file and in the metadata of every PNG that

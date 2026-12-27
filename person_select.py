@@ -275,13 +275,18 @@ def _text_encoder_options():
     }
 
 
+def _not_sam3(name):
+    return (f"Not a SAM 3 model: '{name}'. Pick a SAM 3 or SAM 3.1 checkpoint in sam3_model. If you have none, put one "
+            "in models/checkpoints and press R.")
+
+
 def _check_sam3(name, path):
     """Refuse a checkpoint that is not SAM 3 before loading it. The list holds every
     checkpoint, and loading a 6-20 GB SDXL or Flux file on each preview refresh just
     to reject it would take a long time and push the loaded SAM 3 out."""
     mtime = os.path.getmtime(path)
     if _not_sam.get(path) == mtime:
-        raise ValueError(f"'{name}' is not a SAM 3 checkpoint")
+        raise ValueError(_not_sam3(name))
     if not path.lower().endswith((".safetensors", ".sft")):
         return  # no cheap way to look inside; the load itself checks
     try:
@@ -291,7 +296,7 @@ def _check_sam3(name, path):
         return
     if isinstance(keys, dict) and not any(k.endswith(_SAM3_KEY) for k in keys):
         _not_sam[path] = mtime
-        raise ValueError(f"'{name}' is not a SAM 3 checkpoint")
+        raise ValueError(_not_sam3(name))
 
 
 def _get_model(name, device):
@@ -326,12 +331,12 @@ def _get_model(name, device):
                 raise
             # A .ckpt/.pt file the header check could not look inside.
             _not_sam[path] = os.path.getmtime(path)
-            raise ValueError(f"'{name}' is not a SAM 3 checkpoint") from e
+            raise ValueError(_not_sam3(name)) from e
         model, clip = out[0], out[1]
         sam = model.model.diffusion_model
         if clip is None or not hasattr(sam, "forward_segment"):
             _not_sam[path] = os.path.getmtime(path)
-            raise ValueError(f"'{name}' is not a SAM 3 checkpoint")
+            raise ValueError(_not_sam3(name))
         sam.to(_CPU)
         handle = {"key": name, "clip": clip, "sam": sam, "dtype": model.model.get_dtype(), "at": _CPU}
         _models[name] = handle
@@ -1020,8 +1025,8 @@ class RulZPersonSelect:
     def INPUT_TYPES(cls):
         return {
             "required": {
-                "image": (_list_images(),),
-                "sam3_model": (_list_models(), {"tooltip": "SAM 3 or SAM 3.1 checkpoint (models/checkpoints)."}),
+                "image": (_list_images(), {"tooltip": "An image file in ComfyUI's input folder. Use Upload image to add one, or drop it on the node."}),
+                "sam3_model": (_list_models(), {"tooltip": "A SAM 3 or SAM 3.1 checkpoint from models/checkpoints. The list shows all your checkpoints; other models give an error."}),
                 "prompt": ("STRING", {"default": "person", "tooltip": "What SAM 3 looks for. Comma-separate several things, e.g. 'person, dog'."}),
                 "max_detections": ("INT", {"default": 20, "min": 1, "max": 64, "tooltip": "Most matches to find per prompt."}),
                 "threshold": ("FLOAT", {"default": 0.5, "min": 0.0, "max": 1.0, "step": 0.01, "tooltip": "Detection confidence. Lower it if someone is not found."}),
@@ -1066,7 +1071,8 @@ class RulZPersonSelect:
     FUNCTION = "select"
     DESCRIPTION = (
         "Load an image, click a person on the preview, and get a mask of just that "
-        "person plus a mask of everyone else. Shift-click selects more than one. Uses SAM 3."
+        "person plus a mask of everyone else. Shift-click selects more than one. Set mode to each detected to "
+        "mask everyone without clicking. Uses SAM 3."
     )
 
     def select(self, image, sam3_model, prompt, max_detections, threshold, selection, device=DEFAULT_DEVICE,
@@ -1091,7 +1097,8 @@ class RulZPersonSelect:
         else:
             selected = result["selected"]
             if not selected:
-                raise ValueError("RulZ Person Select: the clicked point did not produce a mask. Click the person again.")
+                raise ValueError("RulZ Person Select: SAM 3 found nothing at the clicked point. "
+                                 "Click another part of the person, or lower threshold.")
             # One mask per clicked person, in the order they were first clicked.
             order = list(dict.fromkeys(i for i in result["point_labels"] if i >= 0))
         chosen = torch.zeros(size, dtype=torch.bool)
@@ -1117,7 +1124,7 @@ class RulZPersonSelect:
         # by name or falls back to the main GPU in _target_device. The same goes
         # for `mode`, which an older workflow can have empty (_mode).
         if not folder_paths.exists_annotated_filepath(image):
-            return f"Invalid image file: {image}"
+            return f"'{image}' was not found in ComfyUI's input folder. Pick another file or upload it again."
         if mode and mode not in MODES:
             return f"mode: '{mode}' not in {MODES}"
         return True

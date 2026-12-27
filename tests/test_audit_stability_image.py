@@ -91,7 +91,7 @@ def test_a5_unreadable_folder_is_a_message_not_an_exception(dirs, monkeypatch):
 
     d = dirs["input"]
     monkeypatch.setattr(mod.os, "scandir", boom)
-    msg = mod.LoadImageBatchSimple.VALIDATE_INPUTS(d, False, True)
+    msg = mod.LoadImageBatchSimple.VALIDATE_INPUTS(d)
     assert isinstance(msg, str) and msg.startswith("Cannot read ") and d in msg
     with pytest.raises(RuntimeError, match="cannot read the folder"):
         mod.LoadImageBatchSimple().load(d, False, True)

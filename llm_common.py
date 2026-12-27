@@ -28,6 +28,14 @@ def read_key_file(path):
     return next((line.strip() for line in text.splitlines() if line.strip()), "")
 
 
+def check_not_empty(node, jobs):
+    """Refuse a run with a job (text, system, images, ...) that has neither text nor images, and say which one it is."""
+    for i, job in enumerate(jobs, start=1):
+        if not job[0] and not job[2]:
+            where = f" for request {i} of {len(jobs)}. Fill in or remove that item of the list." if len(jobs) > 1 else "."
+            raise ValueError(f"{node} needs a prompt or an image: both are empty{where}")
+
+
 def add_note(status, note):
     """`status` with one more part at its end."""
     return f"{status}  |  {note}" if status else note

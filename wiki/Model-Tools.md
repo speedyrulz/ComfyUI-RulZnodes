@@ -72,10 +72,10 @@ to 10.8 s on an RTX 4060 Ti at `tau` 0.8, with no visible change.
 | Input | Description |
 |---|---|
 | `unet_name` | The diffusion model. |
-| `weight_dtype` | As on Load Diffusion Model. Default `default`. |
+| `weight_dtype` | As on Load Diffusion Model. Default `default`. In Nodes 2.0, click **Show advanced inputs** on the node to see it. |
 | `clip_name` | The text encoder. |
 | `type` | The kind of model the text encoder is for, as on Load CLIP. |
-| `device` | Where the text encoder runs, `default` or `cpu`. |
+| `device` | Where the text encoder runs, `default` or `cpu`. In Nodes 2.0, click **Show advanced inputs** on the node to see it. |
 | `vae_name` | The VAE. |
 
 **Outputs:** `MODEL`, `CLIP` and `VAE`.
@@ -143,7 +143,7 @@ Connect the sweep's `label` output to the grid's `labels` input.
 | `lora_name` | The combined file, from the `loras` folder. |
 | `strength_oft`, `strength_lora`, `strength_lokr` | The strength of each part, as in the loader. Default `1.0`. |
 | `vary` | **all together** (default): each value multiplies the three strengths above. **OFT only**, **LoRA only** or **LoKr only**: each value replaces that one strength and the other two stay as set. |
-| `values` | The values to try, separated by commas, semicolons, spaces or new lines. Default `0, 0.5, 0.75, 1.0`. At most 32, each from -100 to 100. |
+| `values` | The values to try, separated by commas, semicolons, spaces or new lines. Write decimals with a point: `0,5` is read as the two values 0 and 5. Default `0, 0.5, 0.75, 1.0`. At most 32, each from -100 to 100. |
 
 | Output | Description |
 |---|---|
