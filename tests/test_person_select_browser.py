@@ -554,20 +554,22 @@ def test_list_directory_errors_and_path_cleaning(ib, tmp_path, monkeypatch):
     _img(root / "a.png")
     for typed in (f'"{root}"', f"'{root}'", f"  {root}/  ", f"{root}/../pics", f"{root}/sub/.."):
         assert body_of(_list(ib, typed))["path"] == str(root), typed
-    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE" if os.name == "nt" else "HOME", str(tmp_path))
     assert body_of(_list(ib, "~/pics"))["path"] == str(root)
 
 
 def test_list_directory_root(ib):
     data = body_of(_list(ib, ""))
     assert data["parent"] is None and "dirs" in data and "images" in data
-    assert body_of(_list(ib, "/"))["parent"] is None
-    assert body_of(run(ib.list_directory(_Get())))["path"] == "/"  # no path given
+    # Above a drive of Windows is the list of drives, which has no path.
+    top = "" if os.name == "nt" else "/"
+    assert body_of(_list(ib, "/"))["parent"] == ("" if os.name == "nt" else None)
+    assert body_of(run(ib.list_directory(_Get())))["path"] == top  # no path given
 
 
 def test_clean_path_and_is_image(ib):
     assert ib._clean_path(None) == "" and ib._clean_path('  ""  ') == ""
-    assert ib._clean_path("/a/b/../c") == "/a/c"
+    assert ib._clean_path("/a/b/../c") == os.path.abspath("/a/c")
     assert ib._is_image("x.PNG") and ib._is_image("/a/b.jpeg") and ib._is_image("c.webp")
     assert not ib._is_image("x.txt") and not ib._is_image("png") and not ib._is_image("x.png.txt")
 
