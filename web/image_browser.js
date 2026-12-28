@@ -458,7 +458,7 @@ async function open(path) {
     const next = rows.find((row) => row.title === from) ?? rows[0] ?? list.querySelector(".rulz-ib-item");
     (next ?? (upButton.disabled ? pathInput : upButton)).focus();
   }
-  if (dir === "") setInfo("Pick a drive");
+  if (dir === "") setInfo(data.limited ? "Pick a folder. Other folders open only on the PC that runs ComfyUI." : "Pick a drive");
   else showCount();
   return true;
 }

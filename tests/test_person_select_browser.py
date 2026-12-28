@@ -504,7 +504,12 @@ def ib(monkeypatch):
     return mod
 
 
-class _Get:
+class _FromThisPC:
+    headers = {"Host": "127.0.0.1:8188"}
+    transport = types.SimpleNamespace(get_extra_info=lambda name: ("127.0.0.1", 8188))
+
+
+class _Get(_FromThisPC):
     def __init__(self, **query):
         self.rel_url = SimpleNamespace(query=query)
 
@@ -633,7 +638,7 @@ def test_thumbnail_cache_hits_changes_and_cap(ib, tmp_path, monkeypatch):
     assert [k[0] for k in ib._thumb_cache] == [str(tmp_path / f"n{i}.png") for i in (3, 4, 5)]
 
 
-class _Post:
+class _Post(_FromThisPC):
     def __init__(self, body=None, error=None):
         self._body, self._error = body, error
 
