@@ -422,6 +422,12 @@ variable. The node ignores proxy settings: a call to your own PC never goes thro
 3. the first line of `llm_suite_api_key.txt` in this node pack's folder, `custom_nodes/ComfyUI-RulZnodes` (the file is git-ignored);
 4. none: no key is sent.
 
+A key from the environment variable or the key file is sent only to this PC, to the local network (private,
+link-local and Tailscale addresses, and names such as `desktop`, `nas.local` or `pc.lan`) and to the address in
+`RULZ_LLM_SUITE_URL`. A workflow you load can set any `server_url`, so a server on the internet does not get your
+stored key: the node logs a warning and sends none. To use a remote server, set `RULZ_LLM_SUITE_URL` to it, or type
+the key into `api_key`.
+
 > **Warning:** a key typed into `api_key` is saved in the workflow file and in the metadata of every PNG that
 > ComfyUI saves, so anyone you share those with gets your key. Use the environment variable or the key file instead.
 
