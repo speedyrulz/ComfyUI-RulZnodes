@@ -143,10 +143,17 @@ ComfyUI frontend with sidebar tabs; on an older one the console says the browser
 - **Use this folder** also takes a path you have typed but not opened yet. It leaves the other settings of **RulZ Simple Load Image Batch** alone, so a folder you used
   before resumes where it stopped. To read subfolders too, turn on `recursive` on the node. If its `directory`
   comes from a connected node, the button says so and changes nothing.
-- The folder is read on the machine that runs ComfyUI, so with a remote ComfyUI it browses that machine. Any
-  browser that can reach your ComfyUI can use this tab's routes to list folders, view thumbnails of any image
-  on that machine and copy images into the input folder, where ComfyUI serves them at full size. Keep that in
-  mind if you start ComfyUI with `--listen`.
+- The folder is read on the machine that runs ComfyUI, so with a remote ComfyUI it browses that machine. A browser on
+  that machine can open any folder. ComfyUI has no login, so other devices (with `--listen` or through a tunnel) can
+  open only ComfyUI's `input`, `output` and `temp` folders. To allow more, set the `RULZ_IMAGE_BROWSER_FOLDERS`
+  environment variable before you start ComfyUI: folders separated by `;` on Windows and `:` on Linux and macOS, for
+  example `D:\Photos;E:\Datasets`, or `*` for every folder. With `*`, anyone who can reach your ComfyUI can view and
+  copy any image on the machine.
+- To count as that machine, open ComfyUI as `localhost`, `127.0.0.1` or its IP address, not by a computer name. If
+  ComfyUI runs in WSL, `localhost` normally works from Windows too. A proxy on the same machine that hides where
+  visitors come from (no `X-Forwarded-For` header) makes them count as that machine, so let it add that header.
+- This limits the sidebar tab only. Anyone who can reach your ComfyUI can also run workflows, and **RulZ Simple Load
+  Image Batch** reads images from any folder it is given. Only let people you trust reach your ComfyUI.
 
 ## RulZ Simple Load Image Batch
 
