@@ -167,6 +167,67 @@ Connect the sweep's `label` output to the grid's `labels` input.
   strengths at 0, or a file made for another model. So do values that are not numbers or are out of range.
 - A file you retrain under the same name is picked up on the next run.
 
+## RulZ Late LoRA Start
+
+`RulZLateLoRAStart`: keeps LoRAs off for the first, noisiest steps of a picture and switches them on for the rest. The
+first steps set the composition, and a strong LoRA can pull them towards the same few pictures whatever the seed. Here
+the base model does those steps, so seeds can differ more, and the LoRA works on the later ones.
+
+`Load Diffusion Model -> LoRA loader(s) -> RulZ Late LoRA Start -> KSampler`
+
+A speed LoRA (Lightning, Turbo) has to be on for every step. Load it after this node:
+
+`Load Diffusion Model -> LoRA loader(s) -> RulZ Late LoRA Start -> speed LoRA -> KSampler`
+
+| Input | Description |
+|---|---|
+| `model` | The model with the LoRAs on it, from the last LoRA loader. |
+| `start_by` | **noise level** (default): the LoRA starts at the first step at or below `noise_level`, whatever the number of steps. **steps**: it starts after `skip_steps` steps, which is easier to set with few steps. |
+| `noise_level` | Used with **noise level**. `1` is only noise and `0` is the finished picture. Default `0.96`. Lower holds the LoRA back longer: more variety, and less of the LoRA. `1` has it on from the first step. |
+| `skip_steps` | Used with **steps**. How many steps run without the LoRA. Default `1`. `0` has it on from the first step. |
+| `base_model` | Optional, for LoRAs in front of this node that should stay on for every step. Load those first and the late ones after them, and connect the output between the two. Not connected: everything merged into the model in front of this node starts late. |
+
+**Output:** `MODEL`, for the sampler.
+
+The console says at which step the LoRA starts, for example `1 of 8 steps without the LoRA, which starts at step 2
+(noise level 0.933)`. With ComfyUI's own settings for each model and the **simple** scheduler, a noise level of 0.96
+holds the LoRA back for this many steps:
+
+| Model | 8 steps | 20 steps | 40 steps |
+|---|---|---|---|
+| Qwen Image 2.1 | 1 | 2 | 4 |
+| Qwen Image, Krea 2, Z-Image, Flux.1, Chroma | 1 | 3 | 5 |
+| Wan 2.1 | 2 | 5 | 10 |
+| SDXL, SD 1.5 | none | none | none |
+
+SDXL and SD 1.5 start at a noise level of 0.936, so 0.96 changes nothing there. Try 0.9 (1, 2 and 4 steps) or use
+**steps**. Another scheduler or a shift node gives other numbers.
+
+- The idea and the default come from [Late Activation](https://arxiv.org/abs/2612.02142). It was tested on Stable
+  Diffusion 3.5 Medium at 40 steps with LoRAs trained on a reward: they kept 96% of their gain, and pictures of one
+  prompt differed about 25% more. Character and style LoRAs, other models and runs of few steps were not tested, so
+  compare a few seeds with and without it. If the likeness gets weaker, raise the noise level or skip fewer steps.
+- It works with every loader that adds its LoRA the usual ComfyUI way, including **RulZ OFT + LoRA + LoKr Loader** and
+  its sweep, which still go straight after the model loader. Nunchaku's own LoRA loaders and ComfyUI's Load LoRA
+  (Bypass) do it another way, so their LoRAs stay on.
+- Only the model part of a LoRA starts late. With ComfyUI's Load LoRA (Model and CLIP), the text encoder part is in the
+  prompt for every step. To leave it out, take CLIP from before the LoRA or set `strength_clip` to 0.
+- The model's weights change during each picture and back again for the next, which takes about as long as changing a
+  LoRA between two runs. A batch changes them once for all its pictures.
+- For image to image (denoise below 1), or a run split over two samplers, use **noise level**. **steps** counts from
+  the first step of each run.
+- Samplers such as heun look ahead to the next step, so the last step without the LoRA already uses it in part. Skip
+  one step more to avoid that.
+- To start two LoRAs at different moments, use two of these nodes: first LoRA, this node, second LoRA, this node.
+- With a model merge, the order is: merge, late LoRA(s), this node, and `base_model` connected to the output of the
+  merge. Without that wire, the merge starts late too.
+  A node after it that saves the model saves it without the LoRA, and a merge node that gets it as `model2` leaves the
+  LoRA out.
+- EasyCache, LazyCache and Forecast Cache can go on using results from before the switch for some steps, more so with a
+  low noise level or a high `reuse_threshold`.
+- It does not work with Dual Model CFG Guider, Sampler AR Video, context windows with `sequential_steps`, or a model
+  split over several GPUs. The run then stops with a message.
+
 ## RulZ KSampler Step
 
 `RulZKSamplerStep`: ComfyUI's **KSampler** with a switch under the sampler and one under the scheduler. On
