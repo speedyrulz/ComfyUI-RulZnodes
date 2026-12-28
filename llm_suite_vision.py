@@ -16,8 +16,9 @@ example on a second GPU while ComfyUI renders on the first. It needs no package 
   and RulZ OpenRouter Vision exists for them.
 - The server is `server_url` (default `http://127.0.0.1:1234`, or the `RULZ_LLM_SUITE_URL` environment variable). The
   call never goes through a proxy. The API key is optional: the `api_key` input, else the `RULZ_LLM_SUITE_API_KEY`
-  environment variable, else the first line of `llm_suite_api_key.txt` in this folder, else none is sent. The key is
-  never logged and never appears in an error message.
+  environment variable, else the first line of `llm_suite_api_key.txt` in this folder, else none is sent. A workflow can
+  name any server, so a key from the variable or the file goes only to this PC, the local network or the address in
+  `RULZ_LLM_SUITE_URL`. The key is never logged and never appears in an error message.
 - Thinking is sent the way llama-server takes it: `off` and `on` set `chat_template_kwargs.enable_thinking`, and `low`,
   `medium` and `high` also set `reasoning_effort`. `model default` sends nothing.
 - The status line says which GPU the model runs on (from LLM Suite's load settings, best effort) and warns when it is
@@ -27,6 +28,7 @@ example on a second GPU while ComfyUI renders on the first. It needs no package 
   from LLM Suite means a model load failed, and a retry could start another load.
 - Several prompts (a list wired into `prompt`) or `one answer per image` give one request, and one answer, each.
 """
+import ipaddress
 import json
 import logging
 import math
@@ -35,7 +37,7 @@ import queue
 import re
 import threading
 import time
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
 import requests
 
@@ -78,7 +80,9 @@ POLL = 0.1
 
 _KEY_HELP = ("RulZ LLM Suite did not accept the API key. Give the key in the api_key input, set the "
              "RULZ_LLM_SUITE_API_KEY environment variable, or put the key on the first line of "
-             "llm_suite_api_key.txt in this node pack's folder (custom_nodes/ComfyUI-RulZnodes). (LLM Suite: Developer tab, API server.)")
+             "llm_suite_api_key.txt in this node pack's folder (custom_nodes/ComfyUI-RulZnodes). (LLM Suite: Developer "
+             "tab, API server.) A key from the environment or the file is only sent to this PC, the local network or "
+             "the RULZ_LLM_SUITE_URL address.")
 
 _LOCK = threading.Lock()
 _DROPDOWN = None      # the ids for the dropdown from the last fetch; None until a fetch ended
@@ -115,6 +119,66 @@ def _key_from_file():
 def _resolve_key(widget_key=""):
     """The API key to use: the widget, then the environment, then the key file. '' means none."""
     return (widget_key or "").strip() or os.environ.get(KEY_ENV, "").strip() or _key_from_file()
+
+
+# Names that only a home or office network resolves: one label ("desktop"), or a local-only suffix.
+_LOCAL_SUFFIXES = (".localhost", ".local", ".lan", ".home", ".home.arpa", ".internal", ".intranet", ".corp")
+_CGNAT = ipaddress.ip_network("100.64.0.0/10")  # Tailscale and other overlay networks use it
+# The host and port of an address every URL reader understands the same way: a plain name or IPv4 address, or an IPv6
+# one in brackets. With anything else (http://evil.com\@127.0.0.1, or a dot from another alphabet) the request can go to
+# another host than the one checked here.
+_PLAIN_HOST = re.compile(r"(?:[a-z0-9._-]+|\[[0-9a-f:.]+\])(?::[0-9]+)?", flags=re.I)
+
+
+def _netloc(base):
+    """(scheme, host, port) of `base`, or None when its host is not plainly written or its port is out of range."""
+    parts = urlsplit(base)
+    if _PLAIN_HOST.fullmatch(parts.netloc) is None:
+        return None
+    try:
+        port = parts.port or (443 if parts.scheme.lower() == "https" else 80)
+    except ValueError:
+        return None
+    return parts.scheme.lower(), (parts.hostname or "").lower().rstrip("."), port
+
+
+def _stored_key_allowed(base):
+    """Whether a key from the environment or llm_suite_api_key.txt may be sent to `base`.
+
+    A workflow can name any server_url, so a stored key goes only to the address set in RULZ_LLM_SUITE_URL (or the
+    default), to this PC and to the local network, never to a host on the internet. The test uses the address alone,
+    without a DNS lookup."""
+    try:
+        default = _base_url("")
+    except ValueError:  # a mistyped RULZ_LLM_SUITE_URL allows nothing extra
+        default = ""
+    if base == default:
+        return True
+    place = _netloc(base)
+    if place is None:
+        return False
+    if default and place == _netloc(default):
+        return True
+    host = place[1]
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        if re.fullmatch(r"0x[0-9a-f]*|[0-9]+", host.rsplit(".", 1)[-1]):
+            return False  # an IPv4 address in another notation: 134744072 is 8.8.8.8
+        return "." not in host or host.endswith(_LOCAL_SUFFIXES)
+    ip = getattr(ip, "ipv4_mapped", None) or ip
+    return ip.is_loopback or ip.is_private or ip.is_link_local or (ip.version == 4 and ip in _CGNAT)
+
+
+def _key_for(base, widget_key="", warn=False):
+    """The checked key to send to `base`, '' for none. Every request to an address from a workflow takes its key from
+    here. `warn`: log it when a stored key is held back."""
+    if (widget_key or "").strip() or not _resolve_key() or _stored_key_allowed(base):
+        return _checked_key(widget_key)
+    if warn:
+        logger.warning("RulZ LLM Suite Vision: not sending the stored API key to %s, which is not this PC, the local "
+                       "network or %s. Type the key in api_key, or set %s to this address.", base, URL_ENV, URL_ENV)
+    return ""
 
 
 def _checked_key(widget_key=""):
@@ -783,7 +847,8 @@ class RulZLLMSuiteVision:
         if _at(model, 0) != LOADED_MODEL or url is None:
             return ""
         try:
-            base, key = _base_url(url), _checked_key(str(_at(api_key, 0, "") or ""))  # the same key as the run
+            base = _base_url(url)
+            key = _key_for(base, str(_at(api_key, 0, "") or ""))  # the same key as the run
         except (ValueError, RuntimeError):  # the run itself says what is wrong with them
             return ""
         return _loaded_now(base, key)
@@ -836,7 +901,7 @@ class RulZLLMSuiteVision:
                 jobs.append((text, system, frames, number))
         llm_common.check_not_empty("RulZ LLM Suite Vision", jobs)
 
-        key = _checked_key(widget_key)
+        key = _key_for(base, widget_key, warn=True)
         entry = pick_model(list_models(base, key), wanted)
         shown, sent = entry["id"], _sent_id(entry)
         has_images = any(job[2] for job in jobs)
