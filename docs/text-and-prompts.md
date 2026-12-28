@@ -198,9 +198,10 @@ the other sampling settings are not sent.
   images, each one is scaled to at most 3000 pixels on an edge, the API's smaller limit for such requests.
 - An API key with spaces, line breaks or characters that are not plain ASCII is refused with an error that says so
   (copied keys sometimes carry these), instead of failing later as a network error.
-- For Opus 5.5, Fable 5.x, Opus 5 and Sonnet 5.5 the node asks the API to re-run a refused request on a fallback
-  model. The status line names the model that answered when it was not the one you picked. A request that is still
-  refused raises an error with Claude's reason.
+- For Opus 5.6, 5.5 and 5, Sonnet 5.6 and 5.5, Fable 5.x and Mythos 5.1 and 5.2 the node asks the API to re-run a
+  refused request on a fallback model, which the API does for some kinds of refusal only. The status line names the
+  model that answered when it was not the one you picked. A request that is still refused raises an error with
+  Claude's reason.
 - An empty prompt with no image is an error. A reply cut off at `max_tokens` is returned with a note.
 - When `image` is connected but the batch holds no image, the prompt is sent alone and the status line says so.
 - Claude takes at most 128 MB in one request. When the images of a request are bigger together, they are sent as JPEG
@@ -262,8 +263,9 @@ your account, the levels it gives for a model are used instead of this table:
   while it waits for Grok to start. What Grok wrote until then may still be billed.
 - Requests are sent with `store: false`, so xAI does not keep them for later retrieval (otherwise it does for 30
   days).
-- A request is tried again, up to twice, only when xAI answers 408, 429, 502 or 503 before any text arrives. After a
-  lost connection it is not tried again, because the request may already have been billed.
+- A request is tried again, up to twice, only when xAI answers 408, 429, 502 or 503 before any text arrives. When a
+  rate limit (429) lasts longer than about a minute, the node stops at once and the error says when to run again. After
+  a lost connection it is not tried again, because the request may already have been billed.
 - Images are sent as PNG. An image over 8000 pixels on an edge is scaled down to fit, and one whose PNG is over
   5 MB is sent as JPEG and, if still too big, shrunk until it fits. One smaller than xAI takes (8 pixels per edge,
   512 pixels in all) is enlarged. Alpha is dropped.
@@ -342,6 +344,9 @@ to try `any provider`.
   provider.
 - A request is tried again, up to twice, only when OpenRouter answers 408, 429, 502 or 503 before any text arrives.
   After a lost connection it is not tried again, because the request may already have been billed.
+- OpenRouter lets you send only a few requests per minute to a free model. A run with more prompts or images than that
+  waits up to a minute until the limit ends and then goes on. When the limit lasts longer (the daily limit, for
+  example), the node stops at once and the error says when to run again.
 - Images are sent as PNG. An image over 8000 pixels on an edge is scaled down to fit, and one whose PNG is over
   5 MB is sent as JPEG and, if still too big, shrunk until it fits. Alpha is dropped.
 - An empty prompt with no image is an error. A connected image batch that holds no image counts as no image, and the
