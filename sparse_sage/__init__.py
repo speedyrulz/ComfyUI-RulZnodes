@@ -1,4 +1,4 @@
-"""Block-sparse SageAttention 2 (int8 QK, fp8 PV) for NVIDIA sm89 / sm120 GPUs.
+"""Block-sparse SageAttention 2 (int8 QK, fp8 PV) for NVIDIA sm89 / sm120 GPUs. Needs SageAttention 2.1 or newer.
 
 csrc/ is SageAttention's sm89 kernel (Apache-2.0, see LICENSE) changed to walk a per-query-block list of
 64-key blocks. It is built on first use with the CUDA toolkit; quantization reuses the installed
@@ -7,6 +7,7 @@ attention, though the outputs are not bit-identical.
 """
 import logging
 import os
+import re
 
 import torch
 import torch.nn.functional as F
@@ -41,6 +42,29 @@ def unsupported_reason(device):
     return _ext_error
 
 
+def leftover_lock(name):
+    """The lock file that would make an older PyTorch wait before it loads the extension, or None. There the file
+    itself means "busy", so one left by a build that was killed blocks every later start. Newer versions use a real
+    lock, which ends with its process."""
+    from torch.utils import cpp_extension
+    if not hasattr(cpp_extension, "FileBaton"):
+        return None
+    try:
+        path = os.path.join(cpp_extension._get_build_directory(name, False), "lock")
+    except Exception:  # a private function: without it there is only no hint
+        return None
+    return path if os.path.exists(path) else None
+
+
+def short_reason(text):
+    """The line of a build error that says most. PyTorch's message holds the whole compiler command and output."""
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    if not lines:
+        return "no reason given"
+    line = next((line for line in lines[1:] if re.search(r"\b(error|fatal)\b", line)), lines[0])
+    return line if len(line) <= 200 else line[:200] + "..."
+
+
 def load():
     """Builds (first use only, a few minutes) and loads the extension for every supported GPU present."""
     global _ext, _ext_error
@@ -51,6 +75,10 @@ def load():
     name = "rulz_sparse_sage_" + "_".join(f"sm{a}{b}" for a, b in caps)
     cflags = ["/O2", "/std:c++20"] if os.name == "nt" else ["-O3", "-std=c++20"]
     logging.info(f"RulZ Qwen Sparse Sage: loading kernel {name}; the first use builds it, which takes a few minutes")
+    lock = leftover_lock(name)
+    if lock:
+        logging.warning(f"RulZ Qwen Sparse Sage: waiting for the lock file {lock}. If no other ComfyUI is building the kernel "
+                        "now, it is left over from a build that was stopped: close ComfyUI, delete that file and start again")
     try:
         _ext = load_extension(
             name=name,
@@ -60,7 +88,10 @@ def load():
                                "--use_fast_math", "-diag-suppress=174"] + [f"-gencode=arch={ARCHS[c]}" for c in caps],
         )
     except Exception as e:  # no nvcc / host compiler, or the build failed: attention stays dense
-        _ext_error = f"the sparse kernel could not be built ({e})"
+        text = str(e)
+        if len(text.strip().splitlines()) > 1:  # the whole build log: shown once, the reason stays one line
+            logging.warning(f"RulZ Qwen Sparse Sage: the build log of the kernel:\n{text}")
+        _ext_error = f"the sparse kernel could not be built ({short_reason(text)})"
         logging.warning(f"RulZ Qwen Sparse Sage: {_ext_error}; attention runs dense")
     return _ext
 

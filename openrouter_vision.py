@@ -24,6 +24,7 @@ import queue
 import re
 import threading
 import time
+from email.utils import parsedate_to_datetime
 
 import requests
 
@@ -57,10 +58,11 @@ TIMEOUT = (15, 300)
 # Seconds without any answer data (keep-alive comments do not count) before the request is given up. Generous:
 # a reasoning model that hides its thinking sends only keep-alives while it thinks.
 STALL_LIMIT = 900
-# Only before any answer arrived, only on these statuses, at most twice: the wait is Retry-After (up to 30 s) or this.
+# Only before any answer arrived, only on these statuses, at most twice. The wait is what the server asks for, else
+# this. The cap is a little over a minute because the limits of the free models count requests per minute.
 RETRY_STATUSES = (408, 429, 502, 503)
 RETRY_WAITS = (2.0, 5.0)
-RETRY_AFTER_CAP = 30.0
+RETRY_AFTER_CAP = 65.0
 POLL = 0.1
 
 # `reasoning.effort` values OpenRouter knows, from the lowest to the highest.
@@ -398,8 +400,17 @@ def _error_text(err):
     return "; ".join(parts)
 
 
-def _http_error(status, text, model, data_policy):
-    """The RuntimeError for an HTTP error reply `text` (JSON or not) with status `status`."""
+def _run_again(wait):
+    """The advice in a rate limit error. `wait` is how many seconds the limit still lasts, None when not known."""
+    if wait is None or wait <= RETRY_AFTER_CAP:
+        return "Wait a little and run again."
+    if wait <= 5400:
+        return f"The limit ends in about {math.ceil((wait - 1) / 60)} minutes: run again then."
+    return f"The limit ends in about {math.ceil((wait - 1) / 3600)} hours: run again then."
+
+
+def _http_error(status, text, model, data_policy, wait=None):
+    """The RuntimeError for an HTTP error reply `text` (JSON or not) with status `status`. `wait` as in _run_again."""
     try:
         err = json.loads(text)
         err = err.get("error", err) if isinstance(err, dict) else err
@@ -422,7 +433,7 @@ def _http_error(status, text, model, data_policy):
         return RuntimeError(f"OpenRouter has no model or no provider for {model} (not found): {detail}.{hint}")
     if status == 429:
         return RuntimeError(f"OpenRouter is rate limiting requests for {model} (HTTP 429): {detail}. "
-                            f"Wait a little and run again.")
+                            f"{_run_again(wait)}")
     if status == 400:
         return RuntimeError(f"OpenRouter refused the request for {model} as invalid (HTTP 400): {detail}")
     return RuntimeError(f"OpenRouter returned an error for {model} (HTTP {status}): {detail}")
@@ -441,15 +452,54 @@ def _transport_error(exc, model):
     return RuntimeError(f"RulZ OpenRouter Vision failed while talking to OpenRouter ({type(exc).__name__}).")
 
 
-def _retry_wait(header, default):
+def _retry_wait(header, default, cap=None):
     """Seconds to wait before a retry: the Retry-After header when it is a number of seconds, else `default`."""
     try:
         value = float(header)
         if math.isfinite(value) and value >= 0:
-            return min(value, RETRY_AFTER_CAP)
+            return min(value, RETRY_AFTER_CAP if cap is None else cap)
     except (TypeError, ValueError):
         pass
     return default
+
+
+def _limit_wait(headers):
+    """Seconds until a rate limit (HTTP 429) ends, or None when `headers` do not say.
+
+    That is Retry-After, else X-RateLimit-Reset: a moment in milliseconds since 1970. It counts only when no requests
+    are left (otherwise the limit is another one), and from the server's own clock, because this PC's may be wrong."""
+    wait = _retry_wait(headers.get("Retry-After"), None, cap=math.inf)
+    if wait is not None or str(headers.get("X-RateLimit-Remaining", 0)).strip() != "0":
+        return wait
+    reset = _retry_wait(headers.get("X-RateLimit-Reset"), None, cap=math.inf)
+    if reset is None:
+        return None
+    try:
+        now = parsedate_to_datetime(headers.get("Date")).timestamp()
+    except (TypeError, ValueError):
+        now = time.time()
+    wait = reset / 1000 - now
+    return wait + 0.5 if wait > 0 else None
+
+
+def _may_retry(event):
+    """Whether a chunk is a passing error of the provider, which OpenRouter reports inside a reply it already began."""
+    error = event.get("error") if isinstance(event, dict) else None
+    return isinstance(error, dict) and error.get("code") in RETRY_STATUSES
+
+
+def _has_answer(event):
+    """Whether a chunk holds some of the answer, its end or its cost. After that a request is not sent again."""
+    if not isinstance(event, dict):
+        return False
+    choices = event.get("choices")
+    for choice in choices if isinstance(choices, list) else []:
+        delta = choice.get("delta") if isinstance(choice, dict) else None
+        if isinstance(delta, dict) and any(value for name, value in delta.items() if name != "role"):
+            return True
+        if isinstance(choice, dict) and choice.get("finish_reason"):
+            return True
+    return bool(event.get("usage"))
 
 
 def _read_body(response, cap=8_000_000):
@@ -462,13 +512,14 @@ def _read_body(response, cap=8_000_000):
     return data.decode("utf-8", errors="replace")
 
 
-def _stream_worker(q, stop, url, headers, data, timeout=None):
+def _stream_worker(q, stop, url, headers, data, timeout=None, retry_events=False):
     """Worker thread: post the request, retry where allowed, and put events on `q`.
 
-    Events: ("http", status, text), ("body", text) for a reply that is not a stream, ("chunk", object),
-    ("done",), ("end",) when the stream ended without [DONE], and ("exc", exception). It closes the response
-    itself and ends as soon as `stop` (an llm_common.StopSignal) is set. `timeout` is for requests; None means TIMEOUT.
-    RulZ Grok Vision uses this worker too.
+    Events: ("http", status, text, seconds until a rate limit ends or None), ("body", text) for a reply that is not a
+    stream, ("chunk", object), ("done",), ("end",) when the stream ended without [DONE], and ("exc", exception). It
+    closes the response itself and ends as soon as `stop` (an llm_common.StopSignal) is set. `timeout` is for requests;
+    None means TIMEOUT. `retry_events`: also retry on an error that OpenRouter sends inside the stream, before any of
+    the answer. RulZ Grok Vision uses this worker too, without that.
     """
     response = None
     try:
@@ -477,44 +528,29 @@ def _stream_worker(q, stop, url, headers, data, timeout=None):
             response = stop.post(requests.Session(), url, headers, data, timeout or TIMEOUT)
             if stop.is_set():
                 return
-            status = response.status_code
-            if status in RETRY_STATUSES and attempt < len(RETRY_WAITS):
-                wait = _retry_wait(response.headers.get("Retry-After"), RETRY_WAITS[attempt])
-                attempt += 1
-                response.close()
-                response = None
-                if stop.wait(wait):
-                    return
-                continue
-            break
-        if status != 200:
-            q.put(("http", status, _read_body(response, 100_000)))
-            return
-        if "text/event-stream" not in (response.headers.get("Content-Type") or "").lower():
-            q.put(("body", _read_body(response)))
-            return
-        # Lines are read as bytes: str.splitlines would also split at U+2028 inside the text.
-        last_data = time.monotonic()
-        for raw in llm_common.read_lines(response):
-            if stop.is_set():
+            status, may_retry = response.status_code, attempt < len(RETRY_WAITS)
+            limit = _limit_wait(response.headers) if status == 429 else None
+            if may_retry and status in RETRY_STATUSES and (limit is None or limit <= RETRY_AFTER_CAP):
+                wait = limit
+                if limit is None:
+                    wait = _retry_wait(response.headers.get("Retry-After"), RETRY_WAITS[attempt])
+            elif status != 200:
+                q.put(("http", status, _read_body(response, 100_000), limit))
                 return
-            line = raw.decode("utf-8", errors="replace")
-            if not line.startswith("data:"):
-                # blank lines, ": OPENROUTER PROCESSING" comments, other SSE fields: they do not count as progress
-                if time.monotonic() - last_data > STALL_LIMIT:
-                    q.put(("stalled",))
-                    return
-                continue
-            last_data = time.monotonic()
-            payload = line[5:].strip()
-            if payload == "[DONE]":
-                q.put(("done",))
+            elif "text/event-stream" not in (response.headers.get("Content-Type") or "").lower():
+                q.put(("body", _read_body(response)))
                 return
-            try:
-                q.put(("chunk", json.loads(payload)))
-            except ValueError:
-                continue
-        q.put(("end",))
+            elif _pass_on(q, stop, response, retry_events and may_retry):
+                wait = RETRY_WAITS[attempt]
+            else:
+                return
+            attempt += 1
+            response.close()
+            response = None
+            if wait > RETRY_WAITS[-1]:
+                logger.info("RulZ vision: the server asks for a pause, trying again in %d s", math.ceil(wait))
+            if stop.wait(wait):
+                return
     except Exception as e:
         q.put(("exc", e))
     finally:
@@ -523,6 +559,38 @@ def _stream_worker(q, stop, url, headers, data, timeout=None):
                 response.close()
             except Exception:
                 pass
+
+
+def _pass_on(q, stop, response, may_retry):
+    """Put the events of a streamed reply on `q`. True when it failed before any of the answer and can be sent again,
+    which happens only with `may_retry`."""
+    # Lines are read as bytes: str.splitlines would also split at U+2028 inside the text.
+    last_data = time.monotonic()
+    for raw in llm_common.read_lines(response):
+        if stop.is_set():
+            return False
+        line = raw.decode("utf-8", errors="replace")
+        if not line.startswith("data:"):
+            # blank lines, ": OPENROUTER PROCESSING" comments, other SSE fields: they do not count as progress
+            if time.monotonic() - last_data > STALL_LIMIT:
+                q.put(("stalled",))
+                return False
+            continue
+        last_data = time.monotonic()
+        payload = line[5:].strip()
+        if payload == "[DONE]":
+            q.put(("done",))
+            return False
+        try:
+            event = json.loads(payload)
+        except ValueError:
+            continue
+        if may_retry and _may_retry(event):
+            return True
+        may_retry = may_retry and not _has_answer(event)
+        q.put(("chunk", event))
+    q.put(("end",))
+    return False
 
 
 class _Answer:
@@ -619,7 +687,7 @@ def _request(model, key, body, data_policy):
     try:
         comfy.model_management.throw_exception_if_processing_interrupted()
         threading.Thread(target=_stream_worker, args=(q, stop, f"{BASE_URL}/chat/completions", headers, data),
-                         daemon=True).start()
+                         kwargs={"retry_events": True}, daemon=True).start()
         while True:
             comfy.model_management.throw_exception_if_processing_interrupted()
             try:
@@ -646,7 +714,7 @@ def _request(model, key, body, data_policy):
             elif answer.finish is not None:
                 break  # the connection broke after the end of the answer: only token counts and cost are missing
             elif kind == "http":
-                raise _http_error(event[1], event[2], model, data_policy)
+                raise _http_error(event[1], event[2], model, data_policy, event[3])
             elif kind == "stalled":
                 raise RuntimeError(f"OpenRouter sent no answer for {STALL_LIMIT} s from {model}; "
                                    f"try again or pick another provider/model")
