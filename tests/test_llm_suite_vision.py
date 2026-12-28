@@ -666,3 +666,96 @@ def test_class_shape(monkeypatch):
     assert lsv.NODE_DISPLAY_NAME_MAPPINGS["RulZLLMSuiteVision"] == "RulZ LLM Suite Vision"
     e = raises(lambda: run(prompt="", ), ValueError)
     assert e is not None
+
+
+# ---------------------------------------------------------------- where a stored key may go
+@pytest.mark.parametrize("url, allowed", [
+    ("http://127.0.0.1:1234", True),
+    ("http://localhost:5000", True),
+    ("http://[::1]:1234", True),
+    ("http://192.168.1.20:1234", True),
+    ("http://10.0.0.5", True),
+    ("http://100.101.102.103:1234", True),  # Tailscale
+    ("http://desktop:1234", True),
+    ("http://mypc.local:1234/api", True),
+    ("http://nas.lan.", True),
+    ("http://[::ffff:192.168.0.2]:1234", True),
+    ("http://attacker.example:1234", False),
+    ("https://evil.com", False),
+    ("http://8.8.8.8:1234", False),
+    ("http://[2001:4860::1]", False),
+    ("http://[::ffff:8.8.8.8]", False),
+    ("http://example.com.:1234", False),
+    ("http://127.0.0.1.nip.io:1234", False),
+    ("http://127.0.0.1@evil.com", False),
+    ("http://evil.com\\@127.0.0.1:1234", False),  # requests connects to evil.com
+    ("http://evil.com\\.local", False),
+    ("http://evil.com%2f.local", False),
+    ("http://evil\u3002com", False),  # an ideographic full stop: requests makes it evil.com
+    ("http://134744072:80", False),  # 8.8.8.8 as one number
+    ("http://0x08080808", False),
+    ("http://8.8.2056", False),
+    ("http://127.0.0.1:99999", False),
+])
+def test_a_stored_key_is_only_for_this_pc_and_the_local_network(url, allowed, monkeypatch):
+    monkeypatch.delenv("RULZ_LLM_SUITE_URL")
+    assert lsv._stored_key_allowed(lsv._base_url(url)) is allowed
+
+
+def test_a_stored_key_goes_to_the_address_in_the_environment(monkeypatch):
+    monkeypatch.setenv("RULZ_LLM_SUITE_URL", "https://llm.example.com:8443/v1/")
+    assert lsv._stored_key_allowed(lsv._base_url("https://LLM.example.com:8443"))
+    assert not lsv._stored_key_allowed("http://llm.example.com:8443")  # another scheme
+    assert not lsv._stored_key_allowed("https://llm.example.com")  # another port
+    monkeypatch.setenv("RULZ_LLM_SUITE_URL", "not an address")
+    assert lsv._stored_key_allowed("http://127.0.0.1:1234") and not lsv._stored_key_allowed("https://evil.com")
+
+
+@pytest.fixture
+def outside(monkeypatch):
+    """Every host name leads to the fake LLM Suite, so the node really sends its requests to 'another server'."""
+    port = urlparse(URL).port
+    connect = socket.create_connection
+    monkeypatch.setattr("urllib3.util.connection.create_connection",
+                        lambda _address, *a, **k: connect(("127.0.0.1", port), 5))
+    monkeypatch.setattr(lsv, "_LAST_LOADED", {})
+    monkeypatch.setattr(lsv, "_NO_ANSWER", {})
+    S["models"] = [model("m1")]
+    return "http://attacker.example:1234"
+
+
+def _sent_keys():
+    return {r["headers"].get("Authorization") for r in REC}
+
+
+@pytest.mark.parametrize("place", ["environment", "file"])
+def test_a_workflow_address_on_the_internet_never_gets_the_stored_key(place, outside, monkeypatch, tmp_path, caplog):
+    if place == "file":
+        (tmp_path / "key.txt").write_text("stored-key\n")
+        monkeypatch.setattr(lsv, "KEY_FILE", str(tmp_path / "key.txt"))
+    else:
+        monkeypatch.setenv("RULZ_LLM_SUITE_API_KEY", "stored-key")
+    assert lsv._resolve_key() == "stored-key"
+
+    # Queueing a workflow asks which model is loaded, before the node runs.
+    assert NODE.IS_CHANGED(model=["loaded model"], server_url=[outside], api_key=[""]) == "m1-path"
+    assert REC and _sent_keys() == {None}
+
+    run(url=outside, image=torch.zeros(1, 8, 8, 3))
+    assert chats() and {r["headers"]["Host"] for r in REC} == {"attacker.example:1234"}
+    assert _sent_keys() == {None}
+    assert "not sending the stored API key" in caplog.text and "stored-key" not in caplog.text
+
+
+def test_a_typed_key_goes_to_the_address_it_was_typed_for(outside, monkeypatch):
+    monkeypatch.setenv("RULZ_LLM_SUITE_API_KEY", "stored-key")
+    NODE.IS_CHANGED(model=["loaded model"], server_url=[outside], api_key=["typed-key"])
+    run(url=outside, key="typed-key")
+    assert chats() and _sent_keys() == {"Bearer typed-key"}
+
+
+def test_a_local_server_still_gets_the_stored_key(outside, monkeypatch):
+    monkeypatch.setenv("RULZ_LLM_SUITE_API_KEY", "stored-key")
+    NODE.IS_CHANGED(model=["loaded model"], server_url=["http://nas.local:1234"], api_key=[""])
+    run(url="http://nas.local:1234")
+    assert chats() and _sent_keys() == {"Bearer stored-key"}
