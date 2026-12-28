@@ -110,7 +110,7 @@ def test_stored_key_goes_to_the_address_in_the_environment(monkeypatch):
 def _suite_keys(monkeypatch):
     suite = load("llm_suite_vision")
     keys = []
-    monkeypatch.setattr(suite, "_checked_key", lambda widget_key="": (widget_key or "").strip() or "stored-key")
+    monkeypatch.setenv(suite.KEY_ENV, "stored-key")
     monkeypatch.setattr(suite, "list_models", lambda base, key: keys.append(key) or [{"id": "m", "path": "m"}])
     monkeypatch.setattr(suite, "pick_model", lambda models, wanted: models[0])
     monkeypatch.setattr(suite, "_sent_id", lambda entry: entry["path"])
