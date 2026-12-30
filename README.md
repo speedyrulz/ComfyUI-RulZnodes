@@ -41,7 +41,7 @@ Click a node for its full reference.
 | [**RulZ Load Image (HEIC)**](docs/image-loading.md#rulz-load-image-heic) | Load images, including `.heic` / `.heif`, with a filename output. |
 | [**RulZ Load Image Batch (HEIC)**](docs/image-loading.md#rulz-load-image-batch-heic) | The same loader with a list: each queued run uses the next image. |
 | [**RulZ Load Image (HEIC) - Reference**](docs/image-loading.md#rulz-load-image-heic---reference) | Up to 16 image slots on one node, for reference images. |
-| [**RulZ Image Browser**](docs/image-loading.md#rulz-image-browser) | Sidebar tab (not a node): browse and filter a folder and send images to the batch, reference, single-image or Person Select node, or the folder to Simple Load Image Batch. |
+| [**RulZ Image Browser**](docs/image-loading.md#rulz-image-browser) | Sidebar tab (not a node): browse and search a folder and its subfolders, and send images to the batch, reference, single-image or Person Select node, or the folder to Simple Load Image Batch. |
 | [**RulZ Simple Load Image Batch**](docs/image-loading.md#rulz-simple-load-image-batch) | Steps through a folder (HEIC too, subfolders optional) one image per run and resumes where it stopped. |
 | [**RulZ Dataset Check**](docs/image-loading.md#rulz-dataset-check) | Finds blurry, too small and duplicate images in a training dataset and sorts them out, with a report. |
 | [**RulZ Save Image**](docs/image-loading.md#rulz-save-image) | Saves under the loader's file name as PNG, JPEG or WebP, with an optional caption `.txt` for datasets. |

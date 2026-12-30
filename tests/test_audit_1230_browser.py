@@ -88,7 +88,7 @@ const api = {
 };
 const addImages = () => {}, setReferenceImages = (node, paths) => paths.length;
 const BATCH_NODE = "batch", REFERENCE_NODE = "reference";
-const listing = (path, names = [], dirs = [], parent = "D:/", more = {}) => ({
+const folderWith = (path, names = [], dirs = [], parent = "D:/", more = {}) => ({
   path, parent, dirs: dirs.map((d) => ({ name: d, path: d })),
   images: names.map((n) => ({ name: n, path: `${path}/${n}`, mtime: 1, size: 1 })), ...more,
 });
@@ -112,7 +112,7 @@ def _run(tmp_path, body):
 @needs_node
 def test_the_grid_and_the_folder_list_are_one_tab_stop_each(tmp_path):
     out = _run(tmp_path, r"""
-folders["D:/a"] = listing("D:/a", numbered(3), ["x", "y", "z"]);
+folders["D:/a"] = folderWith("D:/a", numbered(3), ["x", "y", "z"]);
 const stops = () => [list, dirList].map((c) => c.children.map((el) => el.tabIndex));
 await open("D:/a");
 const first = stops();
@@ -132,7 +132,7 @@ console.log(JSON.stringify({ first, moved, again: stops(), hidden }));
 @needs_node
 def test_a_drive_is_not_given_a_second_slash(tmp_path):
     out = _run(tmp_path, r"""
-folders[""] = listing("", [], ["C:\\", "/", "Photos"], null);
+folders[""] = folderWith("", [], ["C:\\", "/", "Photos"], null);
 await open("");
 console.log(JSON.stringify(dirList.children.map((c) => c.textContent)));
 """)
@@ -142,9 +142,9 @@ console.log(JSON.stringify(dirList.children.map((c) => c.textContent)));
 @needs_node
 def test_an_empty_folder_says_what_to_do_next(tmp_path):
     out = _run(tmp_path, r"""
-folders["D:/a"] = listing("D:/a");
-folders["/"] = listing("/", [], [], null);
-folders["D:/b"] = listing("D:/b", [], ["x"]);
+folders["D:/a"] = folderWith("D:/a");
+folders["/"] = folderWith("/", [], [], null);
+folders["D:/b"] = folderWith("D:/b", [], ["x"]);
 const seen = [];
 for (const path of ["D:/a", "/", "D:/b"]) { await open(path); seen.push(list.textContent); }
 console.log(JSON.stringify(seen));
@@ -179,7 +179,7 @@ TARGET_WORDS = [
                          ids=[row[0] for row in TARGET_WORDS])
 def test_each_target_uses_its_own_words(tmp_path, kind, title, verb, busy_word, tip1, tip18, done, some, everything):
     out = _run(tmp_path, r"""
-folders["D:/a"] = listing("D:/a", numbered(18));
+folders["D:/a"] = folderWith("D:/a", numbered(18));
 await open("D:/a");
 pick(%s);
 const out = { verb: loadButton.textContent };
@@ -217,7 +217,7 @@ console.log(JSON.stringify(out));
 @needs_node
 def test_the_busy_button_keeps_its_word_when_the_target_changes_meanwhile(tmp_path):
     out = _run(tmp_path, r"""
-folders["D:/a"] = listing("D:/a", numbered(2));
+folders["D:/a"] = folderWith("D:/a", numbered(2));
 await open("D:/a");
 pick("batch"); choose(2);
 const sending = loadSelected(); pick("reference");
@@ -231,7 +231,7 @@ console.log(JSON.stringify(out));
 @needs_node
 def test_one_slot_and_one_left_out_image_are_singular(tmp_path):
     out = _run(tmp_path, r"""
-folders["D:/a"] = listing("D:/a", numbered(17));
+folders["D:/a"] = folderWith("D:/a", numbered(17));
 await open("D:/a");
 pick("reference"); choose(1); await loadSelected();
 pick("RulZPersonSelect"); choose(2); await loadSelected();
@@ -244,8 +244,8 @@ console.log(JSON.stringify(toasts.map((t) => t[1])));
 @needs_node
 def test_the_greyed_out_button_says_why_on_the_screen(tmp_path):
     out = _run(tmp_path, r"""
-folders["D:/a"] = listing("D:/a", numbered(2));
-folders[""] = listing("", [], ["C:\\"], null);
+folders["D:/a"] = folderWith("D:/a", numbered(2));
+folders[""] = folderWith("", [], ["C:\\"], null);
 const seen = {};
 const note = (name) => { seen[name] = [reason.textContent, loadButton.disabled, loadButton.title !== ""]; };
 await open("D:/a"); note("none"); pick("RulZPersonSelect"); note("single"); pick("LoadImageBatchHEIC");
@@ -268,8 +268,8 @@ console.log(JSON.stringify({ seen, rail, link: [loadButton.getAttribute("aria-de
 @needs_node
 def test_a_typed_path_turns_use_this_folder_on_in_the_drive_list(tmp_path):
     out = _run(tmp_path, r"""
-folders[""] = listing("", [], ["C:\\"], null);
-folders["D:/a"] = listing("D:/a", numbered(1));
+folders[""] = folderWith("", [], ["C:\\"], null);
+folders["D:/a"] = folderWith("D:/a", numbered(1));
 pick("LoadImageBatchSimple");
 await open("");
 const seen = [loadButton.disabled];
@@ -288,8 +288,8 @@ console.log(JSON.stringify({ seen, tip, done: toasts.map((t) => t[0]), dir }));
 @needs_node
 def test_the_path_box_shows_the_end_of_a_long_path(tmp_path):
     out = _run(tmp_path, r"""
-folders["D:/a/b"] = listing("D:/a/b");
-folders[""] = listing("", [], ["C:\\"], null);
+folders["D:/a/b"] = folderWith("D:/a/b");
+folders[""] = folderWith("", [], ["C:\\"], null);
 const seen = [];
 // A browser puts the box back to its start by itself, after the pane's own code and before the next frame.
 const note = () => {
@@ -314,7 +314,7 @@ console.log(JSON.stringify(seen));
 ])
 def test_a_remembered_folder_that_is_gone_is_named_and_kept(tmp_path, folders, shown, said):
     setup = "".join(
-        f"folders[{json.dumps(path)}] = listing({json.dumps(shown)}, [], [], null, {json.dumps(more if path == '' else {})});\n"
+        f"folders[{json.dumps(path)}] = folderWith({json.dumps(shown)}, [], [], null, {json.dumps(more if path == '' else {})});\n"
         for path, more in folders.items())
     out = _run(tmp_path, setup + r"""
 saved[STORE_DIR] = "E:/gone";
@@ -329,8 +329,8 @@ def test_a_folder_opened_meanwhile_is_left_alone(tmp_path):
     out = _run(tmp_path, r"""
 let answer;
 folders["E:/slow"] = () => new Promise((done) => (answer = done));
-folders["D:/a"] = listing("D:/a");
-folders["~"] = listing("home");
+folders["D:/a"] = folderWith("D:/a");
+folders["~"] = folderWith("home");
 saved[STORE_DIR] = "E:/slow";
 const starting = firstOpen();
 await wait();
@@ -345,7 +345,7 @@ console.log(JSON.stringify([dir, saved[STORE_DIR], asked, info.classList.contain
 @needs_node
 def test_the_thumbnails_scroll_and_not_the_whole_pane(tmp_path):
     out = _run(tmp_path, r"""
-folders["~"] = listing("home");
+folders["~"] = folderWith("home");
 const el = new El("div");
 el.style = {};
 tab.render(el);

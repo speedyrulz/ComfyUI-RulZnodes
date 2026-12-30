@@ -773,6 +773,7 @@ def test_image_browser_says_how_many_names_it_leaves_out():
     script = """
 const out = [];
 const setInfo = (text) => out.push(text);
+const dir = "/a", subfolders = false;
 let images = [1, 2], shown = [1, 2], unreadable = 0;
 showCount();
 unreadable = 1; showCount();

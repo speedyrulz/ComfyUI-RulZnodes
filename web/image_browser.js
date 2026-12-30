@@ -6,7 +6,9 @@ import { setReferenceImages, NODE_NAME as REFERENCE_NODE } from "./heic_referenc
 // "RulZ Image Browser": a sidebar tab that browses a folder on the machine running
 // ComfyUI, shows its images as thumbnails, and sends the selected ones to a RulZ
 // loader node (the batch loader by default), the same as dropping the files on it.
-// For RulZ Simple Load Image Batch it sends the folder instead.
+// For RulZ Simple Load Image Batch it sends the folder instead. The search box and the
+// date and file-size menus narrow the thumbnails down; with Subfolders on, the backend
+// searches the folder and everything below it.
 // The backend is image_browser.py.
 const TAB_ID = "rulzImageBrowser";
 const STORE_DIR = "RulZnodes.imageBrowser.dir";
@@ -108,6 +110,100 @@ const TARGETS = [
 const SIZES = { S: 3, M: 2, L: 1 }; // thumbnails per row
 const SIZE_LABELS = { S: "Small", M: "Medium", L: "Large" };
 
+// Natural order, folder by folder: "img2" before "img10", and a folder's own images
+// before those of its subfolders.
+const collator = new Intl.Collator(undefined, { numeric: true });
+function comparePaths(a, b) {
+  const pa = a.split("/");
+  const pb = b.split("/");
+  const da = pa.length - 1;
+  const db = pb.length - 1;
+  for (let i = 0; i < Math.min(da, db); i++) {
+    const c = collator.compare(pa[i], pb[i]);
+    if (c) return c;
+  }
+  return da - db || collator.compare(pa[da], pb[db]);
+}
+const byName = (a, b) => comparePaths(a.rel ?? a.name, b.rel ?? b.name);
+// Thumbnail order, which is also the order the selected images are sent in.
+const SORTS = {
+  name: { label: "By name", compare: byName },
+  newest: { label: "Newest first", compare: (a, b) => b.mtime - a.mtime || byName(a, b) },
+  oldest: { label: "Oldest first", compare: (a, b) => a.mtime - b.mtime || byName(a, b) },
+  largest: { label: "Largest first", compare: (a, b) => b.size - a.size || byName(a, b) },
+  smallest: { label: "Smallest first", compare: (a, b) => a.size - b.size || byName(a, b) },
+};
+const DATES = {
+  any: "Any date",
+  today: "Today",
+  week: "Last 7 days",
+  month: "Last 30 days",
+  year: "This year",
+  older: "Older than a year",
+};
+const MB = 1024 * 1024;
+// File sizes: at least `min` and less than `max` bytes.
+const FILE_SIZES = {
+  any: { label: "Any file size" },
+  small: { label: "Under 1 MB", max: MB },
+  medium: { label: "1 to 5 MB", min: MB, max: 5 * MB },
+  large: { label: "5 to 20 MB", min: 5 * MB, max: 20 * MB },
+  huge: { label: "Over 20 MB", min: 20 * MB },
+};
+// Tells the backend which searches are this pane's, so a new one stops the last.
+const CLIENT = Math.random().toString(36).slice(2, 12);
+
+// The words of a search, lower case. An image matches when its name (with Subfolders
+// on, its path below the folder) contains every word, as in image_browser.search_terms.
+function searchWords(text) {
+  return text.toLowerCase().split(/\s+/).filter(Boolean);
+}
+
+// The date menu as limits on the file's time, in whole seconds since 1970: `since` or
+// later and before `before`. "Today" and "This year" start at local midnight.
+function dateLimits(key, now = Date.now()) {
+  const day = 86400;
+  const secs = Math.floor(now / 1000);
+  const d = new Date(now);
+  switch (key) {
+    case "today":
+      return { since: Math.floor(new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime() / 1000) };
+    case "week":
+      return { since: secs - 7 * day };
+    case "month":
+      return { since: secs - 30 * day };
+    case "year":
+      return { since: Math.floor(new Date(d.getFullYear(), 0, 1).getTime() / 1000) };
+    case "older":
+      return { before: secs - 365 * day };
+    default:
+      return {};
+  }
+}
+
+// The date and file-size menus as the backend's search limits (only those set).
+function searchLimits(dateKey, sizeKey, now = Date.now()) {
+  const { min, max } = FILE_SIZES[sizeKey] ?? {};
+  const limits = { ...dateLimits(dateKey, now), min_size: min, max_size: max };
+  for (const key of Object.keys(limits)) if (limits[key] === undefined) delete limits[key];
+  return limits;
+}
+
+function matches(image, words, limits) {
+  const text = (image.rel ?? image.name).toLowerCase();
+  return (
+    words.every((w) => text.includes(w)) &&
+    (limits.since === undefined || image.mtime >= limits.since) &&
+    (limits.before === undefined || image.mtime < limits.before) &&
+    (limits.min_size === undefined || image.size >= limits.min_size) &&
+    (limits.max_size === undefined || image.size < limits.max_size)
+  );
+}
+
+function formatSize(bytes) {
+  return bytes < MB ? `${Math.max(1, Math.round(bytes / 1024))} KB` : `${(bytes / MB).toFixed(1)} MB`;
+}
+
 const CSS = `
 /* Surfaces and text follow ComfyUI's theme. The RulZ red is for the main button, the selection and the focus ring. */
 .rulz-ib { --rulz-accent: #ed000d; --rulz-accent-fg: #fff; display: flex; flex-direction: column; height: 100%; min-height: 0; box-sizing: border-box;
@@ -117,7 +213,7 @@ const CSS = `
   border-bottom: 1px solid var(--border-color, #444); }
 .rulz-ib-title { font-weight: 600; }
 .rulz-ib-row { display: flex; gap: 4px; align-items: center; }
-.rulz-ib input[type=text], .rulz-ib select { flex: 1; min-width: 0; padding: 4px 6px; border-radius: 4px;
+.rulz-ib input[type=text], .rulz-ib input[type=search], .rulz-ib select { flex: 1; min-width: 0; padding: 4px 6px; border-radius: 4px;
   border: 1px solid var(--border-color, #444); background: var(--comfy-input-bg, #222);
   color: var(--input-text, #ddd); font-size: 12px; }
 .rulz-ib select { flex: 0 1 auto; }
@@ -144,9 +240,10 @@ const CSS = `
 .rulz-ib-item:focus-visible { outline: none; }
 .rulz-ib-item:focus-visible::after { content: ""; position: absolute; inset: 0; pointer-events: none;
   border-radius: 4px; box-shadow: inset 0 0 0 2px #fff, inset 0 0 0 4px #000; }
-.rulz-ib button:focus-visible, .rulz-ib select:focus-visible, .rulz-ib input[type=text]:focus-visible {
+.rulz-ib button:focus-visible, .rulz-ib select:focus-visible, .rulz-ib input[type=text]:focus-visible,
+.rulz-ib input[type=search]:focus-visible {
   outline: 2px solid var(--rulz-accent); outline-offset: 2px; }
-.rulz-ib input[type=text]:focus { border-color: var(--rulz-accent); }
+.rulz-ib input[type=text]:focus, .rulz-ib input[type=search]:focus { border-color: var(--rulz-accent); }
 .rulz-ib input::placeholder { color: var(--input-text, #ddd); opacity: 0.75; }
 /* In a very short window the whole panel scrolls, rather than leave a sliver of a list. */
 .rulz-ib-body { flex: 1; min-height: 240px; display: flex; align-items: stretch; }
@@ -156,6 +253,12 @@ const CSS = `
   grid-template-columns: repeat(var(--rulz-ib-cols, 1), minmax(0, 1fr)); grid-auto-rows: max-content;
   align-content: start; align-items: start; gap: 8px; }
 .rulz-ib-empty { grid-column: 1 / -1; color: var(--descrip-text, #999); font-size: 12px; padding: 4px; }
+.rulz-ib-empty button { margin-top: 6px; display: block; }
+.rulz-ib-toggle { display: flex; align-items: center; gap: 4px; flex: none; font-size: 12px; white-space: nowrap;
+  cursor: pointer; color: var(--input-text, #ddd); }
+.rulz-ib-toggle input { margin: 0; cursor: pointer; accent-color: var(--rulz-accent); }
+.rulz-ib-toggle input:focus-visible { outline: 2px solid var(--rulz-accent); outline-offset: 2px; }
+.rulz-ib-list.searching .rulz-ib-item { opacity: 0.5; }
 /* Beside the thumbnails, which scroll on their own. Sticky for a very short window, where the whole sidebar
    panel scrolls. */
 .rulz-ib-rail { flex: none; width: 72px; align-self: flex-start; position: sticky; top: 0; z-index: 1;
@@ -172,6 +275,8 @@ const CSS = `
   color: var(--descrip-text, #999); }
 .rulz-ib-name { padding: 3px 6px; font-size: 11px; white-space: nowrap; overflow: hidden;
   text-overflow: ellipsis; }
+.rulz-ib-folder { margin-top: -3px; padding: 0 6px 3px; font-size: 10px; color: var(--descrip-text, #999);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .rulz-ib-check { position: absolute; top: 6px; right: 6px; width: 22px; height: 22px; border-radius: 50%;
   display: none; align-items: center; justify-content: center; font-size: 13px; font-weight: 700;
   background: var(--rulz-accent); color: var(--rulz-accent-fg); }
@@ -237,13 +342,22 @@ function toast(severity, detail) {
 // ---- state -----------------------------------------------------------------
 let dir = null; // folder being shown ("" = list of drives)
 let parent = null; // its parent, null when there is none
-let images = []; // [{name, path, mtime, size}] in display order
-let shown = []; // the images that match the filter, as rendered
+let listing = []; // the folder's own images, as listed
+let images = []; // [{name, path, mtime, size, rel?}] in display order: `listing`, or the subfolder search's results
+let shown = []; // the images that match the search, as rendered
+let shownPaths = new Set(); // their paths
 let unreadable = 0; // images and folders left out because their names are not valid UTF-8
-let filter = "";
-const selected = new Set(); // paths
+let searchText = "";
+let dateFilter = "any";
+let sizeFilter = "any";
+let subfolders = false; // search the subfolders too (on the backend); not remembered, a big tree is slow
+let searching = false; // a subfolder search is running
+let searchInfo = null; // the last subfolder search's {stopped, folders, skipped, max_results, seconds}
+let searchId = 0;
+let searchTimer = null;
+const selected = new Map(); // path -> image; kept across searches, so it may hold images not shown
 let anchor = -1; // last clicked index, for shift-click ranges
-let sort = stored(STORE_SORT) === "newest" ? "newest" : "name";
+let sort = Object.hasOwn(SORTS, stored(STORE_SORT) ?? "") ? stored(STORE_SORT) : "name";
 let target = TARGETS.find((t) => t.type === stored(STORE_TARGET)) ?? TARGETS[0];
 let size = SIZES[stored(STORE_SIZE)] ? stored(STORE_SIZE) : "L";
 let requestId = 0;
@@ -260,13 +374,39 @@ const dirList = h("div", { className: "rulz-ib-dirs" });
 const info = h("div", { className: "rulz-ib-info", role: "status" }); // read out by screen readers when it changes
 const sortSelect = h(
   "select",
-  { title: "Thumbnail order. Selected images are loaded in this order." },
-  h("option", { value: "name" }, "By name"),
-  h("option", { value: "newest" }, "Newest first")
+  { title: "Thumbnail order. Selected images are sent in this order." },
+  ...Object.entries(SORTS).map(([k, { label }]) => h("option", { value: k }, label))
 );
 sortSelect.setAttribute("aria-label", "Thumbnail order");
-const filterInput = h("input", { type: "text", placeholder: "Filter by name", spellcheck: false });
-filterInput.setAttribute("aria-label", "Filter by name");
+const searchInput = h("input", {
+  type: "search",
+  placeholder: "Search names",
+  spellcheck: false,
+  title: "Shows the images whose name contains every word you type. With Subfolders on, folder names count too. Esc clears it.",
+});
+searchInput.setAttribute("aria-label", "Search image names");
+const subfoldersBox = h("input", { type: "checkbox" });
+const subfoldersLabel = h(
+  "label",
+  {
+    className: "rulz-ib-toggle",
+    title: "Search this folder and every folder below it. A search stops at 2000 images or after 10 seconds.",
+  },
+  subfoldersBox,
+  "Subfolders"
+);
+const dateSelect = h(
+  "select",
+  { title: "Only the images changed in this time (the file's date)", style: "flex: 1" },
+  ...Object.entries(DATES).map(([k, label]) => h("option", { value: k }, label))
+);
+dateSelect.setAttribute("aria-label", "Date");
+const bytesSelect = h(
+  "select",
+  { title: "Only the images of this file size", style: "flex: 1" },
+  ...Object.entries(FILE_SIZES).map(([k, { label }]) => h("option", { value: k }, label))
+);
+bytesSelect.setAttribute("aria-label", "File size");
 const sizeSelect = h(
   "select",
   { title: "Thumbnail size" },
@@ -280,7 +420,7 @@ const targetSelect = h(
   ...TARGETS.map((t) => h("option", { value: t.type }, `To: ${t.label}`))
 );
 targetSelect.setAttribute("aria-label", "The node that gets the selected images, or this folder");
-const allButton = h("button", { title: "Select every image the filter shows" }, "All");
+const allButton = h("button", { title: "Select every image the search shows" }, "All");
 const noneButton = h("button", { title: "Clear the selection" }, "None");
 const list = h("div", { className: "rulz-ib-list", role: "listbox", ariaMultiSelectable: "true" });
 list.setAttribute("aria-label", "Images in this folder");
@@ -297,9 +437,10 @@ const root = h(
     h("div", { className: "rulz-ib-title" }, "RulZ Image Browser"),
     h("div", { className: "rulz-ib-row" }, pathInput, upButton, refreshButton),
     dirList,
+    h("div", { className: "rulz-ib-row" }, searchInput, subfoldersLabel),
+    h("div", { className: "rulz-ib-row" }, dateSelect, bytesSelect, sizeSelect),
     info,
     h("div", { className: "rulz-ib-row" }, sortSelect, allButton, noneButton),
-    h("div", { className: "rulz-ib-row" }, filterInput, sizeSelect),
     h("div", { className: "rulz-ib-row" }, targetSelect)
   ),
   h("div", { className: "rulz-ib-body" }, list, h("div", { className: "rulz-ib-rail" }, count, reason, loadButton))
@@ -319,15 +460,19 @@ applySize();
 
 function updateCount() {
   const n = selected.size;
-  const label = `${n} image${n === 1 ? "" : "s"} selected`;
+  let label = `${n} image${n === 1 ? "" : "s"} selected`;
+  let hidden = 0;
+  for (const path of selected.keys()) if (!shownPaths.has(path)) hidden++;
   if (count.dataset.n !== String(n)) {
     count.dataset.n = n; // only when it changed, or screen readers would say it again and again
     count.replaceChildren(h("b", {}, String(n)), "selected");
   }
+  if (hidden) label += ` (${hidden} not shown by the search; they are sent too)`;
   count.title = label;
   loadButton.textContent = busy ? busy.busy : target.verb;
   let tip;
-  let why = ""; // why the button is greyed out, shown above it
+  // The line above the button: why it is greyed out, or how many of the images it sends the search hides.
+  let why = hidden && !target.folder ? `${hidden} not shown` : "";
   if (target.folder) {
     // A path typed in the box counts too: useFolder() opens it first.
     const typed = pathInput.value;
@@ -346,9 +491,9 @@ function updateCount() {
   allButton.disabled = shown.length === 0 || shown.every((i) => selected.has(i.path));
 }
 
-function setInfo(text, isError = false) {
+function setInfo(text, isError = false, title = text) {
   info.textContent = text;
-  info.title = text;
+  info.title = title;
   info.classList.toggle("rulz-ib-error", isError);
 }
 
@@ -360,27 +505,59 @@ function showPathEnd() {
 }
 
 function sortImages() {
-  if (sort === "newest") {
-    images.sort((a, b) => b.mtime - a.mtime || a.name.localeCompare(b.name, undefined, { numeric: true }));
-  } else {
-    images.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
+  images.sort(SORTS[sort].compare);
+}
+
+const searchActive = () => searchWords(searchText).length > 0 || dateFilter !== "any" || sizeFilter !== "any";
+
+// Empty the search box and set the date and file-size menus back to "any".
+function clearSearch() {
+  clearTimeout(searchTimer);
+  searchInput.value = searchText = "";
+  dateSelect.value = dateFilter = "any";
+  bytesSelect.value = sizeFilter = "any";
+  refilter();
+}
+
+// What the list says when it has no thumbnails to show.
+function emptyMessage() {
+  if (!dir) return "";
+  const elsewhere = upButton.disabled ? " Type another path." : " Press Up, or type another path.";
+  if (subfolders) {
+    if (searching) return "Searching this folder and its subfolders...";
+    if (!searchInfo) return "";
+    if (searchInfo.stopped) return "No images found before the search stopped.";
+    return searchActive() ? "No images here or in the subfolders match the search." : `No images here or in the subfolders.${elsewhere}`;
   }
+  if (images.length) return "No images in this folder match the search.";
+  return `No images in this folder.${dirList.children.length ? " Open a subfolder above, or type another path." : elsewhere}`;
 }
 
 function renderImages() {
   anchor = -1;
-  const needle = filter.trim().toLowerCase();
-  shown = needle ? images.filter((i) => i.name.toLowerCase().includes(needle)) : images;
-  if (images.length && !shown.length) {
-    list.replaceChildren(h("div", { className: "rulz-ib-empty" }, "No names match the filter."));
-    list.scrollTop = 0;
-    updateCount();
-    return;
+  if (subfolders) {
+    shown = images; // the backend applied the search
+  } else if (searchActive()) {
+    const words = searchWords(searchText);
+    const limits = searchLimits(dateFilter, sizeFilter);
+    shown = images.filter((i) => matches(i, words, limits));
+  } else {
+    shown = images;
   }
-  if (!images.length && dir) {
-    let more = upButton.disabled ? " Type another path." : " Press Up, or type another path.";
-    if (dirList.children.length) more = " Open a subfolder above, or type another path.";
-    list.replaceChildren(h("div", { className: "rulz-ib-empty" }, `No images in this folder.${more}`));
+  shownPaths = new Set(shown.map((i) => i.path));
+  list.classList.toggle("searching", searching);
+  list.setAttribute("aria-busy", searching ? "true" : "false");
+  if (!shown.length) {
+    const message = emptyMessage();
+    const clear = h("button", { title: "Empty the search box and set the date and file size back to any" }, "Clear search");
+    clear.onclick = (e) => {
+      const focused = e.detail === 0 && document.activeElement === clear;
+      clearSearch();
+      if (focused) searchInput.focus(); // the button is gone; for the keyboard only
+    };
+    list.replaceChildren(
+      ...(message ? [h("div", { className: "rulz-ib-empty" }, message, ...(searchActive() && !searching && (subfolders || images.length) ? [clear] : []))] : [])
+    );
     list.scrollTop = 0;
     updateCount();
     return;
@@ -395,15 +572,24 @@ function renderImages() {
         item.title = `${image.name}: no preview, the file could not be read`;
       };
       img.src = api.apiURL(`${ROUTE}/thumb?path=${encodeURIComponent(image.path)}&t=${image.mtime}`);
+      const rel = image.rel ?? image.name;
+      const folder = rel.slice(0, rel.length - image.name.length);
       const item = h(
         "div",
         // One Tab stop for the whole grid (see rove); the arrow keys move inside it.
-        { className: "rulz-ib-item", title: image.name, tabIndex: index === 0 ? 0 : -1, role: "option" },
+        {
+          className: "rulz-ib-item",
+          title: `${rel}\n${formatSize(image.size)}, ${new Date(image.mtime * 1000).toLocaleString()}`,
+          tabIndex: index === 0 ? 0 : -1,
+          role: "option",
+        },
         img,
         // aria-selected already says it is picked; a reader would also say "check mark".
         h("div", { className: "rulz-ib-check", ariaHidden: "true" }, "\u2713"),
-        h("div", { className: "rulz-ib-name" }, image.name)
+        h("div", { className: "rulz-ib-name" }, image.name),
+        ...(folder ? [h("div", { className: "rulz-ib-folder" }, folder)] : [])
       );
+      if (folder) item.setAttribute("aria-label", rel);
       item.dataset.index = index;
       item.classList.toggle("selected", selected.has(image.path));
       item.setAttribute("aria-selected", selected.has(image.path) ? "true" : "false");
@@ -468,8 +654,20 @@ async function responseData(resp) {
   return data;
 }
 
+// The folder row or thumbnail that had the keyboard focus is gone. Put the focus on the folder just left
+// (after Up), else on the first row or image. A running search still shows the images of the folder before,
+// which its answer will replace, so those do not get it.
+function placeFocus(from) {
+  if (!focusLost() && !(searching && list.contains(document.activeElement))) return;
+  const rows = [...dirList.children];
+  const next = rows.find((row) => row.title === from) ?? rows[0] ?? (searching ? null : list.querySelector(".rulz-ib-item"));
+  (next ?? (upButton.disabled ? pathInput : upButton)).focus();
+}
+
 // Show a folder. The selection belongs to one folder, so it is cleared on a change
-// of folder and kept (for the files that still exist) on a refresh.
+// of folder and kept on a refresh, less the folder's own images that are gone (images
+// in its subfolders, picked with Subfolders on, are not in the listing to check). With
+// Subfolders on, the thumbnails come from a search of the folder and its subfolders.
 async function open(path) {
   const id = ++requestId;
   opening = true;
@@ -494,38 +692,105 @@ async function open(path) {
   const active = document.activeElement;
   // For the keyboard only: after a click, Space must still pan ComfyUI's canvas.
   const keepFocus = (dirList.contains(active) || list.contains(active) || active === upButton) && active.matches(":focus-visible");
-  if (data.path !== dir) selected.clear();
+  if (data.path !== dir) {
+    selected.clear();
+    images = []; // or a subfolder search would leave the last folder's thumbnails up, to pick and send, until it is done
+  }
   dir = data.path;
   limited = !!data.limited;
   parent = data.parent;
-  images = data.images;
+  listing = data.images;
   unreadable = data.unreadable ?? 0;
-  const present = new Set(images.map((i) => i.path));
-  for (const p of [...selected]) if (!present.has(p)) selected.delete(p);
+  const present = new Map(listing.map((i) => [i.path, i]));
+  for (const [p, image] of [...selected]) {
+    if (present.has(p)) selected.set(p, present.get(p)); // its date or size may be new, and images are sent in that order
+    else if (!(image.rel ?? image.name).includes("/")) selected.delete(p);
+  }
 
   pathInput.value = dir;
   showPathEnd();
   upButton.disabled = parent === null || parent === undefined;
   store(STORE_DIR, dir);
-  sortImages();
   renderDirs(data.dirs);
-  renderImages();
-  // The row that had the focus is gone. Put it on the folder just left (after Up), else on the first row or image.
-  if (keepFocus && focusLost()) {
-    const rows = [...dirList.children];
-    const next = rows.find((row) => row.title === from) ?? rows[0] ?? list.querySelector(".rulz-ib-item");
-    (next ?? (upButton.disabled ? pathInput : upButton)).focus();
+  if (subfolders && dir) {
+    searchSubfolders();
+    if (keepFocus) placeFocus(from);
+    return true;
   }
-  if (dir === "") setInfo(limited ? "Pick a folder. Other folders open only on the PC that runs ComfyUI." : "Pick a drive");
-  else showCount();
+  searchId++; // a subfolder search of the folder before is no longer wanted
+  searching = false;
+  images = listing.slice();
+  sortImages();
+  renderImages();
+  if (keepFocus) placeFocus(from);
+  showCount();
   return true;
 }
 
+// Search the folder and its subfolders on the backend, with the search box and the
+// date and file-size menus. The thumbnails shown stay (dimmed) until the answer is in.
+async function searchSubfolders() {
+  clearTimeout(searchTimer);
+  searchText = searchInput.value; // also what was typed a moment ago, which the timer had not applied yet
+  const id = ++searchId;
+  if (!dir) return;
+  searching = true;
+  renderImages();
+  showCount();
+  const params = new URLSearchParams({ path: dir, q: searchText, client: CLIENT });
+  for (const [key, value] of Object.entries(searchLimits(dateFilter, sizeFilter))) params.set(key, String(value));
+  let data;
+  try {
+    data = await responseData(await ask(`${ROUTE}/search?${params}`));
+  } catch (e) {
+    if (id !== searchId) return;
+    searching = false;
+    searchInfo = null;
+    images = [];
+    renderImages();
+    setInfo(e.message || String(e), true);
+    return;
+  }
+  if (id !== searchId || data.cancelled) return; // a newer search has taken over
+  searching = false;
+  searchInfo = data;
+  images = data.images;
+  for (const i of images) if (selected.has(i.path)) selected.set(i.path, i); // as in open(): the newest date and size
+  sortImages();
+  renderImages();
+  showCount();
+}
+
 function showCount() {
+  if (dir === "") return setInfo(limited ? "Pick a folder. Other folders open only on the PC that runs ComfyUI." : "Pick a drive");
+  if (subfolders) {
+    if (searching) return setInfo("Searching...");
+    if (!searchInfo) return;
+    const { stopped, folders, skipped, unreadable: odd, max_results: max, seconds } = searchInfo;
+    const n = images.length;
+    let text = `${n} image${n === 1 ? "" : "s"} in ${folders} folder${folders === 1 ? "" : "s"}`;
+    if (stopped === "results") text = `The first ${max} images found. Narrow the search to see others.`;
+    else if (stopped === "time") text = `Stopped after ${seconds} s with ${n} found. Narrow the search or open a subfolder.`;
+    let title = text;
+    if (skipped) title += ` ${skipped} folder${skipped === 1 ? "" : "s"} could not be read.`;
+    if (odd) title += ` ${odd} not shown: the name is not valid UTF-8.`;
+    return setInfo(text, false, title);
+  }
   const total = `${images.length} image${images.length === 1 ? "" : "s"}`;
   const left = unreadable ? ` (${unreadable} not shown: the name is not valid UTF-8)` : "";
   if (!images.length) setInfo(`No images in this folder${left}`);
   else setInfo((shown.length === images.length ? total : `${shown.length} of ${total}`) + left);
+}
+
+// Apply a changed search: in the folder's own images at once, or with a new
+// subfolder search.
+function refilter() {
+  if (subfolders && dir) {
+    searchSubfolders();
+  } else {
+    renderImages();
+    showCount();
+  }
 }
 
 // ---- sending to the node ---------------------------------------------------
@@ -569,9 +834,9 @@ const plural = (n, word = "image") => `${n} ${word}${n === 1 ? "" : "s"}`;
 
 async function loadSelected() {
   const t = target;
-  // Selected images in display order, hidden by the filter or not; a node that takes
+  // Selected images in the order shown, hidden by the search or not; a node that takes
   // fewer gets the first ones, and only those are copied into the input folder.
-  let paths = images.filter((i) => selected.has(i.path)).map((i) => i.path);
+  let paths = [...selected.values()].sort(SORTS[sort].compare).map((i) => i.path);
   if (!paths.length || busy) return;
   const left = t.max ? Math.max(0, paths.length - t.max) : 0;
   if (left) paths = paths.slice(0, t.max);
@@ -621,7 +886,7 @@ async function useFolder() {
     const { node, note } = targetNode(t);
     t.send(node, dir);
     toast("success", `${t.title} now reads ${dir}${note}.`);
-    if (!images.length) {
+    if (!listing.length) {
       toast("warn", "This folder has no images of its own. To read its subfolders, turn on recursive on the node.");
     }
   } catch (e) {
@@ -636,10 +901,10 @@ function toggleItem(item, shiftKey) {
   if (shiftKey && anchor >= 0 && anchor < shown.length) {
     // Shift-click: select everything between the last clicked image and this one.
     const [from, to] = anchor < index ? [anchor, index] : [index, anchor];
-    for (let i = from; i <= to; i++) selected.add(shown[i].path);
+    for (let i = from; i <= to; i++) selected.set(shown[i].path, shown[i]);
   } else {
-    const path = shown[index].path;
-    if (!selected.delete(path)) selected.add(path);
+    const image = shown[index];
+    if (!selected.delete(image.path)) selected.set(image.path, image);
   }
   anchor = index;
   applySelection();
@@ -651,7 +916,7 @@ list.addEventListener("click", (e) => {
 // Select every image from..to (inclusive) in `shown`.
 function selectRange(from, to) {
   const [a, b] = from < to ? [from, to] : [to, from];
-  for (let i = a; i <= b; i++) selected.add(shown[i].path);
+  for (let i = a; i <= b; i++) selected.set(shown[i].path, shown[i]);
 }
 
 // Move focus to a thumbnail; with Shift, extend the selection from the anchor to it,
@@ -768,27 +1033,51 @@ sortSelect.onchange = () => {
   sortImages();
   renderImages();
 };
-// Each render rebuilds a tile per shown image, so typing in a big folder renders once
-// the typing pauses, not on every key.
-let filterTimer = null;
-filterInput.addEventListener("input", () => {
-  clearTimeout(filterTimer);
-  filterTimer = setTimeout(() => {
-    filter = filterInput.value;
-    renderImages();
-    showCount();
-  }, 150);
+// Each render rebuilds a tile per shown image, and a subfolder search reads the disk,
+// so typing searches once the typing pauses, not on every key. Enter searches at once.
+searchInput.addEventListener("input", () => {
+  clearTimeout(searchTimer);
+  if (searchInput.value === searchText) return;
+  searchTimer = setTimeout(() => {
+    searchText = searchInput.value;
+    refilter();
+  }, subfolders ? 350 : 150);
 });
-filterInput.addEventListener("keydown", (e) => {
-  if (e.key === "Escape" && filterInput.value) {
-    clearTimeout(filterTimer);
-    filterInput.value = "";
-    filter = "";
-    renderImages();
-    showCount();
+searchInput.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && searchInput.value) {
+    e.preventDefault(); // the box would clear itself too, and fire another search
+    clearTimeout(searchTimer);
+    searchInput.value = searchText = "";
+    refilter();
+  } else if (e.key === "Enter" && !e.ctrlKey && !e.metaKey) {
+    clearTimeout(searchTimer);
+    searchText = searchInput.value;
+    refilter();
   }
   e.stopPropagation(); // keep ComfyUI's canvas shortcuts out of the text box
 });
+subfoldersBox.onchange = () => {
+  subfolders = subfoldersBox.checked;
+  searchInfo = null;
+  if (subfolders && dir) {
+    searchSubfolders();
+    return;
+  }
+  searchId++; // drop the answer of a search still running
+  searching = false;
+  images = listing.slice();
+  sortImages();
+  renderImages();
+  showCount();
+};
+dateSelect.onchange = () => {
+  dateFilter = dateSelect.value;
+  refilter();
+};
+bytesSelect.onchange = () => {
+  sizeFilter = bytesSelect.value;
+  refilter();
+};
 sizeSelect.onchange = () => {
   size = sizeSelect.value;
   store(STORE_SIZE, size);
@@ -802,7 +1091,7 @@ targetSelect.onchange = () => {
 // These three move the focus for the keyboard only (a mouse click has a `detail` of 1 or more).
 allButton.onclick = (e) => {
   const focused = e.detail === 0 && document.activeElement === allButton;
-  for (const image of shown) selected.add(image.path);
+  for (const image of shown) selected.set(image.path, image);
   applySelection();
   if (focused && allButton.disabled) noneButton.focus(); // a disabled button cannot keep the focus
 };
@@ -810,7 +1099,7 @@ noneButton.onclick = (e) => {
   const focused = e.detail === 0 && document.activeElement === noneButton;
   selected.clear();
   applySelection();
-  if (focused) (allButton.disabled ? filterInput : allButton).focus();
+  if (focused) (allButton.disabled ? searchInput : allButton).focus();
 };
 loadButton.onclick = async (e) => {
   const focused = e.detail === 0 && document.activeElement === loadButton;

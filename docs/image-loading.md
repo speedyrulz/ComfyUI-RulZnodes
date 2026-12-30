@@ -116,19 +116,38 @@ ComfyUI frontend with sidebar tabs; on an older one the console says the browser
 - Folders and images whose names start with `.` or `$` are not listed. On Linux, names that are not valid UTF-8 (from
   an old disk or zip file, for example) cannot be opened from the browser; the line above the thumbnails says how
   many were left out.
-- The folder's images are shown as thumbnails, **By name** or **Newest first**. HEIC / HEIF files are included
-  when `pillow-heif` is installed. The **Small** / **Medium** / **Large** menu sets the thumbnail size: three, two
-  or one per row. It starts on **Large**, and the pane remembers your choice. Transparent areas are shown in grey.
-- **Filter by name** shows only the images whose names contain the text (upper and lower case alike). Escape
-  clears it. The line above says how many of the folder's images it shows.
+- The folder's images are shown as thumbnails, **By name**, **Newest first**, **Oldest first**, **Largest first**
+  or **Smallest first** (by file size). The pane remembers the order. HEIC / HEIF files are included when
+  `pillow-heif` is installed. The **Small** / **Medium** / **Large** menu sets the thumbnail size: three, two or
+  one per row. It starts on **Large**, and the pane remembers your choice. Hover over a thumbnail for its file size and
+  date. Transparent areas are shown in grey.
+- **Search names** shows only the images whose names contain every word you type, in any order and upper and
+  lower case alike: `beach 2024` finds `Beach trip 2024.jpg`. Enter searches at once; Esc clears the box. The
+  date menu (**Today**, **Last 7 days**, **Last 30 days**, **This year**, **Older than a year**, by the file's
+  date) and the file-size menu (**Under 1 MB**, **1 to 5 MB**, **5 to 20 MB**, **Over 20 MB**) narrow the
+  thumbnails down further. The line above says how many of the folder's images are shown. When nothing
+  matches, **Clear search** empties the box and sets both menus back to any.
+- **Subfolders** searches the folder and every folder below it, with the same box and menus, and shows what it
+  finds from all of them: the folder's own images first, then each level of subfolders. Each thumbnail shows
+  the folder it is in, and the words you type also match folder names (`trip beach` finds the beach photos in
+  a `Trip 2024` folder). By name sorts folder by folder. A search stops at 2000 images or after 10 seconds, so a
+  whole drive or a slow network share can't hold the pane up: the line above then says so, and a narrower
+  search or a subfolder finds the rest. Links to other folders (symlinks, and Windows junctions such as
+  `Application Data`) are not followed, so a link can't send the search round in circles. Folders it
+  can't read are left out; hover over the line above to see how many. The pane does not remember
+  **Subfolders**, so opening a big folder later never starts a slow search by itself. The search runs in
+  ComfyUI's server and reads only folder listings and each file's date and size, never the images. Other devices can
+  search only the folders they may open (see below).
 - Click a thumbnail to select or deselect it; Shift-click selects the range from the last clicked one.
-  **All** selects every image the filter shows and **None** clears the selection. Images stay selected when
-  the filter hides them, and are still sent. Opening another folder clears the selection. The counter to the
-  right of the thumbnails shows how many are selected. Only the thumbnails scroll: the path, the menus, the counter and
-  the main button stay in view. (In a very short window the whole pane scrolls.)
+  **All** selects every image the search shows and **None** clears the selection. Images stay selected when
+  the search hides them, also when you search for something else, and are still sent, so you can pick images
+  from several searches and send them together. Opening another folder clears the selection. The counter to the
+  right of the thumbnails shows how many are selected, and the line under it how many of those the search does not show.
+  Only the thumbnails scroll: the path, the menus, the counter and the main button stay in view. (In a very short window
+  the whole pane scrolls.)
 - With the keyboard: Tab goes to the thumbnails in one step, then the arrow keys move between them (up and down by a
   row), Home and End go to the first and last, and Enter or Space selects or deselects. Shift with an arrow key, Home,
-  End, Enter or Space selects the range, Ctrl+A (Cmd+A on a Mac) selects every image the filter shows and Esc clears
+  End, Enter or Space selects the range, Ctrl+A (Cmd+A on a Mac) selects every image the search shows and Esc clears
   the selection. The folder list is one Tab step too: the up and down arrows move between folders and Enter or Space
   opens one. While the focus is anywhere in the pane, these keys, Delete and Backspace do not reach ComfyUI's canvas, so
   they never select or delete nodes.
@@ -144,8 +163,8 @@ ComfyUI frontend with sidebar tabs; on an older one the console says the browser
   | Load Image (HEIC) | **Send** | The first selected image becomes its `image`. |
   | Simple Load Image Batch | **Use this folder** | Its `directory` becomes the folder you are viewing. Nothing has to be selected and no images are copied. |
 
-  "First" means first in the order shown. When the node takes fewer images than are selected, a message says
-  how many were left out.
+  "First" means first in the order shown, counting selected images the search hides where they would be. When
+  the node takes fewer images than are selected, a message says how many were left out.
 - For the nodes that take images, the button hands over the selected ones in the order shown and then clears the
   selection. An image that could not be used stays selected and a message says why. Images from outside ComfyUI's input folder are copied into it. An
   image that is already in the input folder (or a subfolder of it) is used where it is, and one with the same

@@ -1,13 +1,15 @@
 """Backend for the RulZ Image Browser sidebar tab (web/image_browser.js).
 
-Three routes: list a directory, serve a JPEG thumbnail of one image, and copy the
-picked images into ComfyUI's input folder so RulZ Load Image Batch (HEIC) can load
-them the same way it loads dropped files. Only image files are ever read or copied.
+Four routes: list a directory, search it and its subfolders for images, serve a JPEG
+thumbnail of one image, and copy the picked images into ComfyUI's input folder so
+RulZ Load Image Batch (HEIC) can load them the same way it loads dropped files. Only
+image files are ever read or copied.
 
 A browser on this PC can open any folder. ComfyUI has no login, so anyone else who can reach it (--listen, a tunnel)
 gets only ComfyUI's input, output and temp folders and those named in RULZ_IMAGE_BROWSER_FOLDERS.
 """
 import asyncio
+import functools
 import hashlib
 import io
 import ipaddress
@@ -16,7 +18,8 @@ import shutil
 import string
 import tempfile
 import threading
-from collections import OrderedDict
+import time
+from collections import OrderedDict, deque
 from urllib.parse import urlsplit
 
 from aiohttp import web
@@ -39,6 +42,18 @@ _thumb_lock = threading.Lock()
 # Picking a free name in the input folder and copying to it is one step, so two
 # imports of different files with the same name can't both pick "photo (1).jpg".
 _import_lock = threading.Lock()
+
+# A subfolder search stops at this many images or after this long, so a search of a
+# whole drive or a slow network share answers in time and the pane stays usable.
+SEARCH_MAX_RESULTS = 2000
+SEARCH_SECONDS = 10.0
+_SEARCH_LIMITS = ("since", "before", "min_size", "max_size")
+# One running search per pane: a new one (the next word typed) stops the one before.
+_SEARCH_CLIENTS = 32
+_searches = OrderedDict()  # pane id -> threading.Event that stops its running search
+_search_lock = threading.Lock()
+# Windows reparse tag of a junction (stat.IO_REPARSE_TAG_MOUNT_POINT).
+_JUNCTION_TAG = 0xA0000003
 
 # Folders that other devices may open too, separated like PATH (";" on Windows, ":" elsewhere). "*" is every folder.
 FOLDERS_ENV = "RULZ_IMAGE_BROWSER_FOLDERS"
@@ -204,6 +219,127 @@ def _to_rgb(img):
     return flat
 
 
+def search_terms(query):
+    """The words of a search, lower case. A name matches when it contains every word."""
+    return [word for word in (query or "").lower().split() if word]
+
+
+def _is_link(entry):
+    """True for a folder entry that leads to another folder: a symlink, or on Windows
+    a junction. The search does not go into them, so a link back up the tree can't
+    loop it (Windows user folders have junctions such as "Application Data" that
+    point at their own parent)."""
+    if entry.is_symlink():
+        return True
+    is_junction = getattr(entry, "is_junction", None)  # Python 3.12+
+    if is_junction is not None:
+        return is_junction()
+    return getattr(entry.stat(follow_symlinks=False), "st_reparse_tag", 0) == _JUNCTION_TAG
+
+
+def _search(path, terms=(), since=None, before=None, min_size=None, max_size=None, stop=None,
+            max_results=SEARCH_MAX_RESULTS, seconds=SEARCH_SECONDS):
+    """Images in `path` and its subfolders whose path below `path` ("2024/trip/a.jpg")
+    contains every word in `terms`, modified at `since` or later and before `before`
+    (whole seconds), and of at least `min_size` and less than `max_size` bytes. A
+    limit of None is no limit. Folders nearest the top are read first, so a search
+    that stops early (at `max_results` images or after `seconds`) has the closest
+    ones; "stopped" says why it stopped. Returns None when `stop` is set: a newer
+    search of the same pane took over."""
+    if not os.path.isdir(path):
+        raise FileNotFoundError(path)
+    deadline = time.monotonic() + seconds
+    extensions = image_extensions()  # once per search, not once per file
+    found, folders, skipped, unreadable, stopped = [], 0, 0, 0, None
+    queue = deque([(path, "")])
+    while queue and stopped is None:
+        if stop is not None and stop.is_set():
+            return None
+        if time.monotonic() >= deadline:
+            stopped = "time"
+            break
+        folder, prefix = queue.popleft()
+        try:
+            with os.scandir(folder) as listing:
+                entries = list(listing)
+        except OSError:
+            if not prefix:  # the folder searched, not one of its subfolders
+                raise
+            skipped += 1  # no permission, or gone since its parent was read
+            continue
+        folders += 1
+        subfolders = []
+        for n, entry in enumerate(entries):
+            if n % 1024 == 1023:  # a folder with many thousands of files
+                if stop is not None and stop.is_set():
+                    return None
+                if time.monotonic() >= deadline:
+                    stopped = "time"
+                    break
+            name = entry.name
+            # Dot files and folders, and Windows system folders ($RECYCLE.BIN, ...).
+            if name.startswith((".", "$")):
+                continue
+            try:
+                # Without following links: one can lead to a network folder that is slow, gone, or none of this
+                # request's business.
+                if entry.is_dir(follow_symlinks=False):
+                    if not _is_link(entry):
+                        name.encode("utf-8")
+                        subfolders.append(entry)
+                    continue
+                if not _is_image(name, extensions):
+                    continue
+                rel = prefix + name
+                if terms and not all(term in rel.lower() for term in terms):
+                    continue
+                if not entry.is_file():
+                    continue
+                name.encode("utf-8")
+                info = entry.stat()
+            except UnicodeEncodeError:
+                unreadable += 1  # as in _scan: the pane cannot send such a name back
+                continue
+            except OSError:
+                continue  # unreadable entry (broken link, no permission)
+            mtime, size = int(info.st_mtime), info.st_size
+            if ((since is not None and mtime < since) or (before is not None and mtime >= before)
+                    or (min_size is not None and size < min_size)
+                    or (max_size is not None and size >= max_size)):
+                continue
+            if len(found) == max_results:
+                stopped = "results"
+                break
+            found.append({"name": name, "path": entry.path, "rel": rel, "mtime": mtime, "size": size})
+        subfolders.sort(key=lambda e: _natural_key(e.name))
+        queue.extend((e.path, prefix + e.name + "/") for e in subfolders)
+    return {"path": path, "images": found, "stopped": stopped, "folders": folders, "skipped": skipped,
+            "unreadable": unreadable, "max_results": max_results, "seconds": seconds}
+
+
+def _start_search(client):
+    """A stop flag for a new search of the pane `client`. A search of the same pane
+    that is still running is stopped: its answer would be thrown away anyway."""
+    stop = threading.Event()
+    if client:
+        with _search_lock:
+            previous = _searches.pop(client, None)
+            if previous is not None:
+                previous.set()
+            _searches[client] = stop
+            while len(_searches) > _SEARCH_CLIENTS:
+                _searches.popitem(last=False)
+    return stop
+
+
+def _end_search(client, stop):
+    stop.set()  # also stops the walk when the request was cancelled (the pane went away)
+    if client:
+        with _search_lock:
+            if _searches.get(client) is stop:
+                del _searches[client]
+
+
 def _make_thumb(path):
     key = (path, os.path.getmtime(path))
     with _thumb_lock:
@@ -362,6 +498,18 @@ def _thumb(path):
     return _make_thumb(path)
 
 
+def _folder_error(e, path):
+    """The answer for a folder that could not be listed or searched."""
+    if isinstance(e, FileNotFoundError):
+        return _error(404, f"Folder not found: {path}. Check the path.")
+    if isinstance(e, NotADirectoryError):
+        return _error(404, f"That is a file, not a folder: {path}. Type the folder it is in.")
+    if isinstance(e, PermissionError):
+        # One from the system has a number; the other is _check_allowed's.
+        return _error(403, f"No permission to read: {path}" if e.errno else str(e))
+    return _error(500, f"Could not read {path}: {e}")
+
+
 @routes.get("/rulz/image_browser/list")
 async def list_directory(request):
     if _cross_site(request):
@@ -373,15 +521,59 @@ async def list_directory(request):
         loop = asyncio.get_running_loop()
         return web.json_response(await loop.run_in_executor(None, _list, path, request.rel_url.query.get("path", ""),
                                                           _allowed_folders(request)))
-    except FileNotFoundError:
-        return _error(404, f"Folder not found: {path}. Check the path.")
-    except NotADirectoryError:
-        return _error(404, f"That is a file, not a folder: {path}. Type the folder it is in.")
-    except PermissionError as e:
-        # One from the system has a number; the other is _check_allowed's.
-        return _error(403, f"No permission to read: {path}" if e.errno else str(e))
     except OSError as e:
-        return _error(500, f"Could not read {path}: {e}")
+        return _folder_error(e, path)
+
+
+def _whole_number(query, name):
+    """A whole number >= 0 from the query string, None when it is not there; anything
+    else raises ValueError."""
+    raw = query.get(name, "")
+    if raw == "":
+        return None
+    value = int(raw)
+    if value < 0:
+        raise ValueError(name)
+    return value
+
+
+def _search_typed(typed, path, terms, folders=None, **limits):
+    """_search, for a folder whose own name may end in a space or a quote, and that this request may open (see _list).
+    What it finds is below that folder, because it does not follow links."""
+    _check_allowed(path, folders)
+    path = _load_image_batch._typed_folder(typed) or path
+    _check_allowed(path, folders)
+    return _search(path, terms, **limits)
+
+
+@routes.get("/rulz/image_browser/search")
+async def search_images(request):
+    if _cross_site(request):
+        return _error(403, "Cross-site requests are not allowed")
+    path = _query_path(request)
+    if path is None:
+        return _error(400, "Invalid folder path")
+    if not path:
+        return _error(400, "Open a folder to search it")
+    query = request.rel_url.query
+    try:
+        limits = {name: _whole_number(query, name) for name in _SEARCH_LIMITS}
+    except ValueError:
+        return _error(400, "Invalid search filter")
+    terms = search_terms(query.get("q", "")[:200])
+    client = query.get("client", "")[:64]
+    stop = _start_search(client)
+    try:
+        loop = asyncio.get_running_loop()
+        result = await loop.run_in_executor(None, functools.partial(
+            _search_typed, query.get("path", ""), path, terms, folders=_allowed_folders(request), stop=stop, **limits))
+    except OSError as e:
+        return _folder_error(e, path)
+    finally:
+        _end_search(client, stop)
+    if result is None:
+        return web.json_response({"cancelled": True})
+    return web.json_response(result)
 
 
 @routes.get("/rulz/image_browser/thumb")
