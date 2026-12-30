@@ -214,3 +214,52 @@ def test_the_search_never_looks_behind_a_link_to_a_folder(places, monkeypatch): 
 
     monkeypatch.setattr(mod.os, "scandir", lambda path: Listing([Link()]))
     assert mod._search(places["input"])["images"] == []
+
+
+@needs_node
+@pytest.mark.parametrize("readable", [True, False])
+def test_images_the_search_hides_are_sent_by_their_newest_date(tmp_path, readable):
+    out = _run(tmp_path, SEARCH + r"""
+const dated = (times) => Object.entries(times).map(([rel, mtime]) => ({ name: rel.split("/").pop(), rel, path: `D:/a/${rel}`, mtime, size: 1 }));
+let sent;
+imported = (paths) => { sent = paths; return { files: paths.map((p) => p.split("/").pop()), errors: [] }; };
+folders["D:/a"] = folderWith("D:/a");
+await open("D:/a");
+sortSelect.value = "newest"; sortSelect.onchange();
+answer = { ...found([]), images: dated({ "x/1.png": 10, "x/2.png": 20 }) };
+await everywhere(true);
+choose(2);
+answer = { ...found([]), images: dated({ "x/2.png": 20 }) };
+searchInput.value = "2"; searchInput.fire("keydown", { key: "Enter" }); await wait();
+if (READABLE) folders["D:/a/x/"] = { ...folderWith("D:/a/x"), images: dated({ "x/1.png": 30, "x/2.png": 20 }) };
+pick("batch"); await loadSelected();
+console.log(JSON.stringify({ sent, left: selected.size }));
+""".replace("READABLE", str(readable).lower()))
+    order = ["1", "2"] if readable else ["2", "1"]  # unreadable: the dates known before
+    assert out == {"sent": [f"D:/a/x/{n}.png" for n in order], "left": 0}
+
+
+@needs_node
+def test_a_folder_that_does_not_answer_and_a_later_pick_while_images_are_sent(tmp_path):
+    out = _run(tmp_path, SEARCH + r"""
+const image = (rel) => ({ name: rel.split("/").pop(), rel, path: `D:/a/${rel}`, mtime: 1, size: 1 });
+let sent;
+imported = (paths) => { sent = paths; return { files: paths, errors: [] }; };
+folders["D:/a"] = folderWith("D:/a");
+await open("D:/a");
+sortSelect.value = "newest"; sortSelect.onchange();
+answer = { ...found([]), images: [image("x/1.png")] };
+await everywhere(true);
+choose(1);
+answer = { ...found([]), images: [image("y/2.png")] };
+searchInput.value = "2"; searchInput.fire("keydown", { key: "Enter" }); await wait();
+folders["D:/a/x/"] = () => new Promise(() => {}); // asleep
+const began = Date.now();
+pick("batch");
+const sending = loadSelected();
+list.children[0].fire("click");
+await sending;
+console.log(JSON.stringify({ sent, left: [...selected.keys()], quick: Date.now() - began < 10000, free: !loadButton.disabled }));
+process.exit(0);
+""")
+    assert out == {"sent": ["D:/a/x/1.png"], "left": ["D:/a/y/2.png"], "quick": True, "free": True}

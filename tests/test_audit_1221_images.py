@@ -231,6 +231,20 @@ def test_a_greyscale_edit_on_rgba_keeps_the_alpha():
     assert torch.equal(out[0, 3:15, 4:20, 3], original[0, 3:15, 4:20, 3])
 
 
+@pytest.mark.parametrize("edit_channels", [3, 4])
+@pytest.mark.parametrize("inplace", [False, True])
+def test_a_colour_edit_on_a_one_channel_image_keeps_its_colours(edit_channels, inplace):
+    original = torch.rand(1, 24, 28, 1)
+    before = original.clone()
+    edited = torch.rand(1, 12, 16, edit_channels)
+    out, _ = stitch._stitch_one(original, edited, BOX, blend="box", feather_px=0, resize_method="nearest-exact",
+                                inplace=inplace)
+    expected = before.repeat(1, 1, 1, 3)
+    expected[:, 3:15, 4:20] = edited[..., :3]
+    assert out.shape == expected.shape and torch.allclose(out, expected)  # was one channel, only the edit's red
+    assert torch.equal(original, before)
+
+
 @pytest.mark.parametrize("px", [1, 4, 16, 40])
 def test_strip_blur_matches_one_convolution(px, monkeypatch):
     torch.manual_seed(px)
