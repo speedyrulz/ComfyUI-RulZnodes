@@ -13,6 +13,7 @@ file next to each image for training datasets.
 """
 
 import contextlib
+import errno
 import json
 import os
 import re
@@ -53,6 +54,24 @@ def _metadata_disabled():
 _RESERVED = re.compile(r"(CON|PRN|AUX|NUL|COM[0-9\u00b9\u00b2\u00b3]|LPT[0-9\u00b9\u00b2\u00b3])(\..*)?", re.IGNORECASE)
 
 
+_NO_IMAGE = ("RulZ Save Image: no image arrived. The node connected to 'images' gave none: RulZ Mask Intelligent "
+             "Crop, for example, gives an image only when one is connected to it.")
+
+
+def _too_long(error, name, path):
+    """What to say when `error` means the file name or path is too long, else None."""
+    code = getattr(error, "errno", None)
+    # The fallback after a failed os.replace raises without a winerror: the replace error has it.
+    winerror = getattr(error, "winerror", None) or getattr(error.__context__, "winerror", None)
+    long_name = len(name) > 255
+    # Linux says ENAMETOOLONG. Windows says 206, or for a name over 255 characters 123 or errno 22.
+    if not (code == errno.ENAMETOOLONG or winerror == 206 or (long_name and (code == errno.EINVAL or winerror == 123))):
+        return None
+    if long_name or len(os.fsencode(name)) > 255:  # Linux counts bytes
+        return f"The file name is too long ({len(name)} characters): shorten filename or suffix."
+    return f"The file path is too long ({len(path)} characters): shorten filename, suffix or subfolder."
+
+
 def clean_name(name, fallback="ComfyUI"):
     """A safe file name (no folders): bad characters become _, trailing dots and spaces go, and a
     Windows device name such as CON or NUL gets a _ in front."""
@@ -79,7 +98,7 @@ def output_folder(subfolder):
 
 def join_caption(prefix, caption):
     """caption_prefix then the caption, with ", " between unless the prefix already ends in
-    a space or punctuation."""
+    a space or one of , ; : ."""
     prefix = str(prefix or "")
     caption = str(caption or "").strip()
     if not prefix.strip():
@@ -229,6 +248,10 @@ def _write_files(folder, files):
                 shutil.copyfile(part, path)
     except (OSError, ValueError) as e:
         kind = OSError if isinstance(e, OSError) else ValueError
+        long = _too_long(e, name, os.path.join(folder, name))
+        if long:
+            shown = name[:60] + ("..." if len(name) > 60 else "")
+            raise kind(f"RulZ Save Image: cannot write '{shown}'. {long}") from e
         raise kind(f"RulZ Save Image: cannot write '{name}': {e}") from e
     finally:
         for _, part, _ in parts:
@@ -322,8 +345,9 @@ class RulZSaveImage:
                 }),
                 "caption_prefix": ("STRING", {
                     "default": "",
-                    "tooltip": "Put before the caption, e.g. a trigger word. Followed by ', ' unless it ends "
-                               "in a space or punctuation. With no caption, it is the whole caption.",
+                    "tooltip": "Put before the caption, e.g. a trigger word. ', ' is added after it unless it ends "
+                               "in a space, comma, semicolon, colon or full stop. With no caption, it is the whole "
+                               "caption.",
                 }),
                 "caption_extension": (CAPTION_EXTENSIONS, {"default": ".txt", "tooltip": "File extension of the caption file saved next to each image. Only used when there is a caption or prefix."}),
             },
@@ -373,6 +397,8 @@ class RulZSaveImage:
         if self._run is not None:
             self._run.saving = True
         lists = isinstance(images, (list, tuple))
+        if lists and any(item is None for item in images):
+            raise ValueError(_NO_IMAGE)
         self.OUTPUT_IS_LIST = (lists,)
         if not lists:
             return self.save(images, **inputs)
@@ -393,6 +419,8 @@ class RulZSaveImage:
         """Save one image or batch. `number` is added to the name of a frame that was taken out of a batch."""
         if format not in EXTENSIONS:
             raise ValueError(f"RulZ Save Image: unknown format '{format}'.")
+        if images is None:
+            raise ValueError(_NO_IMAGE)
         shape = tuple(getattr(images, "shape", ()))
         if len(shape) != 4 or shape[1] < 1 or shape[2] < 1 or shape[3] < 1:
             raise ValueError(
@@ -402,7 +430,13 @@ class RulZSaveImage:
             print("[RulZ Save Image] no images to save")
             return {"ui": {"images": []}, "result": ("",)}
         folder, rel_folder = output_folder(subfolder)
-        os.makedirs(folder, exist_ok=True)
+        try:
+            os.makedirs(folder, exist_ok=True)
+        except OSError as e:
+            made = f"the folder '{rel_folder}' in ComfyUI's output folder" if rel_folder else "ComfyUI's output folder"
+            raise OSError(f"RulZ Save Image: could not make {made} "
+                          f"({e.strerror or e}). Check that no file has that name and that ComfyUI may write "
+                          "there.") from e
         ext = EXTENSIONS[format]
         text = _whole_text(join_caption(caption_prefix, caption))
         caption_ext = caption_extension if text else None

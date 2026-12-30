@@ -42,7 +42,7 @@ def test_switch_labels_leave_room_for_the_name(module, node, inputs):
 def test_an_empty_reference_slot_says_what_to_do():
     node = load("load_image_reference").LoadImageReferenceHEIC
     assert node.VALIDATE_INPUTS(count=1, image_1="") == (
-        "Image 1: no image file selected. Pick or upload one, or lower count.")
+        "Image 1: no image file selected. Pick or upload one.")
 
 
 def test_a_score_just_under_the_limit_does_not_read_as_the_limit():

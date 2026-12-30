@@ -41,6 +41,19 @@ function setDirectoryWidget(node, folder) {
   app.graph?.setDirtyCanvas(true, true);
 }
 
+const theSelected = (n) => (n === 1 ? "the selected image" : `the ${n} selected images`);
+const sendTip = (n, title) => (n === 1 ? `Send the selected image to ${title}` : `Send the first of the ${n} selected images to ${title}`);
+
+// The words of the targets that take one image.
+const SEND_WORDS = {
+  verb: "Send",
+  busy: "Sending...",
+  tip: sendTip,
+  done: (n, title) => `Sent ${plural(n)} to ${title}`,
+  someFailed: "Could not send",
+  allFailed: () => "Could not send the image",
+};
+
 // Where "Send" puts the selected images. `send` returns how many the node took. A target with
 // `folder` takes the folder being shown instead of the selection.
 const TARGETS = [
@@ -49,6 +62,11 @@ const TARGETS = [
     label: "Load Image Batch (HEIC)",
     title: "RulZ Load Image Batch (HEIC)",
     verb: "Add to batch",
+    busy: "Adding...",
+    tip: (n, title) => `Add ${theSelected(n)} to ${title}`,
+    done: (n, title) => `Added ${plural(n)} to ${title}`,
+    someFailed: "Could not add",
+    allFailed: (n) => `Could not add the ${n === 1 ? "image" : "images"}`,
     send: (node, paths) => (addImages(node, paths), paths.length),
   },
   {
@@ -56,6 +74,11 @@ const TARGETS = [
     label: "Reference (16 slots)",
     title: "RulZ Load Image (HEIC) - Reference",
     verb: "Set slots",
+    busy: "Setting slots...",
+    tip: (n, title) => `Set the slots of ${title} to ${theSelected(n)} (it takes 16 at most)`,
+    done: (n, title) => `Set ${plural(n, "slot")} of ${title}`,
+    someFailed: "Could not use",
+    allFailed: (n) => `Could not set the ${n === 1 ? "slot" : "slots"}`,
     max: 16,
     send: setReferenceImages,
   },
@@ -63,7 +86,7 @@ const TARGETS = [
     type: "RulZPersonSelect",
     label: "Person Select (SAM3)",
     title: "RulZ Person Select (SAM3)",
-    verb: "Send",
+    ...SEND_WORDS,
     max: 1,
     send: setImageWidget,
   },
@@ -71,7 +94,7 @@ const TARGETS = [
     type: "LoadImageWithFilenameHEIC",
     label: "Load Image (HEIC)",
     title: "RulZ Load Image (HEIC)",
-    verb: "Send",
+    ...SEND_WORDS,
     max: 1,
     send: setImageWidget,
   },
@@ -199,7 +222,7 @@ const CSS = `
   color: var(--input-text, #ddd); }
 .rulz-ib button:hover:not(:disabled) { filter: brightness(1.25); }
 .rulz-ib button:disabled { opacity: 0.45; cursor: default; }
-.rulz-ib-dirs { max-height: 132px; overflow-y: auto; border: 1px solid var(--border-color, #444);
+.rulz-ib-dirs { max-height: min(132px, 15vh); overflow-y: auto; border: 1px solid var(--border-color, #444);
   border-radius: 4px; }
 .rulz-ib-dirs:empty { display: none; }
 .rulz-ib-dir { padding: 3px 8px; cursor: pointer; white-space: nowrap; overflow: hidden;
@@ -221,7 +244,9 @@ const CSS = `
 .rulz-ib input[type=search]:focus-visible {
   outline: 2px solid var(--rulz-accent); outline-offset: 2px; }
 .rulz-ib input[type=text]:focus, .rulz-ib input[type=search]:focus { border-color: var(--rulz-accent); }
-.rulz-ib-body { flex: 1; min-height: 0; display: flex; align-items: stretch; }
+.rulz-ib input::placeholder { color: var(--input-text, #ddd); opacity: 0.75; }
+/* In a very short window the whole panel scrolls, rather than leave a sliver of a list. */
+.rulz-ib-body { flex: 1; min-height: 240px; display: flex; align-items: stretch; }
 /* max-content rows: when the list itself scrolls (it has a fixed height), auto rows would share out only
    that height and the tiles would overlap once their thumbnails load. */
 .rulz-ib-list { flex: 1; min-width: 0; min-height: 0; overflow-y: auto; padding: 8px; display: grid;
@@ -234,8 +259,8 @@ const CSS = `
 .rulz-ib-toggle input { margin: 0; cursor: pointer; accent-color: var(--rulz-accent); }
 .rulz-ib-toggle input:focus-visible { outline: 2px solid var(--rulz-accent); outline-offset: 2px; }
 .rulz-ib-list.searching .rulz-ib-item { opacity: 0.5; }
-/* Beside the thumbnails and sticky, so it is in reach wherever the column is
-   scrolled to, whether the list or the whole sidebar panel is what scrolls. */
+/* Beside the thumbnails, which scroll on their own. Sticky for a very short window, where the whole sidebar
+   panel scrolls. */
 .rulz-ib-rail { flex: none; width: 72px; align-self: flex-start; position: sticky; top: 0; z-index: 1;
   padding: 8px 6px 8px 0; display: flex; flex-direction: column; gap: 6px; text-align: center; }
 .rulz-ib-item { position: relative; flex: none; border: 2px solid transparent; border-radius: 6px;
@@ -257,10 +282,14 @@ const CSS = `
   background: var(--rulz-accent); color: var(--rulz-accent-fg); }
 .rulz-ib-item.selected .rulz-ib-check { display: flex; }
 .rulz-ib-list.small .rulz-ib-check { top: 3px; right: 3px; width: 18px; height: 18px; font-size: 11px; }
-.rulz-ib-count { padding: 6px 2px; border-radius: 6px; background: var(--comfy-input-bg, #222);
+.rulz-ib-count { padding: 6px 2px; border-radius: 6px 6px 0 0; background: var(--comfy-input-bg, #222);
   font-size: 11px; line-height: 1.3; color: var(--descrip-text, #999); }
 .rulz-ib-count b { display: block; font-size: 22px; line-height: 1.1; color: var(--fg-color, #ddd); }
-.rulz-ib-count span { display: block; margin-top: 3px; }
+/* The lower part of the counter's box. Three lines are always kept for it, so the button below does not move
+   when the text comes and goes. */
+.rulz-ib-why { min-height: 3.9em; margin-top: -6px; padding: 0 2px 6px; border-radius: 0 0 6px 6px;
+  background: var(--comfy-input-bg, #222); font-size: 12px; line-height: 1.3; color: var(--fg-color, #ddd);
+  overflow-wrap: anywhere; }
 .rulz-ib button.rulz-ib-load { padding: 12px 2px; font-size: 13px; font-weight: 600; white-space: normal;
   background: var(--rulz-accent); color: var(--rulz-accent-fg);
   border-color: transparent; }
@@ -332,8 +361,9 @@ let sort = Object.hasOwn(SORTS, stored(STORE_SORT) ?? "") ? stored(STORE_SORT) :
 let target = TARGETS.find((t) => t.type === stored(STORE_TARGET)) ?? TARGETS[0];
 let size = SIZES[stored(STORE_SIZE)] ? stored(STORE_SIZE) : "L";
 let requestId = 0;
-let busy = false;
+let busy = null; // the target being filled, while images are on their way to it
 let opening = false; // a folder is being loaded, so `dir` is still the previous one
+let limited = false; // the server lets this device open only some folders
 
 // ---- DOM -------------------------------------------------------------------
 const pathInput = h("input", { type: "text", placeholder: "Folder path, e.g. D:\\Photos", spellcheck: false });
@@ -396,6 +426,8 @@ const list = h("div", { className: "rulz-ib-list", role: "listbox", ariaMultiSel
 list.setAttribute("aria-label", "Images in this folder");
 const count = h("div", { className: "rulz-ib-count", role: "status" });
 const loadButton = h("button", { className: "rulz-ib-load" });
+const reason = h("div", { className: "rulz-ib-why", id: "rulz-ib-why" });
+loadButton.setAttribute("aria-describedby", reason.id);
 const root = h(
   "div",
   { className: "rulz-ib" },
@@ -411,7 +443,7 @@ const root = h(
     h("div", { className: "rulz-ib-row" }, sortSelect, allButton, noneButton),
     h("div", { className: "rulz-ib-row" }, targetSelect)
   ),
-  h("div", { className: "rulz-ib-body" }, list, h("div", { className: "rulz-ib-rail" }, count, loadButton))
+  h("div", { className: "rulz-ib-body" }, list, h("div", { className: "rulz-ib-rail" }, count, reason, loadButton))
 );
 sortSelect.value = sort;
 targetSelect.value = target.type;
@@ -431,23 +463,30 @@ function updateCount() {
   let label = `${n} image${n === 1 ? "" : "s"} selected`;
   let hidden = 0;
   for (const path of selected.keys()) if (!shownPaths.has(path)) hidden++;
-  if (count.dataset.n !== `${n}/${hidden}`) {
-    count.dataset.n = `${n}/${hidden}`; // only when it changed, or screen readers would say it again and again
-    count.replaceChildren(h("b", {}, String(n)), "selected", ...(hidden ? [h("span", {}, `${hidden} not shown`)] : []));
+  if (count.dataset.n !== String(n)) {
+    count.dataset.n = n; // only when it changed, or screen readers would say it again and again
+    count.replaceChildren(h("b", {}, String(n)), "selected");
   }
   if (hidden) label += ` (${hidden} not shown by the search; they are sent too)`;
   count.title = label;
-  loadButton.textContent = busy ? "Loading..." : target.verb;
+  loadButton.textContent = busy ? busy.busy : target.verb;
+  let tip;
+  // The line above the button: why it is greyed out, or how many of the images it sends the search hides.
+  let why = hidden && !target.folder ? `${hidden} not shown` : "";
   if (target.folder) {
-    loadButton.title = dir ? `Set the folder of ${target.title} to ${dir}` : "Open a folder first";
-    loadButton.disabled = busy || opening || !dir;
+    // A path typed in the box counts too: useFolder() opens it first.
+    const typed = pathInput.value;
+    const folder = typed.trim() && typed !== dir ? typed : dir;
+    loadButton.disabled = !!busy || opening || !folder;
+    tip = `Set the folder of ${target.title} to ${folder}`;
+    if (!folder) why = "Open a folder first.";
   } else {
-    let tip = `Send the ${label} to ${target.title}`;
-    if (target.max === 1) tip += " (it takes one: the first in this order)";
-    else if (target.max) tip += ` (they replace its slots; it takes ${target.max} at most)`;
-    loadButton.title = n ? tip : "Select images first";
-    loadButton.disabled = busy || n === 0;
+    loadButton.disabled = !!busy || n === 0;
+    tip = target.tip(n, target.title);
+    if (!n) why = target.max === 1 ? "Select an image first." : "Select images first.";
   }
+  loadButton.title = loadButton.disabled ? "" : tip;
+  reason.textContent = busy || opening ? "" : why;
   noneButton.disabled = n === 0;
   allButton.disabled = shown.length === 0 || shown.every((i) => selected.has(i.path));
 }
@@ -456,6 +495,13 @@ function setInfo(text, isError = false, title = text) {
   info.textContent = text;
   info.title = title;
   info.classList.toggle("rulz-ib-error", isError);
+}
+
+// The end of a long path says which folder this is, so the box shows that rather than the drive.
+function showPathEnd() {
+  pathInput.title = dir ?? "";
+  // A frame later: the browser puts the box back to its start after it loses the focus.
+  requestAnimationFrame(() => (pathInput.scrollLeft = pathInput.scrollWidth));
 }
 
 function sortImages() {
@@ -475,14 +521,16 @@ function clearSearch() {
 
 // What the list says when it has no thumbnails to show.
 function emptyMessage() {
+  if (!dir) return "";
+  const elsewhere = upButton.disabled ? " Type another path." : " Press Up, or type another path.";
   if (subfolders) {
     if (searching) return "Searching this folder and its subfolders...";
     if (!searchInfo) return "";
-    return searchActive() ? "No images here or in the subfolders match the search." : "No images here or in the subfolders.";
+    if (searchInfo.stopped) return "No images found before the search stopped.";
+    return searchActive() ? "No images here or in the subfolders match the search." : `No images here or in the subfolders.${elsewhere}`;
   }
   if (images.length) return "No images in this folder match the search.";
-  if (!dir) return "";
-  return `No images in this folder.${dirList.children.length ? " Open a subfolder above, or type another path." : ""}`;
+  return `No images in this folder.${dirList.children.length ? " Open a subfolder above, or type another path." : elsewhere}`;
 }
 
 function renderImages() {
@@ -558,7 +606,7 @@ function renderDirs(dirs) {
       const el = h(
         "div",
         { className: "rulz-ib-dir", title: d.path, tabIndex: index === 0 ? 0 : -1, role: "button" },
-        `${d.name}/`
+        /[\\/]$/.test(d.name) ? d.name : `${d.name}/` // a drive is already named "C:\"
       );
       el.onclick = () => open(d.path);
       el.onkeydown = (e) => {
@@ -633,7 +681,8 @@ async function open(path) {
     if (id !== requestId) return false;
     opening = false;
     updateCount();
-    setInfo(e.message || String(e), true);
+    const typed = dir !== null && pathInput.value !== dir; // else Escape would do nothing
+    setInfo((e.message || String(e)) + (typed ? " Press Escape in the path box to go back." : ""), true);
     return false;
   }
   if (id !== requestId) return false; // a newer request has taken over
@@ -645,6 +694,7 @@ async function open(path) {
   const keepFocus = (dirList.contains(active) || list.contains(active) || active === upButton) && active.matches(":focus-visible");
   if (data.path !== dir) selected.clear();
   dir = data.path;
+  limited = !!data.limited;
   parent = data.parent;
   listing = data.images;
   unreadable = data.unreadable ?? 0;
@@ -654,6 +704,7 @@ async function open(path) {
   }
 
   pathInput.value = dir;
+  showPathEnd();
   upButton.disabled = parent === null || parent === undefined;
   store(STORE_DIR, dir);
   renderDirs(data.dirs);
@@ -705,7 +756,7 @@ async function searchSubfolders() {
 }
 
 function showCount() {
-  if (dir === "") return setInfo("Pick a drive");
+  if (dir === "") return setInfo(limited ? "Pick a folder. Other folders open only on the PC that runs ComfyUI." : "Pick a drive");
   if (subfolders) {
     if (searching) return setInfo("Searching...");
     if (!searchInfo) return;
@@ -773,7 +824,7 @@ function targetNode(t) {
   return { node: nodes[0], note };
 }
 
-const plural = (n) => `${n} image${n === 1 ? "" : "s"}`;
+const plural = (n, word = "image") => `${n} ${word}${n === 1 ? "" : "s"}`;
 
 async function loadSelected() {
   const t = target;
@@ -783,7 +834,7 @@ async function loadSelected() {
   if (!paths.length || busy) return;
   const left = t.max ? Math.max(0, paths.length - t.max) : 0;
   if (left) paths = paths.slice(0, t.max);
-  busy = true;
+  busy = t;
   updateCount();
   try {
     const resp = await ask(`${ROUTE}/import`, {
@@ -796,20 +847,23 @@ async function loadSelected() {
     if (data.files.length) {
       const { node, note } = targetNode(t);
       const n = t.send(node, data.files);
-      toast("success", `Sent ${plural(n)} to ${t.title}${note}.`);
-      if (left) toast("warn", `${t.title} takes ${plural(t.max)}: the other ${left} selected were not sent.`);
+      toast("success", `${t.done(n, t.title)}${note}.`);
+      if (left) {
+        const others = `the other ${left} you selected ${left === 1 ? "was" : "were"} left out`;
+        toast("warn", `${t.title} takes ${plural(t.max)}: ${others}.`);
+      }
       const failed = new Set(data.failed ?? []); // these stay selected, to try again
       for (const p of [...selected.keys()]) if (!failed.has(p)) selected.delete(p);
     }
     if (data.errors.length) {
       console.error("[RulZ Image Browser] could not load:", data.errors);
-      toast("error", `Could not load ${plural(data.errors.length)}: ${data.errors.slice(0, 3).join("; ")}`);
+      toast("error", `${t.someFailed} ${plural(data.errors.length)}: ${data.errors.slice(0, 3).join("; ")}`);
     }
   } catch (e) {
     console.error("[RulZ Image Browser] load failed", e);
-    toast("error", `Could not send the images: ${e.message || e}`);
+    toast("error", `${t.allFailed(paths.length)}: ${e.message || e}`);
   } finally {
-    busy = false;
+    busy = null;
     applySelection();
   }
 }
@@ -956,9 +1010,15 @@ rove(dirList, ".rulz-ib-dir");
 
 pathInput.addEventListener("keydown", (e) => {
   if (e.key === "Enter") open(pathInput.value); // the server trims it, unless the name really ends in a space
-  if (e.key === "Escape" && dir !== null) pathInput.value = dir; // back to the folder being shown
+  if (e.key === "Escape" && dir !== null) {
+    pathInput.value = dir; // back to the folder being shown
+    showPathEnd();
+    updateCount();
+  }
   e.stopPropagation(); // keep ComfyUI's canvas shortcuts out of the text box
 });
+pathInput.addEventListener("input", updateCount); // "Use this folder" takes a typed path too
+pathInput.addEventListener("blur", showPathEnd);
 upButton.onclick = () => parent !== null && parent !== undefined && open(parent);
 refreshButton.onclick = () => open(pathInput.value.trim() ? pathInput.value : dir || "");
 sortSelect.onchange = () => {
@@ -1059,9 +1119,17 @@ root.addEventListener("keydown", (e) => {
 async function firstOpen() {
   // Last folder used, else the home folder, else the list of drives.
   const last = stored(STORE_DIR);
-  if (last && (await open(last))) return;
-  if (await open("~")) return;
-  await open("");
+  // Each open() takes the next number. A bigger jump means something else was opened meanwhile: leave that be.
+  let id = requestId;
+  if (last && ((await open(last)) || requestId !== id + 1)) return;
+  id = requestId;
+  const home = await open("~");
+  if (!home && (requestId !== id + 1 || !(await open("")))) return;
+  if (!last) return;
+  store(STORE_DIR, last); // so it opens next time, if its drive is back by then
+  let now = dir === "" && !limited ? "Pick a drive." : "Pick a folder.";
+  if (home) now = "Showing your home folder instead.";
+  setInfo(`Could not open your last folder, ${last}. ${now}`, true);
 }
 
 app.registerExtension({
@@ -1081,7 +1149,9 @@ app.registerExtension({
       type: "custom",
       // Called every time the tab is opened; the pane itself is built once and kept.
       render: (el) => {
+        el.style.height = "100%"; // so the thumbnails scroll, not the whole pane with the path box and menus
         el.replaceChildren(root);
+        showPathEnd(); // the box scrolls back to the start while the tab is closed
         if (dir === null) firstOpen();
       },
     });

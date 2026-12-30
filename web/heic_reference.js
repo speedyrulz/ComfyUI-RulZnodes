@@ -126,6 +126,7 @@ function buildGrid(node) {
       "color:var(--descrip-text,#999);font:11px sans-serif;display:flex;align-items:center;justify-content:center;";
     const img = document.createElement("img");
     img.draggable = false;
+    img.alt = "";
     img.style.cssText = "position:absolute;inset:0;width:100%;height:100%;object-fit:contain;user-select:none;display:none;";
     img.addEventListener("error", () => {
       // Most browsers show no TIFF. ComfyUI converts a picture when asked for a preview.
@@ -209,6 +210,7 @@ function refreshGrid(node) {
     c.cell.title = value ?? "";
     c.caption.textContent = value ? value.split("/").pop() : "";
     c.caption.style.display = value ? "" : "none";
+    c.img.alt = value ? `Image ${i}: ${c.caption.textContent}` : "";
     if (value) {
       c.empty.textContent = "Loading";
       c.empty.style.display = "";
@@ -324,7 +326,7 @@ async function fillSlots(node, start, fileList) {
     try {
       paths.push(await uploadFile(file));
     } catch (e) {
-      console.error(`[LoadImageReferenceHEIC] upload of ${file.name} failed`, e);
+      console.error(`[RulZ Load Image (HEIC) - Reference] upload of ${file.name} failed`, e);
       failed.push(`${file.name}: ${e?.message ?? e}`);
     }
   }

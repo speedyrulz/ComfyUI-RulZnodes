@@ -263,6 +263,9 @@ def test_cancel_ends_an_upload(serve, monkeypatch):
         started.set()
         release.wait(8)
 
+    if os.name == "nt":
+        # Windows does not wake an upload that waits for a server which stopped reading: it ends at the connect timeout.
+        monkeypatch.setattr(lsv, "TIMEOUT", (1.5, 600))
     server = serve(never_reads, read_body=False, rcvbuf=1 << 16)
     try:
         _cancel(lsv, server, monkeypatch, started, {"image": "A" * 8_000_000})

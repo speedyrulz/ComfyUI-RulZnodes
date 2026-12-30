@@ -344,13 +344,13 @@ def test_pane_refresh_keeps_subfolder_picks_and_drops_missing_files():
     opener = "async " + _frontend_function("open", "\n}\n") + "}"
     script = f"""
 const el = () => ({{contains: () => false}});
-const dirList = el(), list = el(), document = {{activeElement: null}}, placeFocus = () => {{}};
+const dirList = el(), list = el(), document = {{activeElement: null}}, placeFocus = () => {{}}, showPathEnd = () => {{}};
 const ask = (url) => api.fetchApi(url);
 let unreadable = 0;
 const pathInput = {{value: ""}}, upButton = {{}};
 const ROUTE = "", STORE_DIR = "";
 let dir = "D:/A", parent = null, images = [], listing = [], busy = false, opening = false, requestId = 0;
-let subfolders = false, searching = false, searchId = 0;
+let subfolders = false, searching = false, searchId = 0, limited = false;
 const searches = [];
 const searchSubfolders = () => searches.push(dir);
 const setInfo = () => {{}}, store = () => {{}}, sortImages = () => {{}}, renderDirs = () => {{}};

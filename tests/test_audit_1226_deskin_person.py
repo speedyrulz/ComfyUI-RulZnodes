@@ -441,7 +441,7 @@ const scenarios = {
     return { url: url.replace(/&v=[^&]*/, ""), message, after, next: status.textContent };
   },
   async missingFile() {
-    newNode(); detect = async () => ({ ok: false, status: 400, json: async () => ({ error: "Image not found: gone.png" }) });
+    newNode(); detect = async () => ({ ok: false, status: 400, json: async () => ({ error: "'gone.png' was not found. Pick another image or upload it again." }) });
     pick("gone.png"); await wait(200); // the server's answer comes before the browser gives up
     img.answer("error"); img.answer("error");
     return status.textContent;
@@ -512,7 +512,7 @@ const scenarios = {
     newNode(); await wait(200);
     Object.assign(widget("mode"), { value: "each detected" }).callback();
     const text = status.textContent; overlay.fire("click", { clientX: 20, clientY: 50 }); await wait(30);
-    const clicked = selection(), green = overlay.green;
+    const clicked = selection(), green = overlay.green; widget("selection").value = "[[0.8,0.5]]";
     detect = async () => ({ ok: true, status: 200, json: async () => ({ width: 10, height: 10, count: 2, n_detected: 1, labels: "map", point_labels: [1], selected: [1] }) });
     widget("threshold").callback(0.4); await wait(550); // the second mask is only there because of an old click
     const oldClick = [status.textContent, overlay.green];
@@ -569,7 +569,7 @@ def test_page_asks_for_a_converted_picture_and_keeps_the_message_when_there_is_n
 
 
 def test_page_keeps_the_message_about_a_missing_file(browser):
-    assert browser["missingFile"] == "Image not found: gone.png"
+    assert browser["missingFile"] == "'gone.png' was not found. Pick another image or upload it again."
 
 
 def test_page_asks_for_pictures_before_previews(browser):
@@ -607,7 +607,7 @@ def test_page_keeps_the_saved_height_of_the_node(browser):
 def test_page_selects_with_the_keyboard(browser):
     r = browser["keyboard"]
     assert r["early"] == ["Press an arrow key first to go to a match.", "[]"]
-    assert r["first"] == ["Match 1 of 2. Enter selects it, Shift+Enter adds it.", "[]"]
+    assert r["first"] == ["Match 1 of 2. Enter selects it.", "[]"]
     assert r["one"][0].startswith("1 selected of 2") and len(json.loads(r["one"][1])) == 1
     assert r["both"][0].startswith("2 selected of 2") and len(json.loads(r["both"][1])) == 2
     assert r["stopped"] == 0  # the other keys stay ComfyUI's
@@ -622,4 +622,4 @@ def test_page_says_that_each_detected_uses_every_match(browser):
 
 
 def test_page_says_that_a_click_found_nothing(browser):
-    assert browser["miss"] == "Nothing found at the red cross. Click the middle of the person."
+    assert browser["miss"] == "Nothing found at the red cross. Click the middle of what you want."

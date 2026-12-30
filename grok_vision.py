@@ -450,8 +450,8 @@ class RulZGrokVision:
     FUNCTION = "ask"
     CATEGORY = "RulZnodes"
     DESCRIPTION = ("Send an image (or several), a system prompt and a prompt to Grok through the xAI API and get its "
-                   "answer and, when the model shows it, a summary of its thinking. Needs an xAI API key. Every run "
-                   "is billed to your xAI account.")
+                   "answer and, when the model shows it, a summary of its thinking. Needs an xAI API key. Each "
+                   "request it sends is billed to your xAI account.")
 
     def ask(self, model, thinking, system_prompt, prompt, max_tokens, seed, image=None, image_mode=None, api_key=None,
             cache=None):

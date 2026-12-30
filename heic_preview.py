@@ -70,7 +70,7 @@ async def heic_view_middleware(request, handler):
                         return web.Response(body=data, content_type="image/jpeg")
             except Exception as e:
                 # !a: a file name in the message may hold characters the console cannot print
-                print(f"[ImageLoadFilenameHEIC] preview conversion failed: {e!a}")
+                print(f"[RulZ Load Image (HEIC)] preview conversion failed: {e!a}")
     return await handler(request)
 
 
