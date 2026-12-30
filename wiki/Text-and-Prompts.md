@@ -10,11 +10,11 @@ order, and can fill in wildcards.
 | Input | Description |
 |---|---|
 | `prompt_file` | The `.txt` file to read, one prompt per line. Lists the `.txt` files at the top level of ComfyUI's `input` folder. |
-| `seed` | Picks the line. The same seed and file always give the same prompt. Adding or removing lines changes which line a seed picks. |
-| `mode` | `random` (default): the seed picks a line at random. `sequential`: the seed is the line number, from 0, wrapping at the end (seed 13 in a 10-line file is line 4). |
+| `seed` | Picks the prompt. The same seed and file always give the same prompt. Adding or removing prompts can change which one a seed picks. |
+| `mode` | `random` (default): the seed picks a prompt at random. `sequential`: the seed is the prompt number, counted from 0 without the blank lines, starting over after the last one (with 10 prompts, seed 0 is the first, 9 the last and 13 the fourth). |
 | `wildcards` | Default off. On (**expand**): fills in `{a\|b\|c}` and `__name__` in the chosen line; see below. |
 
-**Outputs:** `prompt`, `index` (which line, from 0) and `total` (how many prompts the file has). After a run the
+**Outputs:** `prompt`, `index` (the prompt's number, from 0) and `total` (how many prompts the file has). After a run the
 node shows `prompt n of total`; blank lines are not counted.
 
 - **Browse for text file** uploads a file from your computer into ComfyUI's `input` folder and selects it.
@@ -24,8 +24,8 @@ node shows `prompt n of total`; blank lines are not counted.
   file with no prompts stops the run with an error.
 - In `random` mode, set `control after generate` to `randomize` for a new prompt each run, or `fixed` to keep the same one.
 - **To go through the file in order**, set `mode` to `sequential` and `control after generate` to `increment`:
-  each run takes the next line. Set the seed to `0` to start again from the first line. A saved workflow or
-  image keeps its seed, so it reproduces the same line.
+  each run takes the next prompt. Set the seed to `0` to start again from the first prompt. A saved workflow or
+  image keeps its seed, so it gives the same prompt again as long as the file and the settings stay the same.
 - Editing the file in `input` is picked up on the next run.
 - Workflows saved before 1.22.0 load in `random` mode with wildcards off, and every seed picks the same line as
   before.
@@ -74,19 +74,19 @@ the order prompt, then image, then variation, so a node after this one runs once
 | `clip` | A CLIP holding a language model, such as `qwen3vl_4b` from **Load CLIP** with type `krea2`. |
 | `prompt` | What to ask. Wire a list to ask several things at once. |
 | `max_length` | The most tokens to write per answer. A token is about three quarters of a word. Default `512`. |
-| `sampling` | `on` draws each token at random within the limits below. `off` always takes the likeliest token. |
-| `temperature`, `top_k`, `top_p`, `min_p` | The sampling limits, as in Generate Text. Read only with `sampling` on. |
-| `repetition_penalty`, `presence_penalty` | Make tokens an answer already used less likely. Each answer counts its own tokens. `1.0` turns the repetition penalty off and `0` the presence penalty; a repetition penalty of `0` is an error. |
+| `sampling` | `on` (default) draws each token at random within the limits below. `off` always takes the likeliest token. |
+| `temperature`, `top_k`, `top_p`, `min_p` | The sampling limits, as in Generate Text. Defaults `0.7`, `64`, `0.95` and `0.05`. Read only with `sampling` on. |
+| `repetition_penalty`, `presence_penalty` | Make tokens an answer already used less likely. Each answer counts its own tokens. Defaults `1.05` and `0`. `1.0` turns the repetition penalty off and `0` the presence penalty; a repetition penalty of `0` is an error. |
 | `seed` | The same seed, settings and batch write the same text. A list of seeds asks the prompt once per seed. |
-| `variations` | Answers per prompt, 1 to 64. Needs `sampling` on: with it off every variation would be the same text, so one is written. |
+| `variations` | Answers per prompt, 1 to 64, default `1`. Needs `sampling` on: with it off every variation would be the same text, so one is written. |
 | `batch_size` | The most answers decoded at once, 1 to 64, default `8`. More answers than this are written in several passes. |
 | `image` (optional) | A picture to ask about, for a model that reads images. |
-| `image_mode` (optional) | What an image batch means: `all images in one prompt` (as Generate Text) or `one answer per image`. |
+| `image_mode` (optional) | What an image batch means: `all images in one prompt` (default, as Generate Text) or `one answer per image`. |
 | `video`, `audio` (optional) | Video frames as an image batch, or sound, for a model that takes them. |
-| `thinking` (optional) | Lets a model that reasons think before it answers. |
+| `thinking` (optional) | Lets a model that reasons think before it answers. Default `off`. |
 | `use_default_template` (optional) | Wraps the prompt in the model's own chat template and system prompt. Default on. In Nodes 2.0, click **Show advanced inputs** on the node to see it. |
-| `mtp` (optional) | Multi-token prediction, for a checkpoint that carries those heads. In Nodes 2.0, click **Show advanced inputs** on the node to see it. |
-| `system_prompt` (optional) | Replaces the system prompt in the model's chat template. Read only with `use_default_template` on. |
+| `mtp` (optional) | Multi-token prediction, for a checkpoint that carries those heads. Default `auto`. In Nodes 2.0, click **Show advanced inputs** on the node to see it. |
+| `system_prompt` (optional) | Replaces the system prompt in the model's chat template. It is an input socket only (connect a text node); there is no box to type in. Read only with `use_default_template` on. |
 
 **Outputs:** `generated_text` and `thinking` (what a reasoning model thought before answering, empty otherwise).
 
@@ -142,7 +142,7 @@ the answers themselves.
 `RulZClaudeVision`: asks Claude about an image (or several) through the Anthropic API, using the official
 `anthropic` Python package. It sends an optional image or image batch, a system prompt and a prompt, and returns
 Claude's reply and a summary of its thinking. You pick the model and how hard it thinks. This node costs money:
-every run is billed to your Anthropic account.
+every request it sends is billed to your Anthropic account (an answer from the cache costs nothing).
 
 | Input | Description |
 |---|---|
@@ -150,8 +150,8 @@ every run is billed to your Anthropic account.
 | `thinking` | `off`, `low`, `medium`, `high`, `xhigh` or `max`. Default `medium`. Sent the way each model accepts it; see below. |
 | `system_prompt` | Standing instructions for Claude. Can stay empty. |
 | `prompt` | What to ask. Wire a list to ask several things, one answer each. |
-| `max_tokens` | The most tokens Claude may write, thinking included. Default `16000`. |
-| `seed` | Not sent to Claude, which has no seed. It only lets you force the node to run again. |
+| `max_tokens` | The most tokens Claude may write, thinking included. Default `16000`. Some older models need more for a high thinking level: the node then raises it and the status line says so. |
+| `seed` | Not sent to Claude, which has no seed. It only lets you force the node to run again. Its `control after generate` starts on `randomize`, so every run sends a new request and is billed; set it to `fixed` to keep the answer you have while nothing else changes. |
 | `image` (optional) | A picture or an image batch to ask about. Up to 100 images per request. |
 | `image_mode` (optional) | `all images in one request`, or `one answer per image`, which asks the prompt once per image. |
 | `api_key` (optional) | Your API key. See the warning below. |
@@ -159,7 +159,7 @@ every run is billed to your Anthropic account.
 
 **Outputs:** `text` and `thinking` (a summary of what Claude thought, empty when thinking is off). Both are lists
 with one entry per request, so a node after this one runs once per answer. The node status line shows the model
-that answered, the effort, the tokens used and any note.
+that answered, the effort, the tokens used and any note. The answers are also shown on the node itself after a run, so no preview node is needed.
 
 **API key.** The node looks in this order and uses the first it finds:
 
@@ -180,11 +180,13 @@ that answered, the effort, the tokens used and any note.
 | Haiku 5.5, Opus 5 | Thinking disabled | Adaptive thinking at that effort |
 | Opus 4.8 and 4.7, Sonnet 5 | Thinking disabled | Adaptive thinking at that effort |
 | Opus 4.6, Sonnet 4.6 | Thinking disabled | Adaptive; `xhigh` is lowered to `high` |
-| Haiku 4.5 and older | No thinking | A token budget instead of an effort: 2048, 8000, 16000, 32000 for `low`, `medium`, `high`, `xhigh` and `max` |
+| Haiku 4.5 and older | No thinking | A token budget instead of an effort: 2048 tokens for `low`, 8000 for `medium`, 16000 for `high` and 32000 for both `xhigh` and `max` |
 | Any newer model | As Opus 5.5 | As Opus 5.5 |
 
 The thinking summary is requested with `display: summarized`, otherwise the API returns none. Temperature and
-the other sampling settings are not sent.
+the other sampling settings are not sent. When the token budget does not fit in `max_tokens`, the node raises
+`max_tokens` to the budget plus 4096; Haiku 4.5 writes at most 64000 tokens, so a higher `max_tokens` is lowered to
+that.
 
 **How it works:**
 
@@ -210,8 +212,8 @@ the other sampling settings are not sent.
 
 `RulZGrokVision`: asks Grok about an image (or several) through the xAI API. It is **RulZ Claude Vision** for Grok,
 with the same inputs and outputs. It sends an optional image or image batch, a system prompt and a prompt, and returns
-Grok's reply and, when the model shows it, a summary of its thinking. This node costs money: every run is billed to
-your xAI account. It needs no extra Python package.
+Grok's reply and, when the model shows it, a summary of its thinking. This node costs money: every request it sends is billed to
+your xAI account (an answer from the cache costs nothing). It needs no extra Python package.
 
 | Input | Description |
 |---|---|
@@ -220,7 +222,7 @@ your xAI account. It needs no extra Python package.
 | `system_prompt` | Standing instructions for Grok. Can stay empty. |
 | `prompt` | What to ask. Wire a list to ask several things, one answer each. |
 | `max_tokens` | The most tokens Grok may write in its answer. Default `16000`. Unlike on the Claude node, thinking is not counted. It is still billed, so use `thinking` to limit it. |
-| `seed` | Not sent to Grok. It only lets you force the node to run again. |
+| `seed` | Not sent to Grok. It only lets you force the node to run again. Its `control after generate` starts on `randomize`, so every run sends a new request and is billed; set it to `fixed` to keep the answer you have while nothing else changes. |
 | `image` (optional) | A picture or an image batch to ask about. Up to 100 images per request. |
 | `image_mode` (optional) | `all images in one request`, or `one answer per image`, which asks the prompt once per image. |
 | `api_key` (optional) | Your API key. See the warning below. |
@@ -229,7 +231,7 @@ your xAI account. It needs no extra Python package.
 **Outputs:** `text` and `thinking` (a summary of what Grok thought, empty when the model shows none; xAI documents it
 for Grok 4.7). Both are lists with one entry per request, so a node after this one runs once per answer. The node
 status line shows the model that answered, the thinking level in effect, the tokens used, the cost in dollars and any
-note.
+note. The answers are also shown on the node itself after a run, so no preview node is needed.
 
 **API key.** The node looks in this order and uses the first it finds:
 
@@ -276,8 +278,8 @@ your account, the levels it gives for a model are used instead of this table:
 `RulZOpenRouterVision`: asks any model on [OpenRouter](https://openrouter.ai/models) about an image (or several).
 It is the sibling of **RulZ Claude Vision** for the hundreds of models OpenRouter offers: Claude, Gemini, GPT, Grok,
 Qwen, Gemma and more, through one key. It sends an optional image or image batch, a system prompt and a prompt, and
-returns the model's reply and, when the model shows it, a summary of its thinking. This node costs money: every run
-is billed to your OpenRouter account, except runs on free models (ids ending in `:free`).
+returns the model's reply and, when the model shows it, a summary of its thinking. This node costs money: every request it sends
+is billed to your OpenRouter account, except requests to free models (ids ending in `:free`); an answer from the cache costs nothing.
 
 | Input | Description |
 |---|---|
@@ -287,7 +289,7 @@ is billed to your OpenRouter account, except runs on free models (ids ending in 
 | `prompt` | What to ask. Wire a list to ask several things, one answer each. |
 | `max_tokens` | The most tokens the model may write, thinking included. Default `16000`. OpenRouter holds back credit for all of it, so lower it on a small balance. |
 | `temperature` | `-1` (the default) sends nothing and the model uses its own setting. Otherwise 0 to 2. |
-| `seed` | Sent to models that take a seed, lowered to 31 bits. It makes their answers repeatable, not guaranteed identical. It also lets you force the node to run again. |
+| `seed` | Sent to models that take a seed, lowered to 31 bits. It makes their answers repeatable, not guaranteed identical. It also lets you force the node to run again. Its `control after generate` starts on `randomize`, so every run sends a new request and is billed; set it to `fixed` to keep the answer you have while nothing else changes. |
 | `image` (optional) | A picture or an image batch to ask about. Up to 100 images per request. |
 | `image_mode` (optional) | `all images in one request`, or `one answer per image`, which asks the prompt once per image. |
 | `data_policy` (optional) | Which providers OpenRouter may use for your prompt and images; see below. Default `no training on data`. |
@@ -297,7 +299,7 @@ is billed to your OpenRouter account, except runs on free models (ids ending in 
 **Outputs:** `text` and `thinking` (what the model showed of its thinking, empty when it shows none). Both are lists
 with one entry per request, so a node after this one runs once per answer. The node status line shows the model that
 answered (and the one you asked for, when they differ), the provider, the thinking level in effect, the tokens used,
-the cost in dollars and any note.
+the cost in dollars and any note. The answers are also shown on the node itself after a run, so no preview node is needed.
 
 **API key.** The node looks in this order and uses the first it finds:
 
@@ -382,7 +384,7 @@ stops with an error and sends no request.
 **Outputs:** `text` and `thinking` (what the model showed of its thinking, empty when it shows none). Both are lists
 with one entry per request, so a node after this one runs once per answer. The node status line shows the model that
 answered, the thinking setting sent, the tokens in and out, the speed in tokens per second, where the model runs and
-any note.
+any note. The answers are also shown on the node itself after a run, so no preview node is needed.
 
 **Which model.** `loaded model` uses the one local model that is loaded in LLM Suite. It is an error when no model is
 loaded, and when more than one is: the message lists them, so pick one by name. A model that runs on a rented cloud
@@ -480,9 +482,7 @@ before it are in the cache, so running again with the same seed sends only the r
   tokens and cost included, is from when it was first answered).
 - Only complete answers are stored: not errors, refusals, cancelled requests, or replies cut off at `max_tokens`
   or without text.
-- When every answer of a run comes from the cache, **RulZ Claude Vision** and **RulZ OpenRouter Vision** need no API
-  key for that run. **RulZ LLM Suite Vision** still asks LLM Suite which model is loaded (the model is part of what
-  counts as identical), so LLM Suite must be running, but nothing is generated.
+- When every answer of a run comes from the cache, the node needs no API key for that run. LLM Suite Vision is the exception: it asks LLM Suite which model is loaded on every run, so LLM Suite must be running (and its API key, if you set one there, is needed) also when every answer comes from the cache.
 - Answers are kept in `ComfyUI/user/rulznodes/llm_cache`, up to 200 MB; past that the least recently used ones are
   deleted. Delete the folder to empty the cache. Each file holds one answer, its thinking and its status line in
   plain text. The prompts and images are not stored, only a hash of the request as the file name, and keys are in

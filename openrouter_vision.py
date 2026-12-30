@@ -452,7 +452,7 @@ def _transport_error(exc, model):
     """The RuntimeError for an exception the worker met. Its text is not used: it may name the request."""
     if is_read_timeout(exc):  # a ConnectTimeout is a ConnectionError: "could not reach" below
         return RuntimeError(f"OpenRouter did not answer for {model} in time (timed out after {TIMEOUT[1]} s). "
-                            f"Try again or pick another provider/model.")
+                            f"Try again, or pick another model.")
     if isinstance(exc, requests.ConnectionError):
         return RuntimeError(f"Could not reach OpenRouter for {model}. Check the network connection.")
     if isinstance(exc, requests.RequestException):
@@ -726,7 +726,7 @@ def _request(model, key, body, data_policy):
                 raise _http_error(event[1], event[2], model, data_policy, event[3])
             elif kind == "stalled":
                 raise RuntimeError(f"OpenRouter sent no answer for {STALL_LIMIT} s from {model}; "
-                                   f"try again or pick another provider/model")
+                                   f"try again, or pick another model")
             else:
                 raise _transport_error(event[1], model)
     except RuntimeError as e:
@@ -838,7 +838,7 @@ class RulZOpenRouterVision:
     CATEGORY = "RulZnodes"
     DESCRIPTION = ("Send an image (or several), a system prompt and a prompt to any model on OpenRouter and get its "
                    "answer and, when the model shows it, a summary of its thinking. Needs an OpenRouter API key. "
-                   "Every run is billed to your OpenRouter account, except free models.")
+                   "Each request it sends is billed to your OpenRouter account, except with free models.")
 
     def ask(self, model, thinking, system_prompt, prompt, max_tokens, temperature, seed, image=None,
             image_mode=None, data_policy=None, api_key=None, cache=None):

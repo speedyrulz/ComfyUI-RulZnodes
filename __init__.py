@@ -26,6 +26,7 @@ _MODULES = (
     "oftlora_loader",
     "strength_sweep",
     "ksampler_step",
+    "late_lora_start",
 )
 
 NODE_CLASS_MAPPINGS = {}

@@ -4,6 +4,7 @@ import os
 from . import image_utils
 # Re-exported: image_browser and older code import these names from here.
 from .image_utils import HEIF_AVAILABLE, HEIF_EXTENSIONS, IMAGE_EXTENSIONS, decode_image_file  # noqa: F401
+from .image_utils import CutOffHeicError, ImageReadError
 
 import comfy.model_management
 import comfy.utils
@@ -16,7 +17,7 @@ if HEIF_AVAILABLE:
 
         heic_preview.install()
     except Exception as e:
-        print(f"[ImageLoadFilenameHEIC] HEIC preview disabled: {e}")
+        print(f"[RulZ Load Image (HEIC)] HEIC preview disabled: {e}")
 
 
 def _list_images():
@@ -35,6 +36,8 @@ def _list_images():
 
 
 class LoadImageWithFilenameHEIC:
+    node_label = "RulZ Load Image (HEIC)"  # the name an error starts with
+
     @classmethod
     def INPUT_TYPES(cls):
         return {
@@ -46,7 +49,7 @@ class LoadImageWithFilenameHEIC:
     RETURN_NAMES = ("image", "mask", "filename")
     OUTPUT_TOOLTIPS = (
         "The loaded image. An animated file gives one image per frame.",
-        "1 minus the alpha channel, so transparent areas are white. All black when the image has no transparency.",
+        "The image's mask: white where the image is transparent. All black when it has no transparency.",
         "The file name without folder or extension.",
     )
     DESCRIPTION = (
@@ -57,7 +60,10 @@ class LoadImageWithFilenameHEIC:
 
     def load_image(self, image, first_frame_only=False):
         image_path = folder_paths.get_annotated_filepath(image)
-        output_image, output_mask = decode_image_file(image_path, first_frame_only)
+        try:
+            output_image, output_mask = decode_image_file(image_path, first_frame_only)
+        except (ImageReadError, CutOffHeicError) as e:
+            raise ValueError(f"{self.node_label}: {e}") from e
 
         # Name of the file without directory (and annotation) or extension.
         filename = os.path.splitext(os.path.basename(image_path))[0]
@@ -85,6 +91,7 @@ class LoadImageBatchHEIC(LoadImageWithFilenameHEIC):
     The outputs are lists (OUTPUT_IS_LIST), so images of different sizes can follow
     each other; in the default mode they hold one item."""
 
+    node_label = "RulZ Load Image Batch (HEIC)"
     OUTPUT_IS_LIST = (True, True, True)
     DESCRIPTION = (
         "Loads images from the input folder, including HEIC and HEIF files. Add several images "

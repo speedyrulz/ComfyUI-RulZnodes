@@ -34,16 +34,19 @@ def test_batch_loader_with_linked_recursive_counts_images_in_subfolders(tmp_path
     assert "No images" in batch.VALIDATE_INPUTS(directory=str(tmp_path), recursive=False)
 
 
-def test_reference_loader_with_a_linked_count_checks_only_the_slots_it_has(monkeypatch):
+def test_reference_loader_with_linked_inputs_checks_only_what_is_known(monkeypatch):
     ref = load("load_image_reference")
     import folder_paths
     monkeypatch.setattr(folder_paths, "exists_annotated_filepath", lambda name: name == "ok.png", raising=False)
     v = ref.LoadImageReferenceHEIC.VALIDATE_INPUTS
-    assert v(count=None) is True  # count linked, no slot set yet
+    assert "Image 1: no image file selected" in v(count=None)  # count is linked, but it is never less than 1
     assert v(count=None, image_1="ok.png") is True
-    assert "Image 2: 'gone.png' was not found" in v(count=None, image_1="ok.png", image_2="gone.png")
+    # image_2 may be a hidden slot with an old file name in it, so it must not stop the run; load_images() checks it
+    assert v(count=None, image_1="ok.png", image_2="gone.png") is True
     assert v(count=2, image_1="ok.png", image_2=None) is True  # a linked slot
     assert "Image 2: no image file selected" in v(count=2, image_1="ok.png")  # unset and not linked
+    with pytest.raises(ValueError, match="Image 2: no image file selected"):  # the linked slot brought no file name
+        ref.LoadImageReferenceHEIC().load_images(count=2, image_1="ok.png", image_2=None)
     changed = ref.LoadImageReferenceHEIC.IS_CHANGED
     assert isinstance(changed(count=None, image_1="ok.png"), str)  # the 15 other slots are absent (None)
     assert isinstance(changed(count=2, image_1="ok.png", image_2=None), str)  # a linked slot: nothing to hash

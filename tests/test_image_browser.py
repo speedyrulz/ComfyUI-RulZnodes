@@ -1,8 +1,10 @@
 """RulZ Image Browser backend: importing files into ComfyUI's input folder."""
+import asyncio
 import json
 import os
 import shutil
 import subprocess
+import types
 from pathlib import Path
 
 import numpy as np
@@ -167,6 +169,7 @@ const el = () => ({{dataset: {{}}, replaceChildren() {{}}, contains: () => false
 const dirList = el(), list = el(), document = {{activeElement: null}}, focusLost = () => false;
 const ask = (url) => api.fetchApi(url);
 const h = el, count = el(), loadButton = el(), noneButton = el(), allButton = el(), upButton = el();
+const reason = el(), showPathEnd = () => {{}};
 const pathInput = {{value: ""}};
 const selected = new Set(), shown = [], ROUTE = "", STORE_DIR = "";
 let dir = "D:/A", parent = null, images = [], busy = false, opening = false, requestId = 0;
@@ -203,3 +206,128 @@ def test_simple_batch_target_matches_the_backend():
     mod = load("load_image_batch")
     assert "LoadImageBatchSimple" in mod.NODE_CLASS_MAPPINGS
     assert "directory" in mod.LoadImageBatchSimple.INPUT_TYPES()["required"]
+
+
+# ---- who may open what ----
+
+class _Request:
+    def __init__(self, peer="127.0.0.1", own="127.0.0.1", host="127.0.0.1:8188", query=None, body=None, **headers):
+        self.headers = {"Host": host, **{k.replace("_", "-"): v for k, v in headers.items()}}
+        ends = {"peername": (peer, 5000), "sockname": (own, 8188)}
+        self.transport = types.SimpleNamespace(get_extra_info=ends.get)
+        self.rel_url = types.SimpleNamespace(query=query or {})
+        self.body = body
+
+    async def json(self):
+        return self.body
+
+
+@pytest.mark.parametrize("request_, here", [
+    (_Request(), True),
+    (_Request(peer="::1", host="[::1]:8188"), True),
+    (_Request(peer="::ffff:127.0.0.1", host="localhost:8188", Origin="http://localhost:8188"), True),
+    (_Request(peer="192.168.1.5", own="192.168.1.5", host="192.168.1.5:8188"), True),
+    (_Request(peer="192.168.1.9", own="192.168.1.5", host="192.168.1.5:8188"), False),
+    (_Request(peer="192.168.1.9", own="192.168.1.5"), False),  # a made-up Host
+    (_Request(host="evil.example:8188"), False),  # a website whose DNS points to this PC
+    (_Request(host="127.0.0.1.evil.example"), False),
+    (_Request(host=""), False),
+    (_Request(host="[bad"), False),
+    (_Request(Origin="https://evil.example"), False),  # ComfyUI started with --enable-cors-header
+    (_Request(Origin="null"), False),
+    (_Request(Sec_Fetch_Site="cross-site"), False),
+    (_Request(X_Forwarded_For="8.8.8.8"), False),  # a tunnel or proxy on this PC
+    (_Request(CF_Connecting_IP="8.8.8.8"), False),
+])
+def test_only_a_page_opened_on_this_pc_counts_as_this_pc(request_, here):
+    assert load("image_browser")._from_this_pc(request_) is here
+
+
+def test_a_request_without_a_connection_is_not_from_this_pc():
+    request = _Request()
+    request.transport = None
+    assert load("image_browser")._from_this_pc(request) is False
+
+
+@pytest.fixture
+def places(dirs, tmp_path, monkeypatch):
+    """A private folder, one whose name starts like the input folder's, and an image in each."""
+    monkeypatch.delenv("RULZ_IMAGE_BROWSER_FOLDERS", raising=False)
+    found = {"private": tmp_path / "private", "like": Path(dirs["input"] + "-private"), "input": Path(dirs["input"])}
+    for folder in found.values():
+        folder.mkdir(exist_ok=True)
+        _photo(str(folder / f"{folder.name}.png"))
+    return {name: str(folder) for name, folder in found.items()}
+
+
+def _elsewhere(**kwargs):
+    return _Request(peer="192.168.1.9", own="192.168.1.5", host="192.168.1.5:8188", **kwargs)
+
+
+def _status(monkeypatch, mod, handler, request):
+    """(status, JSON body) of a route."""
+    monkeypatch.setattr(mod, "web", types.SimpleNamespace(
+        json_response=lambda data, status=200: (status, data),
+        Response=lambda status=200, **_: (status, None)))
+    return asyncio.run(handler(request))
+
+
+def test_another_device_gets_only_comfyuis_folders(places, dirs, monkeypatch):
+    mod = load("image_browser")
+    outside = [places["private"], places["like"], os.path.join(places["input"], "..", "private"), "~", "/",
+               f'"{places["private"]}"', os.path.dirname(places["input"])]
+    for path in outside:
+        status, body = _status(monkeypatch, mod, mod.list_directory, _elsewhere(query={"path": path}))
+        assert status == 403 and "RULZ_IMAGE_BROWSER_FOLDERS" in body["error"], path
+    for name in ("private", "like"):
+        image = os.path.join(places[name], os.path.basename(places[name]) + ".png")
+        assert _status(monkeypatch, mod, mod.thumbnail, _elsewhere(query={"path": image}))[0] == 403
+        _, body = _status(monkeypatch, mod, mod.import_images, _elsewhere(body={"paths": [image]}))
+        assert body["files"] == [] and body["failed"] == [image]
+    assert os.listdir(places["input"]) == ["input.png"]
+
+    status, start = _status(monkeypatch, mod, mod.list_directory, _elsewhere(query={"path": ""}))
+    assert status == 200 and start["limited"] and start["images"] == []
+    assert places["input"] in [d["path"] for d in start["dirs"]] and places["private"] not in str(start)
+    status, body = _status(monkeypatch, mod, mod.list_directory, _elsewhere(query={"path": places["input"]}))
+    assert status == 200 and [i["name"] for i in body["images"]] == ["input.png"]
+    assert body["parent"] == "", "Up leads to the start, not to a folder that is refused"
+    image = os.path.join(places["input"], "input.png")
+    assert _status(monkeypatch, mod, mod.thumbnail, _elsewhere(query={"path": image}))[0] == 200
+
+
+def test_a_refused_path_is_never_looked_at(places, monkeypatch):
+    """A network path would otherwise make Windows log in to the server it names."""
+    mod = load("image_browser")
+    folders = mod._allowed_folders(_elsewhere())
+
+    def touched(path, *args):
+        raise AssertionError(f"looked at {path}")
+
+    for name in ("isdir", "isfile", "exists"):
+        monkeypatch.setattr(os.path, name, touched)
+    with pytest.raises(PermissionError):
+        mod._list(places["private"], places["private"], folders)
+    with pytest.raises(PermissionError):
+        mod._import_one(os.path.join(places["private"], "private.png"), places["input"], folders)
+
+
+@pytest.mark.parametrize("setting", ["{private}", " {private} " + os.pathsep, "/nowhere" + os.pathsep + "{private}", "*"])
+def test_the_setting_opens_more_folders_to_other_devices(places, monkeypatch, setting):
+    mod = load("image_browser")
+    monkeypatch.setenv("RULZ_IMAGE_BROWSER_FOLDERS", setting.format(**places))
+    image = os.path.join(places["private"], "private.png")
+    assert _status(monkeypatch, mod, mod.list_directory, _elsewhere(query={"path": places["private"]}))[0] == 200
+    assert _status(monkeypatch, mod, mod.thumbnail, _elsewhere(query={"path": image}))[0] == 200
+    assert _status(monkeypatch, mod, mod.import_images, _elsewhere(body={"paths": [image]}))[1]["files"] == ["private.png"]
+    expected = 200 if setting == "*" else 403
+    assert _status(monkeypatch, mod, mod.list_directory, _elsewhere(query={"path": places["like"]}))[0] == expected
+
+
+def test_this_pc_still_opens_every_folder(places, monkeypatch):
+    mod = load("image_browser")
+    image = os.path.join(places["private"], "private.png")
+    status, body = _status(monkeypatch, mod, mod.list_directory, _Request(query={"path": places["private"]}))
+    assert status == 200 and body["parent"] == os.path.dirname(places["private"])
+    assert _status(monkeypatch, mod, mod.thumbnail, _Request(query={"path": image}))[0] == 200
+    assert _status(monkeypatch, mod, mod.import_images, _Request(body={"paths": [image]}))[1]["files"] == ["private.png"]

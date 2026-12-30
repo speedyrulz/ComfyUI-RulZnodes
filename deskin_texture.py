@@ -710,7 +710,7 @@ class DeSkinTexture:
                 "period_px": ("FLOAT", {"default": 8.0, "min": 2.0, "max": 256.0, "step": 0.5,
                               "tooltip": "Pattern cell size in pixels (manual mode only)."}),
                 "band_width": ("FLOAT", {"default": 1.0, "min": 0.2, "max": 3.0, "step": 0.05,
-                               "tooltip": "How wide a band of detail sizes to remove, relative to detected. Lower keeps more real pores."}),
+                               "tooltip": "How wide a band of detail sizes to remove. 1 is the normal width (in auto, the width that was detected, but never narrower than in manual); lower keeps more real pores."}),
                 "strength": ("FLOAT", {"default": 1.0, "min": 0.0, "max": 1.0, "step": 0.05,
                              "tooltip": "How completely the band is removed."}),
                 "grain": ("FLOAT", {"default": 0.5, "min": 0.0, "max": 2.0, "step": 0.05,
@@ -722,9 +722,9 @@ class DeSkinTexture:
                 "auto_threshold": ("FLOAT", {"default": 1.3, "min": 1.0, "max": 10.0, "step": 0.05,
                                    "tooltip": "auto mode only: apply if the detected bump is at least this many times the natural level (measured inside the mask). Lower it if auto keeps passing the image through. Photos without any pattern measure about 2 to 6, so 1.3 changes nearly every image; to skip clean ones try 4 to 5 (faint patterns are then skipped too)."}),
                 "screen_door": ("FLOAT", {"default": 1.0, "min": 0.0, "max": 1.0, "step": 0.05,
-                                "tooltip": "Removes the fine pixel-aligned 2/4/8 px grid (VAE 'screen door') inside the mask. Surgical - leaves other detail alone. 0 = off."}),
+                                "tooltip": "Removes the fine 2, 4 and 8 pixel grid that a VAE can leave ('screen door') inside the mask and leaves other detail alone. 0 = off. With detect on auto it is skipped too when no pattern is found and the image is passed through."}),
                 "edge_protect": ("FLOAT", {"default": 4.0, "min": 0.0, "max": 20.0, "step": 0.5,
-                                 "tooltip": "Leave alone anything stronger than N x the typical pattern amplitude (edges, lips, eyes, hems). 0 = off. Lower protects more: lower it if real edges still soften or get a halo; raise it if strong pattern survives next to edges."}),
+                                 "tooltip": "Leaves alone anything stronger than this many times the typical pattern (edges, lips, eyes, hems). 0 turns the protection off. Above 0, a lower number protects more: lower it if real edges soften or get a halo, raise it if strong pattern survives next to edges."}),
             },
             "optional": {
                 "mask": ("MASK", {"tooltip": "Optional. White = apply fix. Overrides mask_mode. Use a face-parsing / SAM skin mask for best results."}),
@@ -782,11 +782,11 @@ class DeSkinTexture:
                     torch.cuda.empty_cache()
                 if chunk > 1:
                     chunk //= 2
-                    print(f"[DeskinTexture] out of memory, using {chunk} frame(s) at a time")
+                    print(f"[RulZ DeskinTexture] out of memory, using {chunk} frame(s) at a time")
                 else:
                     device = torch.device("cpu")
                     chunk = _first_chunk(device, B, h, w, period_px if manual else _AUTO_PERIOD_MAX)
-                    print("[DeskinTexture] out of GPU memory at 1 frame, running on the CPU instead")
+                    print("[RulZ DeskinTexture] out of GPU memory at 1 frame, running on the CPU instead")
         out, removed, m_used, info = result
 
         out = out.permute(0, 2, 3, 1)
@@ -796,7 +796,7 @@ class DeSkinTexture:
             out = torch.cat([out, image[..., 3:4].cpu()], dim=-1)
         removed_vis = removed.mul_(8).add_(0.5).clamp_(0, 1).permute(0, 2, 3, 1)   # in place: a big batch is gigabytes
         mask_out = m_used[:, 0]
-        print(f"[DeskinTexture] {info}")
+        print(f"[RulZ DeskinTexture] {info}")
         return (out, removed_vis, mask_out, info)
 
 

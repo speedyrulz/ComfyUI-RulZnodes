@@ -3,16 +3,21 @@
 Three routes: list a directory, serve a JPEG thumbnail of one image, and copy the
 picked images into ComfyUI's input folder so RulZ Load Image Batch (HEIC) can load
 them the same way it loads dropped files. Only image files are ever read or copied.
+
+A browser on this PC can open any folder. ComfyUI has no login, so anyone else who can reach it (--listen, a tunnel)
+gets only ComfyUI's input, output and temp folders and those named in RULZ_IMAGE_BROWSER_FOLDERS.
 """
 import asyncio
 import hashlib
 import io
+import ipaddress
 import os
 import shutil
 import string
 import tempfile
 import threading
 from collections import OrderedDict
+from urllib.parse import urlsplit
 
 from aiohttp import web
 from PIL import Image
@@ -35,8 +40,83 @@ _thumb_lock = threading.Lock()
 # imports of different files with the same name can't both pick "photo (1).jpg".
 _import_lock = threading.Lock()
 
+# Folders that other devices may open too, separated like PATH (";" on Windows, ":" elsewhere). "*" is every folder.
+FOLDERS_ENV = "RULZ_IMAGE_BROWSER_FOLDERS"
+# Added by proxies and tunnels, whose requests otherwise look as if they came from this PC.
+_PROXY_HEADERS = ("Forwarded", "X-Forwarded-For", "X-Forwarded-Host", "X-Real-IP", "Via", "CF-Connecting-IP",
+                  "Tailscale-User-Login")
+
 routes = PromptServer.instance.routes
 
+
+def _ip(text):
+    """An IP address, with an IPv4 one written as IPv6 made plain, or None."""
+    try:
+        ip = ipaddress.ip_address(str(text).split("%", 1)[0])
+    except ValueError:
+        return None
+    return getattr(ip, "ipv4_mapped", None) or ip
+
+
+def _names_an_address(netloc):
+    """Whether a Host is localhost or an IP address. A name could be that of a website whose DNS points here."""
+    try:
+        host = urlsplit(f"//{netloc}").hostname or ""
+    except ValueError:
+        return False
+    return host == "localhost" or _ip(host) is not None
+
+
+def _from_this_pc(request):
+    """Whether the request comes from a page of ComfyUI opened on the PC that runs it. When in doubt: no."""
+    headers = request.headers
+    if any(name in headers for name in _PROXY_HEADERS) or headers.get("Sec-Fetch-Site") == "cross-site":
+        return False
+    if not _names_an_address(headers.get("Host", "")):
+        return False
+    if "Origin" in headers and not _names_an_address(headers["Origin"].partition("://")[2]):
+        return False
+    transport = request.transport
+    peer = transport.get_extra_info("peername") if transport is not None else None
+    own = transport.get_extra_info("sockname") if transport is not None else None
+    if not isinstance(peer, tuple) or not isinstance(own, tuple):
+        return False
+    peer, own = _ip(peer[0]), _ip(own[0])
+    # The same address on both ends: this PC, opened by its network address.
+    return peer is not None and (peer.is_loopback or peer == own)
+
+
+def _allowed_folders(request):
+    """The folders this request may use, or None for all of them."""
+    if _from_this_pc(request):
+        return None
+    extra = [part.strip() for part in os.environ.get(FOLDERS_ENV, "").split(os.pathsep)]
+    if "*" in extra:
+        return None
+    own = [folder_paths.get_input_directory(), folder_paths.get_output_directory(), folder_paths.get_temp_directory()]
+    return list(dict.fromkeys(path for path in map(_clean_path, own + extra) if path))
+
+
+def _allowed(path, folders):
+    """Whether `path` is in one of `folders`. By name only, so nothing on the disk or network is touched for a path
+    that is refused. Links inside those folders were put there by the owner and are followed."""
+    if folders is None:
+        return True
+    path = os.path.normcase(path)
+    for folder in folders:
+        folder = os.path.normcase(folder)
+        try:
+            if os.path.commonpath([folder, path]) == folder:
+                return True
+        except ValueError:  # another drive
+            pass
+    return False
+
+
+def _check_allowed(path, folders):
+    if not _allowed(path, folders):
+        raise PermissionError("Only the PC that runs ComfyUI can open this folder. To allow it for other devices, add "
+                              f"it to {FOLDERS_ENV} there and restart ComfyUI.")
 
 
 def _is_image(name, extensions=None):
@@ -162,11 +242,12 @@ def _sha256(path):
     return hash_file(hashlib.sha256(), path).digest()
 
 
-def _import_one(src, input_dir):
+def _import_one(src, input_dir, folders=None):
     """Make `src` loadable by the Load Image nodes; returns its name relative to the
     input folder. Mirrors ComfyUI's upload: a file that is already there with the
     same content is reused, a different file with the same name gets " (n)"."""
     src = _clean_path(src)
+    _check_allowed(src, folders)
     if (src and os.path.splitext(src)[1].lower() in _image_utils.HEIF_EXTENSIONS
             and not _image_utils.HEIF_AVAILABLE and os.path.isfile(src)):
         raise RuntimeError("HEIC/HEIF images need pillow-heif: pip install pillow-heif")
@@ -212,7 +293,7 @@ def _import_one(src, input_dir):
     return os.path.basename(dest)
 
 
-def _import_all(paths):
+def _import_all(paths, folders=None):
     try:
         input_dir = os.path.abspath(folder_paths.get_input_directory())
         os.makedirs(input_dir, exist_ok=True)
@@ -221,7 +302,7 @@ def _import_all(paths):
     files, errors, failed = [], [], []
     for src in paths:
         try:
-            files.append(_import_one(src, input_dir))
+            files.append(_import_one(src, input_dir, folders))
         except Exception as e:
             errors.append(f"{os.path.basename(str(src))}: {e}")
             failed.append(src)
@@ -245,9 +326,10 @@ def _cross_site(request):
 
 def _query_path(request):
     """The ?path= of a request, cleaned, or None when it can't be a path (a null
-    byte: ~ expansion and Windows paths raise ValueError on one)."""
+    byte: ~ expansion raises ValueError on one, except on Windows)."""
+    typed = request.rel_url.query.get("path", "")
     try:
-        return _clean_path(request.rel_url.query.get("path", ""))
+        return None if "\0" in typed else _clean_path(typed)
     except ValueError:
         return None
 
@@ -255,13 +337,23 @@ def _query_path(request):
 # Every filesystem call, existence checks included, runs in the executor: on an
 # unreachable network path or a sleeping NAS one can block for the SMB timeout,
 # and on the event loop that would stall the whole ComfyUI server.
-def _list(path, typed=""):
+def _list(path, typed="", folders=None):
     """The listing of `path`. `typed` is the text it was cleaned from, for a folder whose own name
     ends in a space or a quote."""
+    if folders is not None and not path:  # where the others start, in place of the drives
+        dirs = [{"name": folder, "path": folder} for folder in folders if os.path.isdir(folder)]
+        return {"path": "", "parent": None, "dirs": dirs, "images": [], "limited": True}
+    _check_allowed(path, folders)
     path = _load_image_batch._typed_folder(typed) or path
+    _check_allowed(path, folders)
+    if path and os.path.isfile(path):  # only after the check: others must not learn what files are elsewhere
+        raise NotADirectoryError(path)
     if path and not os.path.isdir(path):
         raise FileNotFoundError(path)
-    return _scan(path)
+    listing = _scan(path)
+    if folders is not None and not _allowed(listing["parent"] or "", folders):
+        listing["parent"] = ""
+    return listing
 
 
 def _thumb(path):
@@ -279,11 +371,15 @@ async def list_directory(request):
         return _error(400, "Invalid folder path")
     try:
         loop = asyncio.get_running_loop()
-        return web.json_response(await loop.run_in_executor(None, _list, path, request.rel_url.query.get("path", "")))
+        return web.json_response(await loop.run_in_executor(None, _list, path, request.rel_url.query.get("path", ""),
+                                                          _allowed_folders(request)))
     except FileNotFoundError:
-        return _error(404, f"Folder not found: {path}")
-    except PermissionError:
-        return _error(403, f"No permission to read: {path}")
+        return _error(404, f"Folder not found: {path}. Check the path.")
+    except NotADirectoryError:
+        return _error(404, f"That is a file, not a folder: {path}. Type the folder it is in.")
+    except PermissionError as e:
+        # One from the system has a number; the other is _check_allowed's.
+        return _error(403, f"No permission to read: {path}" if e.errno else str(e))
     except OSError as e:
         return _error(500, f"Could not read {path}: {e}")
 
@@ -295,6 +391,8 @@ async def thumbnail(request):
     path = _query_path(request)
     if not path or not _is_image(path):
         return web.Response(status=404)
+    if not _allowed(path, _allowed_folders(request)):
+        return web.Response(status=403)
     try:
         loop = asyncio.get_running_loop()
         data = await loop.run_in_executor(None, _thumb, path)
@@ -322,4 +420,4 @@ async def import_images(request):
     if not isinstance(paths, list) or not all(isinstance(p, str) for p in paths):
         return _error(400, "'paths' must be a list of file paths")
     loop = asyncio.get_running_loop()
-    return web.json_response(await loop.run_in_executor(None, _import_all, paths))
+    return web.json_response(await loop.run_in_executor(None, _import_all, paths, _allowed_folders(request)))

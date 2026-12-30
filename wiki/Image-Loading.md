@@ -24,6 +24,8 @@
   the hidden second view or depth map.
 - A HEIC file that was not copied completely stops the run with an error that names the file, because the missing
   part would come out black or green. A file with several pictures is not checked this way. A cut-off PNG or JPEG loads the part that is there, as in ComfyUI's own **Load Image**.
+- A file that cannot be read, because it is damaged or not really an image, stops the run with an error that names the file: replace it or pick
+  another one.
 
 ## RulZ Load Image Batch (HEIC)
 
@@ -66,7 +68,7 @@ Every slot loads the same way as **RulZ Load Image (HEIC)**.
 
 | Input | Description |
 |---|---|
-| `count` | How many slots to use, 1 to 16, default `1`. Only slots 1 to `count` are shown, checked, hashed and loaded. A `count` from a connected node is checked when the run starts; until then every slot with a file is checked. |
+| `count` | How many slots to use, 1 to 16, default `1`. Only slots 1 to `count` are shown, checked, hashed and loaded. When `count` comes from a connected node, slot 1 is checked before the run starts and the others when the node runs. |
 | `image_1` to `image_16` | The file for each slot, picked from the same list as **RulZ Load Image (HEIC)** (PNG, JPEG, WebP, BMP, GIF, TIFF, and HEIC / HEIF when `pillow-heif` is installed). |
 
 **Outputs:** `image_1` to `image_16`, one `IMAGE` per slot. There are no mask or filename outputs. The node only
@@ -77,9 +79,9 @@ has as many outputs as `count`.
 - **Upload image N** takes several files at once. They are uploaded to ComfyUI's `input` folder and fill the
   slots in natural filename order (`img2` before `img10`), starting at slot N. `count` grows to fit.
 - Drag images onto a thumbnail to fill from that slot on. Dropping on the node anywhere else fills from slot 1.
-  While files upload the first slot counts them. Files beyond slot 16 are ignored and a message says how many. If an upload fails, an error message names the
-  file and the reason. Files the loader cannot read (an `.avif`, `.svg` or `.txt`, say) are not uploaded; a message
-  names them.
+  While files upload, the first slot being filled counts them, for example *Uploading 3 / 12*. Files beyond slot 16 are
+  ignored and a message says how many. If an upload fails, an error message names the file and the reason. Files the loader
+  cannot read (an `.avif`, `.svg` or `.txt`, say) are not uploaded; a message names them.
 - Uploaded files can be picked in the other slots' dropdowns too.
 - Only slot 1 of a new node starts with a file. The slots that `count` adds start empty, so nothing is sent that you
   did not choose: pick or upload an image for each, or lower `count`.
@@ -87,8 +89,11 @@ has as many outputs as `count`.
   chosen in a hidden slot is kept, and a hidden slot with a missing file does not stop the run. Raising `count`
   brings the slots and outputs back, but not the links.
 - A visible slot with a missing file stops the run with an error that names the slot, for example
-  *Image 3: 'x.png' was not found in ComfyUI's input folder*. So does an empty one. The node runs again when the file in any visible slot changes, and not
-  when a hidden slot's does.
+  *Image 3: 'x.png' was not found in ComfyUI's input folder*. So does an empty one. ComfyUI may list the same message
+  once for every setting of the node; it is one problem. The node runs again when the file in any visible slot
+  changes, and not when a hidden slot's does.
+- `count` can come from a connected node. The slots are then checked when the node runs, before any image is loaded. Set
+  `count` on the node as high as you need first, because the node shows only that many slots and outputs.
 
 ## RulZ Image Browser
 
@@ -99,29 +104,35 @@ images from a folder to a RulZ loader node (by default **RulZ Load Image Batch (
 from a file manager, or points **RulZ Simple Load Image Batch** at the folder itself. It needs a
 ComfyUI frontend with sidebar tabs; on an older one the console says the browser is unavailable.
 
-- Type or paste a folder path and press Enter, or move around with the folder list and **Up**. On Windows,
-  **Up** from a drive root lists the drives. **Refresh** opens the path in the box, or reloads
-  the folder and keeps the selection. Escape in the box puts back the folder being shown.
-- The first time it opens it shows the last folder used, or else your home folder.
+- Type or paste a folder path and press Enter, or move around with the folder list and **Up**. `~` (your home folder)
+  and paths in quotes (Windows **Copy as path**) work. On Windows, **Up** from a drive root lists the drives.
+  **Refresh** opens the path in the box, or reloads the folder and keeps the selection. Escape in the box puts back the
+  folder being shown. The box shows the end of a long path; hover over it to read all of it.
+- The first time it opens it shows the last folder used, or else your home folder. When the last folder cannot be
+  opened, for example because its drive is not connected, a message names it, and your home folder opens instead, or else the top of the folder list (the drives on Windows). The
+  browser tries the last folder again the next time you load ComfyUI, unless you open another one.
 - Folders and images whose names start with `.` or `$` are not listed. On Linux, names that are not valid UTF-8 (from
   an old disk or zip file, for example) cannot be opened from the browser; the line above the thumbnails says how
   many were left out.
 - The folder's images are shown as thumbnails, **By name** or **Newest first**. HEIC / HEIF files are included
   when `pillow-heif` is installed. The **Small** / **Medium** / **Large** menu sets the thumbnail size: three, two
-  or one per row. The pane remembers it. Transparent areas are shown in grey.
+  or one per row. It starts on **Large**, and the pane remembers your choice. Transparent areas are shown in grey.
 - **Filter by name** shows only the images whose names contain the text (upper and lower case alike). Escape
   clears it. The line above says how many of the folder's images it shows.
 - Click a thumbnail to select or deselect it; Shift-click selects the range from the last clicked one.
   **All** selects every image the filter shows and **None** clears the selection. Images stay selected when
   the filter hides them, and are still sent. Opening another folder clears the selection. The counter to the
-  right of the thumbnails shows how many are selected; it and the send button stay in view while you scroll.
-- With the keyboard: Tab to the thumbnails (one Tab stop for the whole grid, and one for the folder list, so the
-  next Tab leaves it), then the arrow keys move between thumbnails (up and down by a row),
-  Home and End go to the first and last, and Enter or Space selects or deselects. Shift with an arrow key, Home or
-  End selects the range, Ctrl+A selects every image the filter shows and Esc clears the selection. In the folder
-  list, the up and down arrows move between folders and Enter opens one. While the focus is anywhere in the pane,
-  these keys, Delete and Backspace do not reach ComfyUI's canvas, so they never select or delete nodes.
-- The **To:** menu picks the node the images go to. The pane remembers it.
+  right of the thumbnails shows how many are selected. Only the thumbnails scroll: the path, the menus, the counter and
+  the main button stay in view. (In a very short window the whole pane scrolls.)
+- With the keyboard: Tab goes to the thumbnails in one step, then the arrow keys move between them (up and down by a
+  row), Home and End go to the first and last, and Enter or Space selects or deselects. Shift with an arrow key, Home,
+  End, Enter or Space selects the range, Ctrl+A (Cmd+A on a Mac) selects every image the filter shows and Esc clears
+  the selection. The folder list is one Tab step too: the up and down arrows move between folders and Enter or Space
+  opens one. While the focus is anywhere in the pane, these keys, Delete and Backspace do not reach ComfyUI's canvas, so
+  they never select or delete nodes.
+- The **To:** menu picks the node the images go to. The pane remembers it. The main button beside the thumbnails is named
+  after what it does for that node. When it is greyed out because nothing is selected or no folder is
+  open, a line above it says what to do first.
 
   | To | Button | What the node gets |
   |---|---|---|
@@ -132,9 +143,9 @@ ComfyUI frontend with sidebar tabs; on an older one the console says the browser
   | Simple Load Image Batch | **Use this folder** | Its `directory` becomes the folder you are viewing. Nothing has to be selected and no images are copied. |
 
   "First" means first in the order shown. When the node takes fewer images than are selected, a message says
-  how many were not sent.
-- For the targets that take images, the button sends the selected ones in the order shown and then clears the selection. An image that
-  could not be sent stays selected and a message says why. Images from outside ComfyUI's input folder are copied into it. An
+  how many were left out.
+- For the nodes that take images, the button hands over the selected ones in the order shown and then clears the
+  selection. An image that could not be used stays selected and a message says why. Images from outside ComfyUI's input folder are copied into it. An
   image that is already in the input folder (or a subfolder of it) is used where it is, and one with the same
   name and content as a file there is not copied again. A different file with the same name is copied as
   `name (1).jpg`.
@@ -143,12 +154,20 @@ ComfyUI frontend with sidebar tabs; on an older one the console says the browser
   has none, one is added.
 - **Use this folder** also takes a path you have typed but not opened yet. It leaves the other settings of **RulZ Simple Load Image Batch** alone, so a folder you used
   before resumes where it stopped. To read subfolders too, turn on `recursive` on the node. If its `directory`
-  comes from a connected node, the button says so and changes nothing.
-- The folder is read on the machine that runs ComfyUI, so with a remote ComfyUI it browses that machine. Any
-  browser that can reach your ComfyUI can use this tab's routes to list folders, view thumbnails of any image
-  on that machine and copy images into the input folder, where ComfyUI serves them at full size. Keep that in
-  mind if you start ComfyUI with `--listen`. Requests that a page on another website makes are refused, also
-  when ComfyUI runs with `--enable-cors-header` (which turns ComfyUI's own check for them off).
+  comes from a connected node, a message says so and nothing changes.
+- The folder is read on the machine that runs ComfyUI, so with a remote ComfyUI it browses that machine. A browser on
+  that machine can open any folder. ComfyUI has no login, so other devices (with `--listen` or through a tunnel) can
+  open only ComfyUI's `input`, `output` and `temp` folders. To allow more, set the `RULZ_IMAGE_BROWSER_FOLDERS`
+  environment variable before you start ComfyUI: folders separated by `;` on Windows and `:` on Linux and macOS, for
+  example `D:\Photos;E:\Datasets`, or `*` for every folder. With `*`, anyone who can reach your ComfyUI can view and
+  copy any image on the machine.
+- To count as that machine, open ComfyUI as `localhost`, `127.0.0.1` or its IP address, not by a computer name. If
+  ComfyUI runs in WSL, `localhost` normally works from Windows too. A proxy on the same machine that hides where
+  visitors come from (no `X-Forwarded-For` header) makes them count as that machine, so let it add that header.
+- This limits the sidebar tab only. Anyone who can reach your ComfyUI can also run workflows, and **RulZ Simple Load
+  Image Batch** reads images from any folder it is given. Only let people you trust reach your ComfyUI.
+- Requests that a page on another website makes are refused, also when ComfyUI runs with `--enable-cors-header` (which
+  turns ComfyUI's own check for them off).
 
 ## RulZ Simple Load Image Batch
 
@@ -158,7 +177,7 @@ ComfyUI frontend with sidebar tabs; on an older one the console says the browser
 
 | Input | Description |
 |---|---|
-| `directory` | Folder to read. Empty (the default) reads ComfyUI's `input` folder. `~` and paths in quotes (Windows **Copy as path**) work. **RulZ Image Browser** can fill it in: pick this node in its **To:** menu. The image count is detected automatically. |
+| `directory` | Folder to read, as a full path such as `D:\Photos`. Empty (the default) reads ComfyUI's `input` folder. A path that is not full is looked up from the folder ComfyUI was started in, not from `input`. `~` and paths in quotes (Windows **Copy as path**) work. **RulZ Image Browser** can fill it in: pick this node in its **To:** menu. The image count is detected automatically. |
 | `reset` | Default off (**resume**): continue from where the last run stopped. On (**restart**): start from the first image. While it is on, every run loads the first image, so turn it off again after one run. |
 | `loop` | Default on (**wrap**): go back to the first image after the last one. Off (**stay**): keep returning the last image. |
 | `recursive` | Default **off**. On (**subfolders**): also reads the images in every subfolder, in natural path order (`a/img2` before `a/img10`, and folder `a` before folder `b`). Folders whose names start with `.` or `$` are skipped. |
@@ -258,12 +277,12 @@ subfolder), so the files would be called `IMG_0042.jpg.png`.
 | `filename` | The name without extension: a loader's `filename` output, or `name` on **RulZ Simple Load Image Batch**. Default `ComfyUI`. Characters Windows does not allow in names become `_`. |
 | `suffix` | Added after the name, e.g. `_edit` gives `IMG_0042_edit.png`. |
 | `subfolder` | A folder inside ComfyUI's `output` folder, e.g. `dataset/v1`. Created when missing. A path that leads outside `output` (`..`, a drive or an absolute path) stops the run with an error. |
-| `format` | `png` (default), `jpeg` or `webp`. |
+| `format` | `png` (default), `jpeg` (the files end in `.jpg`) or `webp`. |
 | `quality` | JPEG and WebP quality, 1 to 100, default `95`. WebP at `100` is lossless, including the colours under transparent areas. PNG ignores it. |
 | `embed_workflow` | Default on: the workflow is stored in the file, as ComfyUI's **Save Image** does, so dropping a PNG on ComfyUI loads it again. It includes any API key typed into a node, so turn it off for files you share. ComfyUI's `--disable-metadata` flag turns it off too. |
-| `on_exists` | `add number` (default): an existing file is kept and the new one is saved as `name (1).png`, `name (2).png`, and so on. `overwrite`: the file (and its caption) is replaced, except when it was saved earlier in the same run; when a caption is written, an old caption of the same name with the other extension is deleted. |
+| `on_exists` | `add number` (default): an existing file is kept and the new one is saved as `name (1).png`, `name (2).png`, and so on. `overwrite`: the file is replaced, except when it was saved earlier in the same run. Its caption file is replaced too when there is a caption or prefix to write, and an old caption of the same name with the other extension is then deleted. With neither, a caption file that is already there stays as it is. |
 | `caption` (optional) | Text written to a file with the image's name, e.g. `IMG_0042.txt`, in UTF-8. |
-| `caption_prefix` (optional) | Put before the caption, e.g. a trigger word. `ohwx` and `a red fox` give `ohwx, a red fox`; a prefix that ends in a space or punctuation is used as it is. With no caption, the prefix alone is the caption. |
+| `caption_prefix` (optional) | Put before the caption, e.g. a trigger word. `ohwx` and `a red fox` give `ohwx, a red fox`; no comma is added after a prefix that ends in a space, comma, semicolon, colon or full stop. With no caption, the prefix alone is the caption. |
 | `caption_extension` (optional) | `.txt` (default) or `.caption`. |
 
 **Output:** `paths`, the saved files relative to the output folder, one per line. The node shows the saved
@@ -282,7 +301,10 @@ images like **Save Image** does.
   in the folder is replaced as well. This works within one run of the node. **RulZ Simple Load Image Batch** loads one image per run, so use `add number` when its folder has the same name
   twice, for example with `recursive` on.
 - If a save fails (a full disk, or an image that is too large for the format), the file and the caption that were there
-  before stay as they were. WebP holds at most 16383 pixels per side and JPEG 65500; the error says so.
+  before stay as they were. WebP holds at most 16383 pixels per side and JPEG 65500; the error says so. It also says when
+  the file name is too long or the subfolder cannot be made.
+- When no image arrives, for example from a **RulZ Mask Intelligent Crop** that has only a mask, the run stops with an error
+  that says so.
 - RGBA images keep their alpha in PNG and WebP; JPEG has no alpha and drops it.
 - JPEG and WebP store the workflow in EXIF, the way ComfyUI's own WebP saver does. A JPEG's EXIF block holds at
   most 64 KB, so a very large workflow is left out of a JPEG and the console says so. Loading the workflow by

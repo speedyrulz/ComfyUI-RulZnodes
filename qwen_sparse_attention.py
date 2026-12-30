@@ -58,6 +58,10 @@ def parse_layers(text):
     return layers
 
 
+# What parse_layers reads in full: block numbers and ranges, set apart by commas, semicolons or spaces.
+_LAYERS_TEXT = re.compile(r"[\s,;]*(?:\d+(?:\s*-\s*\d+)?(?:(?=[\s,;])[\s,;]*|$))*")
+
+
 def sequence_layout(x, context, ref_latents, image_slots):
     """(target tokens, total tokens, text key blocks) of the joint sequence Qwen Image 2.1 builds:
     text with each reference spliced in at its slot, then the target (QwenImage21Transformer2DModel.build_sequence).
@@ -211,27 +215,30 @@ class QwenSparseSageAttention:
     def INPUT_TYPES(cls):
         return {
             "required": {
-                "model": ("MODEL", {"tooltip": "A Qwen Image 2.1 model. Any other model keeps running dense attention."}),
+                "model": ("MODEL", {"tooltip": "A Qwen Image 2.1 model. Other models get no sparse attention; when SageAttention "
+                                               "is installed their attention runs through it, so their pictures can change slightly."}),
                 "tau": ("FLOAT", {"default": 0.99, "min": 0.9, "max": 1.0, "step": 0.001,
                                   "tooltip": "Share of the estimated attention each query block keeps. Lower skips more blocks: faster, less exact."}),
                 "dense_layers": ("STRING", {"default": "0",
-                                            "tooltip": "Transformer blocks that always run dense, e.g. '0, 30-31'. Block 0 attends almost everywhere."}),
+                                            "tooltip": "Transformer blocks that always run dense, e.g. '0, 30-31'. Block 0 attends almost everywhere. Use numbers from 0 and ranges."}),
             }
         }
 
     RETURN_TYPES = ("MODEL",)
     OUTPUT_TOOLTIPS = ("The model with sparse attention added.",)
     DESCRIPTION = (
-        "Speeds up Qwen Image 2.1 sampling by computing attention only for the key blocks that matter, using a "
-        "SageAttention kernel. Other models, and GPUs the kernel does not support (it needs SageAttention 2.1 or newer "
-        "and an sm89 or sm120 NVIDIA GPU), fall back to dense attention. That means an RTX 40 or RTX 50 card. It also needs the "
-        "CUDA toolkit (nvcc), ninja and a C++ compiler: the first run builds the kernel, which takes a few minutes. "
-        "When something is missing, the console says what."
+        "Speeds up Qwen Image 2.1 sampling by computing attention only for the parts of the picture that matter, using "
+        "a SageAttention kernel. It needs an RTX 40 or RTX 50 card, SageAttention 2.1 or newer, the CUDA toolkit "
+        "(nvcc), ninja and a C++ compiler. The first run builds the kernel, which takes a few minutes. Other models "
+        "and other cards run without sparse attention; the console says why."
     )
     FUNCTION = "patch"
     CATEGORY = "RulZnodes"
 
     def patch(self, model, tau=0.99, dense_layers="0"):
+        if not _LAYERS_TEXT.fullmatch(dense_layers or ""):
+            logging.warning(f"RulZ Qwen Sparse Sage: dense_layers: could not read all of '{dense_layers}'. Use block "
+                            "numbers from 0 and ranges, such as 0, 30-31.")
         m = model.clone()
         if sageattn is None:
             # Nothing here can run. An attention override would only cost speed: with one, ComfyUI does not use the

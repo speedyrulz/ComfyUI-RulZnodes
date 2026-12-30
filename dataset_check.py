@@ -213,9 +213,10 @@ class RulZDatasetCheck:
                 }),
                 "min_sharpness": ("FLOAT", {
                     "default": 40.0, "min": 0.0, "max": 100000.0, "step": 1.0,
-                    "tooltip": "Reject an image whose focus score is below this. Higher is stricter. "
-                               "The report shows each image's score, so you can pick a value. "
-                               "A sharp subject on a blurred background still passes. 0 turns the check off.",
+                    "tooltip": "Reject an image whose sharpness is below this. Higher is stricter. "
+                               "The report shows each image's sharpness, so you can pick a value. The sharpest parts "
+                               "of the picture count, so a sharp subject on a blurred background normally passes. "
+                               "0 turns the check off.",
                 }),
                 "duplicates": ("BOOLEAN", {
                     "default": True, "label_on": "reject", "label_off": "keep",
