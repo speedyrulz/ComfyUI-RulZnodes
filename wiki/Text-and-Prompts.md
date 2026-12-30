@@ -194,7 +194,10 @@ that.
   the connection. What Claude did until then can still be billed.
 - An answer that is cut off because the connection closes early is an error, not a short answer, and is not cached.
 - Images are sent as PNG. An image over 8000 pixels on an edge is scaled down to fit, and one whose PNG is over
-  5 MB is sent as JPEG and, if still too big, shrunk until it fits. Alpha is dropped.
+  5 MB is sent as JPEG and, if still too big, shrunk until it fits. Alpha is dropped. In a request of more than 20
+  images, each one is scaled to at most 3000 pixels on an edge, the API's smaller limit for such requests.
+- An API key with spaces, line breaks or characters that are not plain ASCII is refused with an error that says so
+  (copied keys sometimes carry these), instead of failing later as a network error.
 - For Opus 5.6, 5.5 and 5, Sonnet 5.6 and 5.5, Fable 5.x and Mythos 5.1 and 5.2 the node asks the API to re-run a
   refused request on a fallback model, which the API does for some kinds of refusal only. The status line names the
   model that answered when it was not the one you picked. A request that is still refused raises an error with
@@ -481,6 +484,7 @@ before it are in the cache, so running again with the same seed sends only the r
   or without text.
 - When every answer of a run comes from the cache, the node needs no API key for that run. LLM Suite Vision is the exception: it asks LLM Suite which model is loaded on every run, so LLM Suite must be running (and its API key, if you set one there, is needed) also when every answer comes from the cache.
 - Answers are kept in `ComfyUI/user/rulznodes/llm_cache`, up to 200 MB; past that the least recently used ones are
-  deleted. Delete the folder to empty the cache. It holds your prompts and the answers in plain text, but no
-  images and no keys.
+  deleted. Delete the folder to empty the cache. Each file holds one answer, its thinking and its status line in
+  plain text. The prompts and images are not stored, only a hash of the request as the file name, and keys are in
+  neither.
 

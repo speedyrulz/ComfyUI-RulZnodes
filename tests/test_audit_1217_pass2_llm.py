@@ -1,5 +1,6 @@
-"""Audit 2026-12-17 pass 2: the answer cache trims to a low-water mark, a cached LLM Suite run makes no HTTP calls,
-and one image is encoded once per run."""
+"""Audit 2026-12-17 pass 2: the answer cache trims to a low-water mark, a cached LLM Suite run makes no request,
+vision check or placement call (it still lists the models: the loaded model is part of the key), and one image is
+encoded once per run."""
 import os
 
 import pytest

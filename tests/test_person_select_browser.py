@@ -510,8 +510,9 @@ class _FromThisPC:
 
 
 class _Get(_FromThisPC):
-    def __init__(self, **query):
+    def __init__(self, headers=None, **query):
         self.rel_url = SimpleNamespace(query=query)
+        self.headers = {**_FromThisPC.headers, **(headers or {})}
 
 
 def _img(path, size=(8, 8), mode="RGB", value=50):
@@ -641,8 +642,9 @@ def test_thumbnail_cache_hits_changes_and_cap(ib, tmp_path, monkeypatch):
 
 
 class _Post(_FromThisPC):
-    def __init__(self, body=None, error=None):
+    def __init__(self, body=None, error=None, headers=None):
         self._body, self._error = body, error
+        self.headers = {**_FromThisPC.headers, **(headers or {})}
 
     async def json(self):
         if self._error:

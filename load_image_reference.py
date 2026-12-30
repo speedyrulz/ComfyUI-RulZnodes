@@ -24,10 +24,13 @@ def _slot_tooltip(i):
     return f"Image file for output image_{i}, from ComfyUI's input folder. Used when count is {i} or more."
 
 
-def _slot_problem(count, slots):
-    """What is wrong with the first `count` slots, or None."""
+def _slot_problem(count, slots, validating=False):
+    """What is wrong with the first `count` slots, or None. While `validating`, a slot that is there but None has its
+    file name wired from another node: it is known only when the node runs, and load_images() checks it then."""
     for i, name in enumerate(SLOT_NAMES[:count], start=1):
         value = slots.get(name)
+        if validating and value is None and name in slots:
+            continue
         if not isinstance(value, str) or not value:
             return f"Image {i}: no image file selected. Pick or upload one" + (", or lower count." if i > 1 else ".")
         if not folder_paths.exists_annotated_filepath(value):
@@ -91,14 +94,20 @@ class LoadImageReferenceHEIC:
     def IS_CHANGED(cls, count=1, **slots):
         # None: count comes from a connected node, so any slot may be loaded.
         count = MAX_SLOTS if count is None else _count_of(count)
+        if any(name in slots and slots[name] is None for name in SLOT_NAMES[:count]):
+            # A file name wired from another node is not known yet, and the file it names may have been replaced:
+            # NaN is never equal to the last run's value, so the images are loaded again.
+            return float("nan")
         m = hashlib.sha256()
         m.update(str(count).encode())
         for name in SLOT_NAMES[:count]:
             value = slots.get(name)
             m.update(f"\0{name}\0{value}\0".encode("utf-8", "replace"))
+            if not isinstance(value, str) or not value:
+                continue  # empty: no file to hash
             try:
                 hash_file(m, folder_paths.get_annotated_filepath(value))
-            except (OSError, TypeError, ValueError, KeyError, AttributeError):  # AttributeError: no file
+            except (OSError, TypeError, ValueError, KeyError):
                 # Validation reports a missing file; nothing to hash here.
                 m.update(b"\0missing")
         return m.hexdigest()
@@ -115,7 +124,7 @@ class LoadImageReferenceHEIC:
             return f"Invalid count: {count}"
         if not 1 <= n <= MAX_SLOTS:
             return f"Count must be from 1 to {MAX_SLOTS}, not {n}"
-        return _slot_problem(n, slots) or True
+        return _slot_problem(n, slots, validating=True) or True
 
 
 NODE_CLASS_MAPPINGS = {"LoadImageReferenceHEIC": LoadImageReferenceHEIC}

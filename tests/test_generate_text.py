@@ -943,6 +943,39 @@ def test_generate_rows_out_of_vram_halves_the_batches():
                                "out of VRAM at 3 rows, batches of 2 from there"]
 
 
+def test_generate_rows_frees_the_failed_attempt_before_emptying_the_cache(monkeypatch):
+    """2026-12-21 audit: the cache was emptied inside the except block, while the exception's traceback
+    still held the failed attempt's frames and their tensors, so its VRAM could not be given back."""
+    import weakref
+
+    import comfy.model_management as mm
+    real_group = gt._Group
+    attempt, freed = [], []
+
+    class Group:
+        def __init__(self, clip, tokens, *args):
+            self.inner = real_group(clip, tokens, *args)
+            self.size = len(tokens)
+            self.held = torch.zeros(64)  # what an attempt keeps on itself (its key/value cache)
+            attempt[:] = [weakref.ref(self.held)]
+
+        def run(self):
+            work = torch.zeros(64)  # what only the failing frame holds (activations)
+            attempt.append(weakref.ref(work))
+            if self.size > 2:
+                raise OOM("out of memory")
+            return self.inner.run()
+
+        def __getattr__(self, name):
+            return getattr(self.inner, name)
+
+    monkeypatch.setattr(gt, "_Group", Group)
+    monkeypatch.setattr(mm, "soft_empty_cache", lambda *a, **k: freed.append([r() is None for r in attempt]))
+    results, _ = _run(FakeClip(), [1, 2, 3, 4, 5])
+    assert results == [answer(i) for i in [1, 2, 3, 4, 5]]
+    assert freed == [[True, True], [True, True]]  # 5 rows, then 3 rows: both attempts gone each time
+
+
 def test_generate_rows_a_single_row_out_of_vram_is_an_error():
     clip = FakeClip(FakeTransformer(max_rows=0))
     with pytest.raises(OOM):

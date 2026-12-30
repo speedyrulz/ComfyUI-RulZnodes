@@ -10,12 +10,12 @@ import os
 import threading
 
 from aiohttp import web
-from PIL import Image, ImageOps
+from PIL import Image
 
 import folder_paths
 from server import PromptServer
 
-from .image_utils import HEIF_EXTENSIONS
+from .image_utils import HEIF_EXTENSIONS, exif_turn
 
 VIEW_PATHS = ("/view", "/api/view")
 _cache = {}  # (path, mtime) -> jpeg bytes
@@ -29,7 +29,13 @@ def _convert(path):
         data = _cache.get(key)
     if data is None:
         with Image.open(path) as img:
-            img = ImageOps.exif_transpose(img).convert("RGB")
+            # Copy the picture only for a step it needs: exif_transpose() and
+            # convert() both copy even when there is nothing to change.
+            turn = exif_turn(img)
+            if turn is not None:
+                img = img.transpose(turn)
+            if img.mode != "RGB":
+                img = img.convert("RGB")
             buf = io.BytesIO()
             img.save(buf, format="JPEG", quality=90)
         data = buf.getvalue()

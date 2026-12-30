@@ -771,6 +771,7 @@ def _write_rows(clip, tokens, seeds, options, batch_size, refusal, flags, fast_n
     while pending:
         rows = pending.pop(0)
         group = _Group(clip, [tokens[i] for i in rows], [seeds[i] for i in rows], dict(options, seed=seeds[rows[0]]), flags, exact)
+        out_of_memory = False
         try:
             ids = group.run()
         except _Unbatchable as e:
@@ -793,7 +794,11 @@ def _write_rows(clip, tokens, seeds, options, batch_size, refusal, flags, fast_n
         except Exception as e:
             if len(rows) == 1 or not _is_oom(e):
                 raise
-            # not enough VRAM for this many rows at once: free what the attempt held and halve every batch left
+            out_of_memory = True
+        if out_of_memory:
+            # Not enough VRAM for this many rows at once: free what the attempt held and halve every batch left.
+            # Outside the except block: there the exception's traceback still holds the attempt's frames, and
+            # with them its tensors, so the cache could not give their memory back.
             del group
             encoded.keep(())
             comfy.model_management.soft_empty_cache()

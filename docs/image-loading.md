@@ -38,6 +38,7 @@ Detailed reference. For install and an overview, see the [README](../README.md).
 - Drag several images onto the node, or pick several with **Choose images to upload**, to add them to the list.
   They are uploaded to ComfyUI's input folder and added in natural filename order (`img2` before `img10`).
   Dropping more adds them to the end. If an upload fails, an error message names the file and the reason.
+  Files the loader cannot read (an `.avif`, `.svg` or `.txt`, say) are not uploaded; a message names them.
 - The `queue` line shows how many images are available, and the preview shows the first one. When the list is empty
   it reads *empty, runs image above*: a run then loads the picture in the `image` dropdown. While files upload it counts them, for example *uploading 3 / 12*.
 - Each queued run uses the first image and then moves on: the count drops by 1 and the preview shows the next
@@ -69,7 +70,7 @@ Every slot loads the same way as **RulZ Load Image (HEIC)**.
 
 | Input | Description |
 |---|---|
-| `count` | How many slots to use, 1 to 16, default `1`. Only slots 1 to `count` are shown, checked, hashed and loaded. |
+| `count` | How many slots to use, 1 to 16, default `1`. Only slots 1 to `count` are shown, checked, hashed and loaded. When `count` comes from a connected node, slots 2 and up are checked when the node runs, not before. So is a slot whose image comes from a connected node. |
 | `image_1` to `image_16` | The file for each slot, picked from the same list as **RulZ Load Image (HEIC)** (PNG, JPEG, WebP, BMP, GIF, TIFF, and HEIC / HEIF when `pillow-heif` is installed). |
 
 **Outputs:** `image_1` to `image_16`, one `IMAGE` per slot. There are no mask or filename outputs. The node only
@@ -81,7 +82,8 @@ has as many outputs as `count`.
   slots in natural filename order (`img2` before `img10`), starting at slot N. `count` grows to fit.
 - Drag images onto a thumbnail to fill from that slot on. Dropping on the node anywhere else fills from slot 1.
   While files upload, the first slot being filled counts them, for example *Uploading 3 / 12*. Files beyond slot 16 are
-  ignored and a message says how many. If an upload fails, an error message names the file and the reason.
+  ignored and a message says how many. If an upload fails, an error message names the file and the reason. Files the loader
+  cannot read (an `.avif`, `.svg` or `.txt`, say) are not uploaded; a message names them.
 - Uploaded files can be picked in the other slots' dropdowns too.
 - Only slot 1 of a new node starts with a file. The slots that `count` adds start empty, so nothing is sent that you
   did not choose: pick or upload an image for each, or lower `count`.
@@ -166,6 +168,8 @@ ComfyUI frontend with sidebar tabs; on an older one the console says the browser
   visitors come from (no `X-Forwarded-For` header) makes them count as that machine, so let it add that header.
 - This limits the sidebar tab only. Anyone who can reach your ComfyUI can also run workflows, and **RulZ Simple Load
   Image Batch** reads images from any folder it is given. Only let people you trust reach your ComfyUI.
+- Requests that a page on another website makes are refused, also when ComfyUI runs with `--enable-cors-header` (which
+  turns ComfyUI's own check for them off).
 
 ## RulZ Simple Load Image Batch
 
@@ -194,7 +198,9 @@ After each run the node shows `current / total — filename`.
 - Reads the same files as **RulZ Load Image (HEIC)**: PNG, JPEG (`.jpg`, `.jpeg`, `.jfif`), WebP, BMP, GIF and
   TIFF, plus HEIC / HEIF when `pillow-heif` is installed. They are decoded the same way too: EXIF rotation is
   applied, 16-bit greyscale files keep their full range, and a multi-picture JPEG gives its main photo.
-- Images are taken in natural filename order (`img2` before `img10`).
+- Images are taken in natural filename order (`img2` before `img10`). Files whose names start with `.` are skipped,
+  such as the `._IMG_0042.jpg` files macOS leaves on USB drives and network shares.
+- `directory` and `recursive` can come from a connected node; the folder is then checked when the run starts.
 - Progress is saved per directory in `ComfyUI/user/rulznodes/batch_state.json`, so queueing 5 runs and then 5
   more covers all 10 images, even across a ComfyUI restart or an update of this pack. With `recursive` on, the
   folder keeps a separate place, so switching it does not lose either one. Files added to or removed from the

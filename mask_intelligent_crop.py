@@ -26,7 +26,8 @@ clamped to the image bounds.
   * divisible_by      - optionally grow the crop so width and height are
                         multiples of this value (the box is only shrunk if the
                         image is too small to grow, and never into the mask)
-  * mask_threshold    - mask pixels above this value count as "masked"
+  * mask_threshold    - mask pixels above this value count as "masked"; at
+                        1.0 (the top of the range) fully masked pixels count
   * batches           - the crop box is the union over the whole mask batch so
                         every frame in the batch is cropped to the same size
 """
@@ -200,13 +201,15 @@ def compute_crop_box(mask: torch.Tensor, padding_percent, divisible_by: int, thr
     grows a soft halo from resampling.
 
     Returns (x0, y0, x1, y1) as a half-open box in frame pixel coordinates, or
-    None if no pixel exceeds the threshold.
+    None if no pixel exceeds the threshold (reaches it, for a threshold of 1.0).
     """
     _, mask_height, mask_width = mask.shape
     height = frame_height if frame_height is not None else mask_height
     width = frame_width if frame_width is not None else mask_width
 
-    active = mask > threshold
+    # No mask value is above 1.0, so the top of the widget's range would make every
+    # mask "empty"; there it means fully masked instead.
+    active = mask >= 1.0 if threshold >= 1.0 else mask > threshold
     rows = torch.any(active, dim=(0, 2))
     cols = torch.any(active, dim=(0, 1))
     if not bool(rows.any()):
@@ -277,7 +280,7 @@ class MaskIntelligentCrop:
                 }),
                 "mask_threshold": ("FLOAT", {
                     "default": 0.0, "min": 0.0, "max": 1.0, "step": 0.01,
-                    "tooltip": "Mask pixels above this value count as masked.",
+                    "tooltip": "Mask pixels above this value count as masked. At 1.0, only fully masked pixels count.",
                 }),
             },
             "optional": {

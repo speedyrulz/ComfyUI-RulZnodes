@@ -131,7 +131,7 @@ def _iter_images(directory, recursive=False):
         # on Windows), which matters for big folders on a network share.
         with os.scandir(directory) as entries:
             for e in entries:
-                if e.name.lower().endswith(exts) and e.is_file():
+                if not e.name.startswith(".") and e.name.lower().endswith(exts) and e.is_file():
                     yield e.name
         return
     for folder, subdirs, names in os.walk(directory):
@@ -139,7 +139,9 @@ def _iter_images(directory, recursive=False):
         rel = os.path.relpath(folder, directory)
         prefix = "" if rel == "." else rel.replace(os.sep, "/") + "/"
         for n in names:
-            if n.lower().endswith(exts):
+            # Dot files are hidden files, and macOS writes a "._IMG_1.jpg" beside every IMG_1.jpg on exFAT
+            # drives and network shares: not images. The Image Browser hides them too.
+            if not n.startswith(".") and n.lower().endswith(exts):
                 yield prefix + n
 
 

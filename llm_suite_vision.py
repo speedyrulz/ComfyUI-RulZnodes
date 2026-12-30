@@ -45,7 +45,7 @@ import comfy.model_management
 
 from . import llm_cache, llm_common
 from .claude_vision import IMAGE_MODES, MAX_SEED, _at, encode_image, run_encoder
-from .openrouter_vision import _read_body, _short
+from .openrouter_vision import _read_body, _short, is_read_timeout
 
 logger = logging.getLogger("RulZnodes.llm_suite_vision")
 
@@ -547,7 +547,7 @@ def _http_error(status, text, model):
 
 def _transport_error(exc, base, model):
     """The RuntimeError for an exception the worker met. Its text is not used: it may name the request."""
-    if isinstance(exc, requests.ReadTimeout):  # a ConnectTimeout is a ConnectionError: "lost the connection" below
+    if is_read_timeout(exc):  # a ConnectTimeout is a ConnectionError: "lost the connection" below
         return RuntimeError(f"RulZ LLM Suite at {base} did not answer for {model} in time (timed out after "
                             f"{TIMEOUT[1]} s). Try again, or lower max_tokens.")
     if isinstance(exc, requests.ConnectionError):
@@ -918,6 +918,7 @@ class RulZLLMSuiteVision:
             return placed[0]
 
         encode = run_encoder(lambda frame: encode_image(frame))  # the jobs hold every frame for the whole run, so a key cannot be reused by another tensor
+        digest = llm_cache.run_digests()  # each frame hashed once per run, however many prompts reuse it
         answers, thoughts, statuses = [], [], []
         for index, (text, system, frames, number) in enumerate(jobs):
             def send(index=index, text=text, system=system, frames=frames, number=number):
@@ -932,7 +933,7 @@ class RulZLLMSuiteVision:
                 cache_mode, "llm_suite", frames,
                 dict(model=sent, thinking=level, system=system, prompt=text, max_tokens=tokens,
                      temperature=degrees, seed=number),
-                send)
+                send, digest=digest)
             answers.append(answer)
             thoughts.append(thought)
             if index in empty:

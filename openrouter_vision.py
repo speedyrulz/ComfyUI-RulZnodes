@@ -27,6 +27,7 @@ import time
 from email.utils import parsedate_to_datetime
 
 import requests
+from urllib3.exceptions import ReadTimeoutError
 
 import comfy.model_management
 
@@ -439,9 +440,17 @@ def _http_error(status, text, model, data_policy, wait=None):
     return RuntimeError(f"OpenRouter returned an error for {model} (HTTP {status}): {detail}")
 
 
+def is_read_timeout(exc):
+    """Whether `exc` is a read timeout. requests raises ReadTimeout while it waits for the reply's headers, but
+    a ConnectionError around urllib3's ReadTimeoutError when the wait runs out while the answer streams."""
+    if isinstance(exc, requests.ReadTimeout):
+        return True
+    return isinstance(exc, requests.ConnectionError) and any(isinstance(a, ReadTimeoutError) for a in exc.args)
+
+
 def _transport_error(exc, model):
     """The RuntimeError for an exception the worker met. Its text is not used: it may name the request."""
-    if isinstance(exc, requests.ReadTimeout):  # a ConnectTimeout is a ConnectionError: "could not reach" below
+    if is_read_timeout(exc):  # a ConnectTimeout is a ConnectionError: "could not reach" below
         return RuntimeError(f"OpenRouter did not answer for {model} in time (timed out after {TIMEOUT[1]} s). "
                             f"Try again, or pick another model.")
     if isinstance(exc, requests.ConnectionError):
@@ -880,6 +889,7 @@ class RulZOpenRouterVision:
             return ready[0]
 
         encode = run_encoder(lambda frame: encode_image(frame))  # the jobs hold every frame for the whole run, so a key cannot be reused by another tensor
+        digest = llm_cache.run_digests()  # each frame hashed once per run, however many prompts reuse it
         answers, thoughts, statuses = [], [], []
         for index, (text, system, frames, number) in enumerate(jobs):
             def send(index=index, text=text, system=system, frames=frames, number=number):
@@ -893,7 +903,7 @@ class RulZOpenRouterVision:
                 cache_mode, "openrouter", frames,
                 dict(model=model_id, thinking=level, system=system, prompt=text, max_tokens=tokens,
                      temperature=degrees, seed=number, data_policy=policy),
-                send)
+                send, digest=digest)
             answers.append(answer)
             thoughts.append(thought)
             if index in empty:
