@@ -146,6 +146,8 @@ function setup(node) {
     map: null,
     count: 0, // matches the server found, those at clicked points included
     detected: 0, // the first of them, found without a click: "each detected" takes only these
+    areas: null, // the pixels each match covers, in label order; null from a server that does not say
+    size: [0, 0], // the picture's own width and height; the label map is scaled down
     selected: new Set(),
     pointLabels: [],
     hover: 0,
@@ -163,7 +165,8 @@ function setup(node) {
   const root = document.createElement("div");
   root.style.cssText = "display:flex;flex-direction:column;width:100%;height:100%;min-height:0;gap:4px;";
   const bar = document.createElement("div");
-  bar.style.cssText = `display:flex;flex-wrap:wrap;align-content:flex-start;align-items:center;gap:4px 6px;height:${TOOLBAR_HEIGHT - 4}px;flex:none;overflow:hidden;font:12px sans-serif;`;
+  // The padding is room for the buttons' focus ring (2px, 2px away), and the bar grows when the buttons take two rows.
+  bar.style.cssText = `display:flex;flex-wrap:wrap;align-content:flex-start;align-items:center;gap:4px 6px;box-sizing:border-box;min-height:${TOOLBAR_HEIGHT - 4}px;padding:4px 4px 0;flex:none;font:12px sans-serif;`;
   const uploadBtn = document.createElement("button");
   uploadBtn.textContent = "Upload image";
   uploadBtn.title = "Upload an image to this node";
@@ -177,8 +180,9 @@ function setup(node) {
       "border:1px solid var(--border-color, #444);background:var(--comfy-input-bg, #222);color:var(--input-text, #ddd);";
   }
   const status = document.createElement("span");
-  status.style.cssText = "flex:1 1 100%;min-width:0;height:32px;line-height:16px;overflow:hidden;overflow-wrap:anywhere;opacity:0.85;";
-  // Screen readers announce each new status ("Found 3 people", errors) without a focus move.
+  // 2px closer to the buttons: with the room above them the bar stays as tall as it was.
+  status.style.cssText = "flex:1 1 100%;min-width:0;height:32px;margin-top:-2px;line-height:16px;overflow:hidden;overflow-wrap:anywhere;opacity:0.85;";
+  // Screen readers announce each new status ("3 found", errors) without a focus move.
   status.setAttribute("role", "status");
   status.setAttribute("aria-live", "polite");
   bar.append(uploadBtn, clearBtn, status);
@@ -189,7 +193,10 @@ function setup(node) {
   frame.style.cssText = "position:relative;flex:none;";
   const img = document.createElement("img");
   img.draggable = false;
-  img.style.cssText = "display:block;width:100%;height:100%;user-select:none;";
+  img.alt = "";
+  // Transparent text: a picture that cannot be shown keeps the broken-picture mark, without its alt text drawn
+  // over the node (the status line names the file).
+  img.style.cssText = "display:block;width:100%;height:100%;user-select:none;color:transparent;";
   const overlay = document.createElement("canvas");
   overlay.style.cssText = "position:absolute;inset:0;width:100%;height:100%;cursor:crosshair;";
   overlay.className = "rulz-ps-overlay";
@@ -197,7 +204,7 @@ function setup(node) {
   overlay.setAttribute("role", "group");
   overlay.setAttribute(
     "aria-label",
-    "Matches found in the picture. Arrow keys go through them, Enter selects one, Shift+Enter adds one."
+    "Matches found in the picture. Arrow keys go through them. Enter selects only that one, or deselects it if it is the only one. Shift+Enter adds or removes it."
   );
   frame.append(img, overlay);
   stage.append(frame);
@@ -232,6 +239,14 @@ function setup(node) {
 
   // "each detected": the run takes every match and does not look at the clicks.
   const everyMatch = () => widget("mode")?.value === "each detected";
+  const minShare = () => Math.max(0, Number(widget("min_area_percent")?.value) || 0);
+  // "each detected": whether the run takes this match, by the same test as _each_detected in person_select.py.
+  function isUsed(label) {
+    if (label > state.detected) return false;
+    if (!state.areas) return true;
+    const area = state.areas[label - 1];
+    return area > 0 && area >= (state.size[0] * state.size[1] * minShare()) / 100;
+  }
 
   // Fit the frame (image + overlay) inside the stage, keeping the image's shape.
   function layout() {
@@ -263,7 +278,7 @@ function setup(node) {
     for (let i = 0; i < map.labels.length; i++) {
       const label = map.labels[i];
       if (!label) continue;
-      const used = every ? label <= state.detected : state.selected.has(label - 1);
+      const used = every ? isUsed(label) : state.selected.has(label - 1);
       const c = used ? COLOR_SELECTED : label === state.hover ? COLOR_HOVER : COLOR_OTHER;
       const o = i * 4;
       data[o] = c[0];
@@ -307,12 +322,21 @@ function setup(node) {
     const n = state.selected.size;
     if (everyMatch()) {
       if (!count) return "Nothing found. Try a lower threshold.";
-      const min = Number(widget("min_area_percent")?.value) || 0;
-      const small = min > 0 ? ` Those under ${+min.toFixed(1)}% are left out.` : "";
-      return `${count} found, all used. Clicks do not count.${small}`;
+      // The pack was updated and ComfyUI not restarted yet: how big each match is, is not known here.
+      if (!state.areas && minShare()) return `${count} found. Clicks do not count. Those under ${+minShare().toFixed(2)}% are left out.`;
+      let used = 0;
+      for (let label = 1; label <= count; label++) if (isUsed(label)) used++;
+      const left = count - used;
+      if (!left) return `${count} found, all used. Clicks do not count.`;
+      // With min_area_percent at 0 only an empty mask is left out.
+      const share = +minShare().toFixed(2);
+      const why = share ? `under ${share}%` : "empty";
+      if (used) return `${count} found, ${used} used; ${left} ${left === 1 ? "is" : "are"} ${why} and left out. Clicks do not count.`;
+      const lower = share ? " Lower min_area_percent." : "";
+      return count === 1 ? `1 found, not used: it is ${why}.${lower}` : `${count} found, none used: all are ${why}.${lower}`;
     }
     if (state.pointLabels.some((i) => i < 0)) {
-      return `Nothing found at the red cross. Click the middle of the person.${n ? ` ${n} selected of ${count}.` : ""}`;
+      return `Nothing found at the red cross. Click the middle of what you want.${n ? ` ${n} selected of ${count}.` : ""}`;
     }
     if (!count) return "Nothing found. Try a lower threshold, or click the image.";
     return n ? `${n} selected of ${count}. Shift-click for more.` : `${count} found. Click one to select it.`;
@@ -322,14 +346,17 @@ function setup(node) {
     const image = imageWidget?.value;
     const model = widget("sam3_model")?.value;
     if (!image || !model) {
+      state.seq++; // an answer still on its way is for the picture that was here before
+      state.request?.abort();
       state.map = null;
+      state.areas = null;
       draw();
       setStatus(image ? "No checkpoint in models/checkpoints. Put a SAM 3 file there and press R." : "Upload an image to begin.", !!image);
       return;
     }
     const seq = ++state.seq;
     state.waiting = false;
-    setStatus(state.map ? "Updating..." : "Finding people (first run loads SAM 3)...");
+    setStatus(state.map ? "Updating..." : "Looking for matches (first run loads SAM 3)...");
     // The older request's answer would not be shown, and while it waits it holds one of the few
     // connections the browser opens to ComfyUI.
     state.request?.abort();
@@ -367,6 +394,8 @@ function setup(node) {
       state.pointLabels = data.point_labels;
       state.count = data.count;
       state.detected = data.n_detected;
+      state.areas = data.areas ?? null;
+      state.size = [data.width, data.height];
       draw();
       setStatus(describe(), state.pictureFailed);
       showPicture(); // the file may have been replaced since: these masks are for the new one
@@ -393,12 +422,14 @@ function setup(node) {
     if (url === state.pictureUrl) return;
     state.pictureUrl = url;
     state.pictureFailed = false;
+    img.alt = url ? name.split("/").pop() : "";
     if (url) img.src = url;
     else img.removeAttribute("src");
   }
 
   function showImage() {
     state.map = null;
+    state.areas = null;
     state.selected = new Set();
     state.pointLabels = [];
     draw();
@@ -592,8 +623,11 @@ function setup(node) {
     at = at < 0 ? (step > 0 ? 0 : all.length - 1) : (at + step + all.length) % all.length;
     state.hover = all[at].label;
     draw();
-    const chosen = state.selected.has(state.hover - 1) ? ", selected" : "";
-    setStatus(`Match ${at + 1} of ${all.length}${chosen}. Enter selects it, Shift+Enter adds it.`);
+    // What Enter and Shift+Enter do to this match: see pick().
+    const where = `Match ${at + 1} of ${all.length}`;
+    if (!state.selected.has(state.hover - 1)) setStatus(`${where}. Enter selects it, Shift+Enter adds it.`);
+    else if (state.selected.size === 1) setStatus(`${where}, selected. Enter deselects it.`);
+    else setStatus(`${where}, selected. Enter selects only this one, Shift+Enter deselects it.`);
   });
   overlay.addEventListener("blur", () => {
     if (!state.hover) return;

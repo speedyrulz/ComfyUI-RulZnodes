@@ -319,11 +319,13 @@ class RulZLateLoRAStart:
                 )}),
                 "noise_level": ("FLOAT", {"default": 0.96, "min": 0.0, "max": 1.0, "step": 0.005, "tooltip": (
                     "Used with 'noise level'. 1 is only noise and 0 is the finished picture. Lower holds the LoRA back "
-                    "longer: more variety between seeds, and less of the LoRA. 1 has it on from the first step."
+                    "longer: more variety between seeds, and less of the LoRA. 1 has it on from the first step. "
+                    "0 leaves it off for the whole run."
                 )}),
                 "skip_steps": ("INT", {"default": 1, "min": 0, "max": 10000, "tooltip": (
                     "Used with 'steps'. How many steps run without the LoRA, counted from the first step of the run. "
-                    "0 has it on from the first step."
+                    "0 has it on from the first step. As many as the run has steps, or more, leaves it off for the "
+                    "whole run."
                 )}),
             },
             "optional": {

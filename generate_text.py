@@ -947,7 +947,8 @@ class RulZGenerateText:
     RETURN_TYPES = ("STRING", "STRING")
     RETURN_NAMES = ("generated_text", "thinking")
     OUTPUT_TOOLTIPS = (
-        "The answers, one per request. Nodes connected here run once per answer.",
+        "The answers: one for each prompt and variation, and one for each image too when image_mode is 'one answer "
+        "per image'. They are ordered by prompt, then image, then variation. Nodes connected here run once per answer.",
         "The thinking the model showed, one per answer. Empty when it showed none.",
     )
     OUTPUT_IS_LIST = (True, True)

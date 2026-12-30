@@ -20,6 +20,13 @@ def _file_path(prompt_file):
     return os.path.join(folder_paths.get_input_directory(), prompt_file)
 
 
+def _not_found(prompt_file):
+    if not prompt_file:
+        return "RulZ Random Prompt Selector: no prompt file is selected. Press 'Browse for text file' to add one."
+    return (f"RulZ Random Prompt Selector: {prompt_file} was not found in the input folder. "
+            "Pick another file, or press 'Browse for text file' to add it again.")
+
+
 def _read_prompts(path):
     with open(path, "rb") as f:
         data = f.read()
@@ -75,11 +82,13 @@ def expand(text, rng):
             path = _wildcard_file(name)
             if path is None:
                 raise ValueError(
-                    f"Wildcard __{name}__: no {name.strip()}.txt in input/wildcards or input."
+                    f"RulZ Random Prompt Selector: wildcard __{name}__ has no file {name.strip()}.txt in "
+                    "input/wildcards or input. Add it, or take the wildcard out of the prompt."
                 )
             cache[name] = _read_prompts(path)
             if not cache[name]:
-                raise ValueError(f"Wildcard __{name}__: {name.strip()}.txt has no lines.")
+                raise ValueError(f"RulZ Random Prompt Selector: {name.strip()}.txt for wildcard __{name}__ has no "
+                                 "lines. Write one option per line in it.")
         return rng.choice(cache[name])
 
     for _ in range(MAX_DEPTH):
@@ -95,7 +104,8 @@ def expand(text, rng):
             return text
     if _CHOICE.search(text) or _WILDCARD.search(text):
         raise ValueError(
-            f"Wildcards still left after {MAX_DEPTH} levels (does a wildcard file name itself?): {text[:200]}"
+            f"RulZ Random Prompt Selector: wildcards are still left after {MAX_DEPTH} levels. A wildcard file "
+            f"probably names itself: {text[:200]}"
         )
     return text
 
@@ -141,15 +151,15 @@ class RandomPromptSelector:
         return {
             "required": {
                 "prompt_file": (_list_text_files(), {"tooltip": "A .txt file in the input folder with one prompt per line. Blank lines are skipped; every other line is a prompt. Press 'Browse for text file' to add one; it replaces a file with the same name in the input folder."}),
-                "seed": ("INT", {"default": 0, "min": 0, "max": 0xffffffffffffffff, "control_after_generate": True, "tooltip": "Picks the line: the same seed and file always give the same line. In sequential mode it is the line number, from 0."}),
+                "seed": ("INT", {"default": 0, "min": 0, "max": 0xffffffffffffffff, "control_after_generate": True, "tooltip": "Picks the line: the same seed and file always give the same line. In sequential mode it is the prompt number, counted from 0 without the blank lines."}),
             },
             # Optional and last, so workflows saved before they existed load unchanged.
             "optional": {
                 "mode": (MODES, {
                     "default": "random",
-                    "tooltip": "random: the seed picks a line at random. sequential: line number seed (from 0, "
-                               "wrapping at the end); set the seed's control after generate to increment to "
-                               "take the next line each run.",
+                    "tooltip": "random: the seed picks a line at random. sequential: the seed is the prompt number, "
+                               "from 0, starting over after the last one; set the seed's control after generate to "
+                               "increment to take the next prompt each run.",
                 }),
                 "wildcards": ("BOOLEAN", {
                     "default": False, "label_on": "expand", "label_off": "off",
@@ -173,6 +183,15 @@ class RandomPromptSelector:
     )
     FUNCTION = "select"
     CATEGORY = "RulZnodes"
+
+    @classmethod
+    def VALIDATE_INPUTS(cls, prompt_file):
+        # Naming `prompt_file` here makes ComfyUI skip its dropdown check for that input only, which would list
+        # every file instead of saying what is wrong. So the same check is made here, on a fresh list: nothing
+        # outside the input folder passes. No **kwargs: with them ComfyUI would skip the checks of every input.
+        if prompt_file is None or prompt_file in _list_text_files():  # None: connected
+            return True
+        return _not_found(prompt_file)
 
     @classmethod
     def IS_CHANGED(cls, prompt_file, seed, mode="random", wildcards=False):
@@ -199,8 +218,7 @@ class RandomPromptSelector:
         try:
             prompts = _read_prompts(_file_path(prompt_file))
         except FileNotFoundError:
-            raise ValueError(f"RulZ Random Prompt Selector: {prompt_file} was not found in the input folder. "
-                             "Pick another file, or press 'Browse for text file' to add it again.") from None
+            raise ValueError(_not_found(prompt_file)) from None
         if not prompts:
             raise ValueError(f"RulZ Random Prompt Selector: no prompts found in {prompt_file}. Write one prompt per line in "
                              "it, or pick another file.")

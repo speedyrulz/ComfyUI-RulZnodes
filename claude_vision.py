@@ -509,7 +509,9 @@ class RulZClaudeVision:
                 "prompt": ("STRING", {"multiline": True, "default": "",
                                       "tooltip": "What to ask. Wire a list of prompts to get an answer for each of them."}),
                 "max_tokens": ("INT", {"default": 16000, "min": 1, "max": 128000,
-                                       "tooltip": "The most tokens Claude may write, thinking included. A token is about three quarters of a word."}),
+                                       "tooltip": "The most tokens Claude may write, thinking included. A token is about three quarters of a word. "
+                                                  "Some older models need more for a high thinking level: the node then raises it and the "
+                                                  "status line says so."}),
                 "seed": ("INT", {"default": 0, "min": 0, "max": MAX_SEED, "control_after_generate": True,
                                  "tooltip": "Not sent to Claude, which has no seed. It only changes so you can force the node to run again. "
                                             "With 'control after generate' on randomize, every Run sends and bills a new request; "
@@ -552,7 +554,7 @@ class RulZClaudeVision:
     CATEGORY = "RulZnodes"
     DESCRIPTION = ("Send an image (or several), a system prompt and a prompt to Claude through the Anthropic API and get "
                    "its answer and a summary of its thinking. Needs an Anthropic API key and the anthropic Python package. "
-                   "Every run is billed to your Anthropic account.")
+                   "Each request it sends is billed to your Anthropic account.")
 
     def ask(self, model, thinking, system_prompt, prompt, max_tokens, seed, image=None, image_mode=None, api_key=None,
             cache=None):

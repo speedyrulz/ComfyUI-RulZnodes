@@ -22,7 +22,7 @@ function fixFileTypes(files) {
       try {
         Object.defineProperty(file, "type", { value: type, configurable: true });
       } catch (e) {
-        console.warn("[ImageLoadFilenameHEIC] could not tag file type", e);
+        console.warn("[RulZ Load Image (HEIC)] could not tag file type", e);
       }
     }
   }

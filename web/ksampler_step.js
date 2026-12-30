@@ -58,10 +58,17 @@ app.registerExtension({
         // Display only, as on RulZ Simple Load Image Batch.
         w = this.addWidget("text", "last run", "", () => {}, { serialize: false, read_only: true });
         w.onClick = () => {};
-        // Nodes 2.0 drops the "last run" label when a long sampler name leaves no room for it.
-        if (globalThis.LiteGraph?.vueNodesMode && this.size[0] < 340) this.setSize([340, this.size[1]]);
       }
       w.value = text;
+      // A long sampler name leaves no room for the "last run" label: Nodes 2.0 drops it, the classic view cuts it
+      // short. The classic view has room for about 20 characters at the default width. Only a longer text than any
+      // before widens the node, so one made narrower again stays so.
+      const longest = w.rulzLongest ?? (globalThis.LiteGraph?.vueNodesMode ? 0 : 20);
+      if (text.length > longest) {
+        w.rulzLongest = text.length;
+        const width = Math.max(340, 130 + 6.5 * text.length);
+        if (this.size[0] < width) this.setSize([width, this.size[1]]);
+      }
       const size = this.computeSize();
       this.setSize([Math.max(this.size[0], size[0]), Math.max(this.size[1], size[1])]);
       app.graph.setDirtyCanvas(true, true);

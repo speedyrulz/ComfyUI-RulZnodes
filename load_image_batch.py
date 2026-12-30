@@ -10,7 +10,7 @@ from PIL import Image
 
 import folder_paths
 
-from .image_utils import decode_image_file, image_extensions, say
+from .image_utils import ImageReadError, decode_image_file, image_extensions, say
 
 # Folders whose names start with these are not walked in recursive mode (hidden and
 # Windows system folders such as $RECYCLE.BIN), as in the Image Browser.
@@ -47,13 +47,13 @@ def _load_state():
         corrupt = path + ".corrupt-" + datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
         try:
             os.replace(path, corrupt)
-            say(f"[LoadImageBatchSimple] invalid progress {path} moved to {corrupt}: {e}")
+            say(f"[RulZ Simple Load Image Batch] invalid progress {path} moved to {corrupt}: {e}")
             return {}
         except OSError as move_error:
-            say(f"[LoadImageBatchSimple] could not move invalid progress {path} to {corrupt}: {move_error}")
+            say(f"[RulZ Simple Load Image Batch] could not move invalid progress {path} to {corrupt}: {move_error}")
             return None
     except OSError as e:
-        say(f"[LoadImageBatchSimple] could not read progress {path}; not saving progress: {e}")
+        say(f"[RulZ Simple Load Image Batch] could not read progress {path}; not saving progress: {e}")
         return None
 
 
@@ -72,7 +72,7 @@ def _save_state(state):
         return True
     except OSError as e:
         # Losing the bookmark is better than failing the run.
-        say(f"[LoadImageBatchSimple] could not save progress to {STATE_FILE}: {e}")
+        say(f"[RulZ Simple Load Image Batch] could not save progress to {STATE_FILE}: {e}")
         return False
     finally:
         if tmp is not None and os.path.exists(tmp):
@@ -102,6 +102,14 @@ def _typed_folder(text):
 def _resolve_dir(directory):
     """The directory as typed -> absolute path. Empty means ComfyUI's input folder."""
     return _typed_folder(directory) or folder_paths.get_input_directory()
+
+
+def _not_found(typed, resolved):
+    """The message for a folder that is not there. A path that was not typed in full gets a hint."""
+    plain = typed.strip().strip("\"'").strip()
+    if plain and not os.path.isabs(os.path.expanduser(plain)):
+        return f"Directory not found: {resolved}. Type the full path of the folder."
+    return f"Directory not found: {resolved}"
 
 
 def _natural_key(name):
@@ -212,7 +220,7 @@ class LoadImageBatchSimple:
     def INPUT_TYPES(cls):
         return {
             "required": {
-                "directory": ("STRING", {"default": "", "tooltip": "Folder to read. Empty = ComfyUI's input folder. ~ and quoted paths work."}),
+                "directory": ("STRING", {"default": "", "tooltip": "Folder to read, as a full path. Empty = ComfyUI's input folder. A path that is not full is looked up from the folder ComfyUI was started in (usually its program folder), not from input. ~ and quoted paths work."}),
                 "reset": ("BOOLEAN", {"default": False, "label_on": "restart", "label_off": "resume", "tooltip": "Off: continue from where the last run stopped (progress is remembered per folder). On: load the first image. While it is on, every run loads the first image, so turn it off again after one run."}),
                 "loop": ("BOOLEAN", {"default": True, "label_on": "wrap", "label_off": "stay", "tooltip": "What happens after the last image. On: start again from the first. Off: keep loading the last image."}),
             },
@@ -220,8 +228,8 @@ class LoadImageBatchSimple:
             "optional": {
                 "recursive": ("BOOLEAN", {
                     "default": False, "label_on": "subfolders", "label_off": "off",
-                    "tooltip": "Also read images in subfolders, in natural path order. Hidden folders and "
-                               "folders starting with $ are skipped.",
+                    "tooltip": "Also read the images in subfolders. Files and folders are sorted together by name, "
+                               "with img2 before img10. Folders whose names start with . or $ are skipped.",
                 }),
             },
         }
@@ -234,7 +242,7 @@ class LoadImageBatchSimple:
         "The file name with extension. With subfolders included, the path below the folder, e.g. 'trip/IMG_0042.heic'.",
         "How many images the folder has.",
         "The position of this image, from 0.",
-        "1 - alpha, so transparent areas are white. All black when the image has no transparency.",
+        "The image's mask: white where the image is transparent. All black when it has no transparency.",
         "The file name without folder or extension, e.g. 'IMG_0042'.",
     )
     FUNCTION = "load"
@@ -254,9 +262,9 @@ class LoadImageBatchSimple:
         # Only what is checked here: ComfyUI repeats the message for every input this takes.
         if directory is None:  # it comes from a connected node, so load() checks it
             return True
-        directory = _resolve_dir(directory)
+        typed, directory = directory, _resolve_dir(directory)
         if not os.path.isdir(directory):
-            return f"Directory not found: {directory}"
+            return _not_found(typed, directory)
         try:
             has_images = _has_images(directory, recursive is None or recursive)  # None: connected
         except OSError as e:
@@ -266,7 +274,7 @@ class LoadImageBatchSimple:
         return True
 
     def load(self, directory, reset, loop, recursive=False):
-        directory = _resolve_dir(directory)
+        typed, directory = directory, _resolve_dir(directory)
         try:
             files = _list_images(directory, recursive)
         except OSError as e:
@@ -275,7 +283,7 @@ class LoadImageBatchSimple:
         total = len(files)
         if total == 0:
             if not os.path.isdir(directory):
-                raise FileNotFoundError(f"Directory not found: {directory}")
+                raise FileNotFoundError(_not_found(typed, directory))
             raise FileNotFoundError(f"No images found in {directory}{'' if recursive else _SUBFOLDER_HINT}")
 
         names_key = key + "|names"
@@ -336,14 +344,16 @@ class LoadImageBatchSimple:
             if load_error is not None:
                 # the index the next run will really use (without loop it stays on the last image)
                 moves_on = not reset and min(next_index, total - 1) != index
+                # The line below says what to do, so only the decoder's own words are taken from a read error.
+                reason = load_error.detail if isinstance(load_error, ImageReadError) else load_error
                 raise RuntimeError(
-                    f"Could not load image {index + 1}/{total} '{filename}': {load_error}. "
+                    f"Could not load image {index + 1}/{total} '{filename}': {reason}. "
                     + ("The next run moves on to the next image." if moves_on
                        else "Remove or replace that file to go on.")
                 ) from load_error
 
         name = os.path.splitext(filename.rsplit("/", 1)[-1])[0]
-        say(f"[LoadImageBatchSimple] {index + 1}/{total}: {filename}")
+        say(f"[RulZ Simple Load Image Batch] {index + 1}/{total}: {filename}")
 
         text = f"{index + 1} / {total}  —  {filename}"
         if not save_progress:

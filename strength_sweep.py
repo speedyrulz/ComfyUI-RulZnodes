@@ -373,7 +373,8 @@ class RulZLabeledGrid:
             "optional": {
                 "labels": ("STRING", {"forceInput": True, "tooltip": (
                     "A text for each picture, shown under it, for example the label output of RulZ OFT + LoRA + "
-                    "LoKr Sweep. Long text is cut after 3 lines."
+                    "LoKr Sweep. Long text is cut after 3 lines. Give one for each picture, or one for each batch when "
+                    "a list of batches is connected. Extra ones are left out, and a picture without one stays blank."
                 )}),
             },
         }

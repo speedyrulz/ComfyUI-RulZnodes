@@ -538,7 +538,7 @@ def _http_error(status, text, model):
         return RuntimeError(f"RulZ LLM Suite refused the request for {model} (HTTP 409): {detail}")
     if status == 413:
         return RuntimeError("The images are too large for LLM Suite's 64 MiB request limit: send fewer or smaller "
-                            "images, or use one answer per image.")
+                            "images, or set image_mode to 'one answer per image'.")
     if status == 503:
         return RuntimeError(f"RulZ LLM Suite answered HTTP 503 for {model}: {detail}. The model was probably "
                             "unloaded just before the request. Load it again in LLM Suite, then run again.")
@@ -908,8 +908,9 @@ class RulZLLMSuiteVision:
         placed = []
 
         def setup():
-            # On the first request actually sent, so a run answered from the cache does not call the server (or fail
-            # when LLM Suite is off). The vision check runs once per run when any job has images, before that send.
+            # On the first request actually sent. A run answered from the cache skips this, but it has still asked the
+            # server for its models above, so it fails when LLM Suite is off. The vision check runs once per run when
+            # any job has images, before that send.
             if not placed:
                 if has_images:
                     _check_vision(base, key, sent, shown)

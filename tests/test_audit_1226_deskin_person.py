@@ -441,7 +441,7 @@ const scenarios = {
     return { url: url.replace(/&v=[^&]*/, ""), message, after, next: status.textContent };
   },
   async missingFile() {
-    newNode(); detect = async () => ({ ok: false, status: 400, json: async () => ({ error: "Image not found: gone.png" }) });
+    newNode(); detect = async () => ({ ok: false, status: 400, json: async () => ({ error: "'gone.png' was not found. Pick another image or upload it again." }) });
     pick("gone.png"); await wait(200); // the server's answer comes before the browser gives up
     img.answer("error"); img.answer("error");
     return status.textContent;
@@ -569,7 +569,7 @@ def test_page_asks_for_a_converted_picture_and_keeps_the_message_when_there_is_n
 
 
 def test_page_keeps_the_message_about_a_missing_file(browser):
-    assert browser["missingFile"] == "Image not found: gone.png"
+    assert browser["missingFile"] == "'gone.png' was not found. Pick another image or upload it again."
 
 
 def test_page_asks_for_pictures_before_previews(browser):
@@ -622,4 +622,4 @@ def test_page_says_that_each_detected_uses_every_match(browser):
 
 
 def test_page_says_that_a_click_found_nothing(browser):
-    assert browser["miss"] == "Nothing found at the red cross. Click the middle of the person."
+    assert browser["miss"] == "Nothing found at the red cross. Click the middle of what you want."
