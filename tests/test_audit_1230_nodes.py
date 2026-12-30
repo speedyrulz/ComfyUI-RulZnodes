@@ -10,6 +10,7 @@ import shutil
 import subprocess
 
 import pytest
+import torch
 
 from conftest import ROOT
 import test_audit_1226_deskin_person as deskin
@@ -62,6 +63,26 @@ def test_a_missing_picture_says_what_to_do_and_load_errors_arrive_unchanged(ps, 
 
     monkeypatch.setattr(ps.LoadImageWithFilenameHEIC, "load_image", damaged)
     assert _body(asyncio.run(ps.detect(_Request()))) == {"error": "a plain message from the loader"}
+
+
+def test_model_and_memory_errors_name_the_node_in_a_run_and_not_on_the_node(ps, monkeypatch, tmp_path, capsys):
+    checkpoint = tmp_path / "sdxl.safetensors"
+    checkpoint.write_bytes(b"x")
+    monkeypatch.setattr(ps.comfy.utils, "safetensors_header", lambda path: b'{"model.weight": {}}', raising=False)
+    for _ in range(2):  # the second time from memory, without reading the file
+        with pytest.raises(ValueError, match="^RulZ Person Select: Not a SAM 3 model: 'sdxl.safetensors'"):
+            ps._check_sam3("sdxl.safetensors", str(checkpoint))
+
+    def out_of_memory():
+        raise torch.cuda.OutOfMemoryError("CUDA out of memory. Tried to allocate 20 MiB.")
+
+    ps.sam.on_pass = out_of_memory
+    monkeypatch.setattr(ps, "_prepare", lambda handle: (torch.device("cpu"), torch.float32))
+    with pytest.raises(RuntimeError, match="^RulZ Person Select: Not enough free VRAM on "):
+        ps._resolve("a.png", "sam3", None, "person", 20, 0.5, [])
+    capsys.readouterr()
+    assert _body(asyncio.run(ps.detect(_Request())))["error"].startswith("Not enough free VRAM on ")
+    assert "preview failed: Not enough free VRAM on " in capsys.readouterr().out
 
 
 def test_a_damaged_picture_is_reported_under_this_node_and_not_another(ps, monkeypatch, tmp_path):
