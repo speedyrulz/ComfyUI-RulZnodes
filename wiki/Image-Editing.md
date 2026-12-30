@@ -77,7 +77,8 @@ Together they let you edit a person (or anything masked) at full resolution and 
   original image. To edit everyone in a photo one at a time and put them all back:
   **Person Select (each detected) → `each_mask` → Mask Intelligent Crop → your edit → Mask Stitch (combine_list on)**.
 - RGBA originals keep their alpha; an RGB edit is pasted into the colour channels only. A greyscale (1-channel)
-  edit is pasted as grey into all three colour channels.
+  edit is pasted as grey into all three colour channels. A colour edit on a greyscale (1-channel) original gives an
+  RGB image, so the edit keeps its colours.
 
 ## RulZ Resize Image Advanced
 

@@ -265,6 +265,10 @@ def _stitch_one(original, edited, crop_box, blend="mask", feather_px=16, grow_px
     """inplace: paste into `original` itself (it must be the caller's own tensor) where its
     batch already matches the edit's, instead of into a copy.
     box_mask: return (out, m, box) with only the crop-box mask, not a full-frame blend mask."""
+    if original.shape[-1] == 1 and edited.shape[-1] >= 3:
+        # One channel cannot hold the edit's colours: the result is RGB, with the original grey in all three.
+        original = original.expand(-1, -1, -1, 3)
+        inplace = False  # an expanded view: it needs its own copy
     _, height, width, channels = original.shape
     x0, y0, x1, y1 = _check_box(crop_box, height, width)
     bh, bw = y1 - y0, x1 - x0

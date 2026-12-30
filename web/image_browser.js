@@ -832,17 +832,46 @@ function targetNode(t) {
 
 const plural = (n, word = "image") => `${n} ${word}${n === 1 ? "" : "s"}`;
 
+// The images with their date and size read again where the search hides them: a search or refresh
+// renews only what it shows. What cannot be read, or not within `wait` ms, keeps what is known.
+async function withFreshDates(chosen, wait = 3000) {
+  const hidden = new Set(chosen.filter((i) => !shownPaths.has(i.path)));
+  const folders = new Set([...hidden].map((i) => i.path.slice(0, i.path.length - i.name.length)));
+  const fresh = new Map();
+  const reading = Promise.all(
+    [...folders].map(async (folder) => {
+      try {
+        const data = await responseData(await ask(`${ROUTE}/list?path=${encodeURIComponent(folder)}`));
+        for (const i of data.images) fresh.set(i.path, i);
+      } catch (e) {
+        console.warn(`[RulZ Image Browser] could not read ${folder} again`, e);
+      }
+    })
+  );
+  let timer; // a network folder that is asleep must not hold the images up
+  await Promise.race([reading, new Promise((done) => (timer = setTimeout(done, wait)))]);
+  clearTimeout(timer);
+  return chosen.map((i) => {
+    const now = hidden.has(i) && fresh.get(i.path);
+    return now ? { ...i, mtime: now.mtime, size: now.size } : i;
+  });
+}
+
 async function loadSelected() {
   const t = target;
-  // Selected images in the order shown, hidden by the search or not; a node that takes
-  // fewer gets the first ones, and only those are copied into the input folder.
-  let paths = [...selected.values()].sort(SORTS[sort].compare).map((i) => i.path);
-  if (!paths.length || busy) return;
-  const left = t.max ? Math.max(0, paths.length - t.max) : 0;
-  if (left) paths = paths.slice(0, t.max);
+  let chosen = [...selected.values()];
+  if (!chosen.length || busy) return;
+  const order = sort;
+  let paths = chosen.map((i) => i.path);
   busy = t;
   updateCount();
   try {
+    if (order !== "name") chosen = await withFreshDates(chosen);
+    // Selected images in the order shown, hidden by the search or not; a node that takes
+    // fewer gets the first ones, and only those are copied into the input folder.
+    paths = chosen.sort(SORTS[order].compare).map((i) => i.path);
+    const left = t.max ? Math.max(0, paths.length - t.max) : 0;
+    if (left) paths = paths.slice(0, t.max);
     const resp = await ask(`${ROUTE}/import`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -859,7 +888,8 @@ async function loadSelected() {
         toast("warn", `${t.title} takes ${plural(t.max)}: ${others}.`);
       }
       const failed = new Set(data.failed ?? []); // these stay selected, to try again
-      for (const p of [...selected.keys()]) if (!failed.has(p)) selected.delete(p);
+      // Not what was selected since: it was not sent.
+      for (const { path } of chosen) if (!failed.has(path)) selected.delete(path);
     }
     if (data.errors.length) {
       console.error("[RulZ Image Browser] could not load:", data.errors);
