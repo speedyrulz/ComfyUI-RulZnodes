@@ -124,3 +124,93 @@ console.log(JSON.stringify(seen));
     assert out == [["0selected", "Select images first.", True], ["2selected", "", False],
                    ["2selected", "1 not shown", False], ["2selected", "2 not shown", False],
                    ["2selected", "", False], ["2selected", "", False]]
+
+
+@needs_node
+def test_another_folder_does_not_show_the_last_ones_images_while_it_is_searched(tmp_path):
+    out = _run(tmp_path, SEARCH + r"""
+folders["D:/a"] = folderWith("D:/a");
+folders["D:/b"] = folderWith("D:/b");
+answer = found(["1.png", "x/2.png"]);
+await open("D:/a");
+await everywhere(true);
+const before = list.children.length;
+let finish;
+api.fetchApi = async (url, options) => (url.includes("/search?")
+  ? new Promise((done) => (finish = () => done({ ok: true, status: 200, json: async () => found(["3.png"]) }))) : listed(url, options));
+await open("D:/b");
+allButton.onclick({});
+const during = [list.textContent, count.textContent, loadButton.disabled];
+finish(); await wait();
+console.log(JSON.stringify({ before, during, after: list.children.length }));
+""")
+    assert out == {"before": 2, "during": ["Searching this folder and its subfolders...", "0selected", True], "after": 1}
+
+
+@needs_node
+def test_words_typed_just_before_another_change_are_searched_too(tmp_path):
+    out = _run(tmp_path, SEARCH + r"""
+folders["D:/a"] = folderWith("D:/a");
+await open("D:/a");
+await everywhere(true);
+const searched = [], passOn = api.fetchApi;
+api.fetchApi = (url, options) => { if (url.includes("/search?")) searched.push(new URLSearchParams(url.split("?")[1]).get("q")); return passOn(url, options); };
+searchInput.value = "beach"; searchInput.fire("input");
+bytesSelect.value = "small"; bytesSelect.onchange(); await wait();
+searchInput.value = "dog"; searchInput.fire("input");
+await open("D:/a"); await wait();
+console.log(JSON.stringify(searched));
+""")
+    assert out == ["beach", "dog"]
+
+
+@needs_node
+@pytest.mark.parametrize("subfolders", ["false", "true"])
+def test_images_go_in_the_order_shown_after_their_dates_changed(tmp_path, subfolders):
+    out = _run(tmp_path, SEARCH + r"""
+const dated = (times) => Object.entries(times).map(([name, mtime]) => ({ name, rel: name, path: `D:/a/${name}`, mtime, size: 1 }));
+const set = (times) => { answer = { ...found([]), images: dated(times) }; folders["D:/a"] = { ...folderWith("D:/a"), images: dated(times) }; };
+let sent;
+imported = (paths) => { sent = paths; return { files: paths.map((p) => p.split("/").pop()), errors: [] }; };
+set({ "1.png": 10, "2.png": 20 });
+await open("D:/a");
+await everywhere(SUB);
+sortSelect.value = "newest"; sortSelect.onchange();
+choose(2);
+set({ "1.png": 30, "2.png": 20 });
+await open("D:/a"); await wait();
+const seen = list.children.map((c) => c.title.split("\n")[0]);
+pick("batch"); await loadSelected();
+console.log(JSON.stringify({ shown: seen, sent }));
+""".replace("SUB", subfolders))
+    assert out == {"shown": ["1.png", "2.png"], "sent": ["D:/a/1.png", "D:/a/2.png"]}
+
+
+def test_the_search_never_looks_behind_a_link_to_a_folder(places, monkeypatch):  # noqa: F811
+    """It may lead to a network folder that is slow or gone."""
+    mod = load("image_browser")
+
+    class Link:
+        name, path = "elsewhere", os.path.join(places["input"], "elsewhere")
+
+        def is_symlink(self):
+            return True
+
+        def is_dir(self, follow_symlinks=True):
+            assert not follow_symlinks, "looked behind the link"
+            return False
+
+        def stat(self, follow_symlinks=True):
+            raise AssertionError("looked behind the link")
+
+        is_file = stat
+
+    class Listing(list):
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_):
+            pass
+
+    monkeypatch.setattr(mod.os, "scandir", lambda path: Listing([Link()]))
+    assert mod._search(places["input"])["images"] == []

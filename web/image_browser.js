@@ -692,15 +692,19 @@ async function open(path) {
   const active = document.activeElement;
   // For the keyboard only: after a click, Space must still pan ComfyUI's canvas.
   const keepFocus = (dirList.contains(active) || list.contains(active) || active === upButton) && active.matches(":focus-visible");
-  if (data.path !== dir) selected.clear();
+  if (data.path !== dir) {
+    selected.clear();
+    images = []; // or a subfolder search would leave the last folder's thumbnails up, to pick and send, until it is done
+  }
   dir = data.path;
   limited = !!data.limited;
   parent = data.parent;
   listing = data.images;
   unreadable = data.unreadable ?? 0;
-  const present = new Set(listing.map((i) => i.path));
+  const present = new Map(listing.map((i) => [i.path, i]));
   for (const [p, image] of [...selected]) {
-    if (!(image.rel ?? image.name).includes("/") && !present.has(p)) selected.delete(p);
+    if (present.has(p)) selected.set(p, present.get(p)); // its date or size may be new, and images are sent in that order
+    else if (!(image.rel ?? image.name).includes("/")) selected.delete(p);
   }
 
   pathInput.value = dir;
@@ -727,6 +731,7 @@ async function open(path) {
 // date and file-size menus. The thumbnails shown stay (dimmed) until the answer is in.
 async function searchSubfolders() {
   clearTimeout(searchTimer);
+  searchText = searchInput.value; // also what was typed a moment ago, which the timer had not applied yet
   const id = ++searchId;
   if (!dir) return;
   searching = true;
@@ -750,6 +755,7 @@ async function searchSubfolders() {
   searching = false;
   searchInfo = data;
   images = data.images;
+  for (const i of images) if (selected.has(i.path)) selected.set(i.path, i); // as in open(): the newest date and size
   sortImages();
   renderImages();
   showCount();

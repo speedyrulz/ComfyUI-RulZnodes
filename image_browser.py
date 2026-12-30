@@ -281,7 +281,9 @@ def _search(path, terms=(), since=None, before=None, min_size=None, max_size=Non
             if name.startswith((".", "$")):
                 continue
             try:
-                if entry.is_dir():
+                # Without following links: one can lead to a network folder that is slow, gone, or none of this
+                # request's business.
+                if entry.is_dir(follow_symlinks=False):
                     if not _is_link(entry):
                         name.encode("utf-8")
                         subfolders.append(entry)
