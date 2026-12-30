@@ -324,6 +324,8 @@ def _list(path, typed="", folders=None):
     _check_allowed(path, folders)
     path = _load_image_batch._typed_folder(typed) or path
     _check_allowed(path, folders)
+    if path and os.path.isfile(path):  # only after the check: others must not learn what files are elsewhere
+        raise NotADirectoryError(path)
     if path and not os.path.isdir(path):
         raise FileNotFoundError(path)
     listing = _scan(path)
@@ -346,7 +348,9 @@ async def list_directory(request):
         return web.json_response(await loop.run_in_executor(None, _list, path, request.rel_url.query.get("path", ""),
                                                           _allowed_folders(request)))
     except FileNotFoundError:
-        return _error(404, f"Folder not found: {path}")
+        return _error(404, f"Folder not found: {path}. Check the path.")
+    except NotADirectoryError:
+        return _error(404, f"That is a file, not a folder: {path}. Type the folder it is in.")
     except PermissionError as e:
         # One from the system has a number; the other is _check_allowed's.
         return _error(403, f"No permission to read: {path}" if e.errno else str(e))

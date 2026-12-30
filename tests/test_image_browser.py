@@ -169,6 +169,7 @@ const el = () => ({{dataset: {{}}, replaceChildren() {{}}, contains: () => false
 const dirList = el(), list = el(), document = {{activeElement: null}}, focusLost = () => false;
 const ask = (url) => api.fetchApi(url);
 const h = el, count = el(), loadButton = el(), noneButton = el(), allButton = el(), upButton = el();
+const reason = el(), showPathEnd = () => {{}};
 const pathInput = {{value: ""}};
 const selected = new Set(), shown = [], ROUTE = "", STORE_DIR = "";
 let dir = "D:/A", parent = null, images = [], busy = false, opening = false, requestId = 0;

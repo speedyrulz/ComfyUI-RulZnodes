@@ -1,5 +1,6 @@
 import { app } from "../../scripts/app.js";
 import { ComfyWidgets } from "../../scripts/widgets.js";
+import { setUpAnswerBox } from "./answer_box.js";
 
 // "RulZ Grok Vision": after a run, shows Grok's answers on the node itself. The backend
 // returns one status line per request (model that answered, thinking, tokens, cost, notes) in `ui.text`
@@ -12,12 +13,7 @@ function getOrCreateWidget(node) {
   if (widget) return widget;
 
   widget = ComfyWidgets["STRING"](node, WIDGET_NAME, ["STRING", { multiline: true }], app).widget;
-  // Frontends that draw text widgets without a DOM text box (Vue nodes mode) have no inputEl.
-  if (widget.inputEl) {
-    widget.inputEl.readOnly = true;
-    widget.inputEl.style.opacity = 0.75;
-    widget.inputEl.placeholder = "the answers appear here after a run";
-  }
+  setUpAnswerBox(widget, { label: "Answers (after a run)", hint: "The answers appear here after a run." });
   widget.options = widget.options || {};
   widget.options.read_only = true;
   // Room for the status line and some lines of the answer. A saved node keeps its size until it shows an answer.

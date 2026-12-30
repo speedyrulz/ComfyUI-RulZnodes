@@ -245,7 +245,7 @@ def test_a_folder_from_a_connected_node_passes_the_check(batch, tmp_path):
     batch.folder.rename(tmp_path / "outer" / "pics")
     assert node.VALIDATE_INPUTS(str(tmp_path / "outer"), None) is True
     assert "No images found" in node.VALIDATE_INPUTS(str(tmp_path / "outer"), False)
-    with pytest.raises(FileNotFoundError, match="Directory not found: .*gone"):
+    with pytest.raises(FileNotFoundError, match="Folder not found: .*gone"):
         node().load(str(tmp_path / "gone"), False, False)
 
 

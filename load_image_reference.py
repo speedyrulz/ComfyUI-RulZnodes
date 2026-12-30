@@ -24,6 +24,17 @@ def _slot_tooltip(i):
     return f"Image file for output image_{i}, from ComfyUI's input folder. Used when count is {i} or more."
 
 
+def _slot_problem(count, slots):
+    """What is wrong with the first `count` slots, or None."""
+    for i, name in enumerate(SLOT_NAMES[:count], start=1):
+        value = slots.get(name)
+        if not isinstance(value, str) or not value:
+            return f"Image {i}: no image file selected. Pick or upload one" + (", or lower count." if i > 1 else ".")
+        if not folder_paths.exists_annotated_filepath(value):
+            return f"Image {i}: '{value}' was not found in ComfyUI's input folder. Pick another file or upload it again."
+    return None
+
+
 class LoadImageReferenceHEIC:
     """Several RulZ Load Image (HEIC) loaders in one node, for reference images.
     `count` slots are shown, validated, hashed and loaded; the frontend
@@ -57,6 +68,10 @@ class LoadImageReferenceHEIC:
 
     def load_images(self, count=1, **slots):
         count = _count_of(count)
+        # Again here: a count wired from another node is not known when the inputs are validated.
+        problem = _slot_problem(count, slots)
+        if problem:
+            raise ValueError(f"RulZ Load Image (HEIC) - Reference: {problem}")
         loader = LoadImageWithFilenameHEIC()
         progress = comfy.utils.ProgressBar(count)
         out = []
@@ -67,13 +82,15 @@ class LoadImageReferenceHEIC:
             comfy.model_management.throw_exception_if_processing_interrupted()
             # Same loading as the single node (frames, EXIF, MPO, 16-bit); its mask
             # and filename are not used here.
+            loader.node_label = f"RulZ Load Image (HEIC) - Reference: Image {i}"
             out.append(loader.load_image(slots[name])[0])
             progress.update(1)
         return tuple(out)
 
     @classmethod
     def IS_CHANGED(cls, count=1, **slots):
-        count = _count_of(count)
+        # None: count comes from a connected node, so any slot may be loaded.
+        count = MAX_SLOTS if count is None else _count_of(count)
         m = hashlib.sha256()
         m.update(str(count).encode())
         for name in SLOT_NAMES[:count]:
@@ -81,7 +98,7 @@ class LoadImageReferenceHEIC:
             m.update(f"\0{name}\0{value}\0".encode("utf-8", "replace"))
             try:
                 hash_file(m, folder_paths.get_annotated_filepath(value))
-            except (OSError, TypeError, ValueError, KeyError):
+            except (OSError, TypeError, ValueError, KeyError, AttributeError):  # AttributeError: no file
                 # Validation reports a missing file; nothing to hash here.
                 m.update(b"\0missing")
         return m.hexdigest()
@@ -92,18 +109,13 @@ class LoadImageReferenceHEIC:
     @classmethod
     def VALIDATE_INPUTS(cls, count=1, **slots):
         try:
-            n = int(count)
+            # None: count comes from a connected node. There is always slot 1; load_images() checks the rest.
+            n = 1 if count is None else int(count)
         except (TypeError, ValueError):
             return f"Invalid count: {count}"
         if not 1 <= n <= MAX_SLOTS:
             return f"Count must be from 1 to {MAX_SLOTS}, not {n}"
-        for i, name in enumerate(SLOT_NAMES[:n], start=1):
-            value = slots.get(name)
-            if not isinstance(value, str) or not value:
-                return f"Image {i}: no image file selected. Pick or upload one, or lower count."
-            if not folder_paths.exists_annotated_filepath(value):
-                return f"Image {i}: '{value}' was not found in ComfyUI's input folder. Pick another file or upload it again."
-        return True
+        return _slot_problem(n, slots) or True
 
 
 NODE_CLASS_MAPPINGS = {"LoadImageReferenceHEIC": LoadImageReferenceHEIC}

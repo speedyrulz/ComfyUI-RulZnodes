@@ -1,5 +1,6 @@
 import { app } from "../../scripts/app.js";
 import { ComfyWidgets } from "../../scripts/widgets.js";
+import { setUpAnswerBox } from "./answer_box.js";
 
 // Shows the computed output resolution on the "RulZ Resize Image Advanced" node
 // after it executes (the backend returns it via the node's `ui.text` output).
@@ -23,13 +24,10 @@ function getOrCreateWidget(node) {
     if (widget) return widget;
 
     widget = ComfyWidgets["STRING"](node, WIDGET_NAME, ["STRING", { multiline: true }], app).widget;
-    // Frontends that draw text widgets without a DOM text box (Vue nodes mode) have no inputEl.
+    setUpAnswerBox(widget, { label: "Output size (after a run)", hint: "The output size appears here after a run." });
     if (widget.inputEl) {
-        widget.inputEl.readOnly = true;
-        widget.inputEl.style.opacity = 0.7;
         widget.inputEl.style.textAlign = "center";
         widget.inputEl.style.fontWeight = "bold";
-        widget.inputEl.placeholder = "Output resolution (run to compute)";
     }
     widget.options = widget.options || {};
     widget.options.read_only = true;

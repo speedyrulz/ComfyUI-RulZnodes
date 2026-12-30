@@ -36,14 +36,19 @@ function openPicker(node) {
   input.onchange = async () => {
     const file = input.files?.[0];
     if (!file) return;
+    // A toast, not alert(): alert() blocks the whole page until it is dismissed.
+    const toast = (severity, detail) =>
+      app.extensionManager?.toast?.add?.({ severity, summary: "RulZ Random Prompt Selector", detail, life: 8000 });
+    // The file dialog lets any file through; the run would only fail later, with ComfyUI's own list error.
+    if (!/\.txt$/i.test(file.name)) {
+      toast("warn", `${file.name} is not a .txt file. Pick a text file with one prompt per line.`);
+      return;
+    }
     try {
       selectFile(node, await uploadFile(file));
     } catch (e) {
-      console.error(`[RandomPromptSelector] upload of ${file.name} failed`, e);
-      // A toast, not alert(): alert() blocks the whole page until it is dismissed.
-      const detail = `Could not upload ${file.name}: ${e.message}`;
-      const toast = app.extensionManager?.toast;
-      if (toast?.add) toast.add({ severity: "error", summary: "RulZ Random Prompt Selector", detail, life: 8000 });
+      console.error(`[RulZ Random Prompt Selector] upload of ${file.name} failed`, e);
+      toast("error", `Could not upload ${file.name}: ${e.message}`);
     }
   };
   input.click();

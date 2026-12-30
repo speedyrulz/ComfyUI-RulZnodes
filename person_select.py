@@ -276,7 +276,7 @@ def _text_encoder_options():
 
 
 def _not_sam3(name):
-    return (f"Not a SAM 3 model: '{name}'. Pick a SAM 3 or SAM 3.1 checkpoint in sam3_model. If you have none, put one "
+    return (f"{_NAME}Not a SAM 3 model: '{name}'. Pick a SAM 3 or SAM 3.1 checkpoint in sam3_model. If you have none, put one "
             "in models/checkpoints and press R.")
 
 
@@ -396,10 +396,18 @@ def _encode(handle, text):
     return cond
 
 
+_NAME = "RulZ Person Select: "  # how an error in a run starts
+
+
+def _on_node(error):
+    """An error's text for the status line on the node itself, which does not need the node's name."""
+    return str(error).removeprefix(_NAME)
+
+
 def _image_path(name):
     """Annotated image name -> absolute path inside ComfyUI's input/output/temp."""
     if not isinstance(name, str) or not name.strip():
-        raise FileNotFoundError("No image selected")
+        raise FileNotFoundError(_NAME + "no image is selected. Pick or upload one.")
     path = os.path.abspath(folder_paths.get_annotated_filepath(name))
     bases = (
         folder_paths.get_input_directory(),
@@ -407,7 +415,7 @@ def _image_path(name):
         folder_paths.get_temp_directory(),
     )
     if not any(path.startswith(os.path.abspath(b) + os.sep) for b in bases) or not os.path.isfile(path):
-        raise FileNotFoundError(f"Image not found: {name}")
+        raise FileNotFoundError(f"{_NAME}'{name}' was not found. Pick another image or upload it again.")
     return path
 
 
@@ -601,7 +609,9 @@ def _cached_image(path, image_name):
     if cached is None:
         for old in [k for k in _images if k[0] == path]:
             del _images[old]  # the file has changed since
-        loaded = LoadImageWithFilenameHEIC().load_image(image_name, first_frame_only=True)[0]
+        loader = LoadImageWithFilenameHEIC()
+        loader.node_label = "RulZ Person Select"  # the node an error about the picture is on
+        loaded = loader.load_image(image_name, first_frame_only=True)[0]
         cached = _CachedImage(loaded)
         _images[key] = cached
     _images.move_to_end(key)
@@ -821,7 +831,7 @@ def _resolve(image_name, model_name, device, prompt, max_detections, threshold, 
             with torch.cuda.device(run_on):
                 torch.cuda.empty_cache()
     raise RuntimeError(
-        f"Not enough free VRAM on {run_on} for SAM 3. A workflow running on it, or a model an earlier workflow "
+        f"{_NAME}Not enough free VRAM on {run_on} for SAM 3. A workflow running on it, or a model an earlier workflow "
         "left loaded, is holding the memory. Set device to another GPU, wait until the running workflow has "
         "finished, or free VRAM by unloading models (Unload Models / Free model and node cache)."
     )
@@ -954,6 +964,7 @@ def _preview(body, device, request):
                 "selected": result["selected"],
                 "point_labels": result["point_labels"],
                 "labels": _labels_url(result),
+                "areas": [int(m.area) for m in result["masks"]],  # pixels, in label order
             }
         finally:
             _tls.preview = False
@@ -987,10 +998,10 @@ async def detect(request):
     except _Busy:
         return web.json_response({"error": "busy"}, status=409)
     except FileNotFoundError as e:
-        return web.json_response({"error": str(e)}, status=404)
+        return web.json_response({"error": _on_node(e)}, status=404)
     except Exception as e:
-        print(f"[RulZ Person Select] preview failed: {e}")
-        return web.json_response({"error": str(e)}, status=500)
+        print(f"[RulZ Person Select] preview failed: {_on_node(e)}")
+        return web.json_response({"error": _on_node(e)}, status=500)
 
 
 MODES = ["clicked", "each detected"]
@@ -1080,7 +1091,7 @@ class RulZPersonSelect:
         each = _mode(mode) == "each detected"
         points = [] if each else _parse_points(selection)
         if not each and not points:
-            raise ValueError("RulZ Person Select: nothing is selected. Click a person on the node's preview first.")
+            raise ValueError("RulZ Person Select: nothing is selected. Click what you want on the node's picture first.")
         target = _target_device(device)
         with _lock:
             result = _resolve(image, sam3_model, target, prompt, max_detections, threshold, points)
@@ -1098,7 +1109,7 @@ class RulZPersonSelect:
             selected = result["selected"]
             if not selected:
                 raise ValueError("RulZ Person Select: SAM 3 found nothing at the clicked point. "
-                                 "Click another part of the person, or lower threshold.")
+                                 "Click the middle of what you want, or lower threshold.")
             # One mask per clicked person, in the order they were first clicked.
             order = list(dict.fromkeys(i for i in result["point_labels"] if i >= 0))
         chosen = torch.zeros(size, dtype=torch.bool)

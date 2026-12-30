@@ -38,7 +38,7 @@ images in one latent are made sparse together.
 |---|---|
 | `model` | A Qwen Image 2.1 model. Other models are not made sparse: their attention runs dense as described below (SageAttention where it applies), and the console says so. |
 | `tau` | Share of the estimated attention kept. 0.9 to 1, default `0.99`, which matched plain SageAttention's quality in testing; lower is faster and less exact. |
-| `dense_layers` | Transformer blocks that always run dense, e.g. `0, 30-31`. Default `0`: block 0 attends almost everywhere. |
+| `dense_layers` | Transformer blocks that always run dense, e.g. `0, 30-31`. Default `0`: block 0 attends almost everywhere. Use numbers from 0 and ranges; the console warns about text it cannot read. |
 
 **Output:** `model`.
 
@@ -161,7 +161,7 @@ Connect the sweep's `label` output to the grid's `labels` input.
 
 - With **all together**, a value of 0 gives the model without the adapter, which is handy as a first picture to
   compare with. With one part only, 0 turns just that part off.
-- Use the same fixed seed for every picture: set the KSampler's seed to **fixed**. One queue already uses one seed for
+- Use the same fixed seed for every picture: set the KSampler's `control after generate` to **fixed**. One queue already uses one seed for
   all values.
 - Each value takes one full render, so 4 values take about 4 times as long as one. The file itself is read once.
 - The models are separate: no value carries anything over from the one before, and the input model is not changed.
@@ -185,8 +185,8 @@ A speed LoRA (Lightning, Turbo) has to be on for every step. Load it after this 
 |---|---|
 | `model` | The model with the LoRAs on it, from the last LoRA loader. |
 | `start_by` | **noise level** (default): the LoRA starts at the first step at or below `noise_level`, whatever the number of steps. **steps**: it starts after `skip_steps` steps, which is easier to set with few steps. |
-| `noise_level` | Used with **noise level**. `1` is only noise and `0` is the finished picture. Default `0.96`. Lower holds the LoRA back longer: more variety, and less of the LoRA. `1` has it on from the first step. |
-| `skip_steps` | Used with **steps**. How many steps run without the LoRA. Default `1`. `0` has it on from the first step. |
+| `noise_level` | Used with **noise level**. `1` is only noise and `0` is the finished picture. Default `0.96`. Lower holds the LoRA back longer: more variety, and less of the LoRA. `1` has it on from the first step. `0` leaves it off for the whole run. |
+| `skip_steps` | Used with **steps**. How many steps run without the LoRA. Default `1`. `0` has it on from the first step. As many as the run has steps, or more, leaves it off for the whole run. |
 | `base_model` | Optional, for LoRAs in front of this node that should stay on for every step. Load those first and the late ones after them, and connect the output between the two. Not connected: everything merged into the model in front of this node starts late. |
 
 **Output:** `MODEL`, for the sampler.

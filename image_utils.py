@@ -6,7 +6,7 @@ import sys
 
 import numpy as np
 import torch
-from PIL import Image, ImageFile, ImageOps, ImageSequence
+from PIL import Image, ImageFile, ImageOps, ImageSequence, UnidentifiedImageError
 
 import node_helpers
 
@@ -18,7 +18,7 @@ try:
 except ImportError:
     HEIF_AVAILABLE = False
     print(
-        "[ImageLoadFilenameHEIC] pillow-heif is not installed; HEIC/HEIF files "
+        "[RulZ Load Image (HEIC)] pillow-heif is not installed; HEIC/HEIF files "
         "cannot be loaded. Run: pip install pillow-heif"
     )
 
@@ -100,6 +100,23 @@ def _heif_cut_off(path):
     return False
 
 
+class ImageReadError(ValueError):
+    """A file that cannot be read as an image. `detail` is what the decoder said."""
+
+    def __init__(self, path, error):
+        self.detail = str(error).strip()
+        # Pillow's "cannot identify image file" says nothing new, and repeats the whole path.
+        more = "" if isinstance(error, UnidentifiedImageError) else f" ({self.detail})"
+        super().__init__(
+            f"{os.path.basename(str(path))} could not be read as an image. The file is damaged, incomplete or not "
+            f"really an image: replace it or pick another file.{more}"
+        )
+
+
+class CutOffHeicError(ValueError):
+    """A damaged or cut-off HEIC picture. Its own message already says what to do."""
+
+
 def _load_heif(frame, path):
     """Decode a HEIC picture without ComfyUI's lenient retry: in that mode pillow-heif answers a file
     whose picture data is cut off with a black picture instead of an error."""
@@ -110,8 +127,8 @@ def _load_heif(frame, path):
             raise ValueError("the file ends too early")
         frame.load()
     except (OSError, EOFError, ValueError, RuntimeError, SyntaxError) as e:
-        raise ValueError(
-            f"{path} is damaged or was not copied completely, so its picture cannot be read. "
+        raise CutOffHeicError(
+            f"{os.path.basename(str(path))} is damaged or was not copied completely, so its picture cannot be read. "
             f"Copy the file again from where it came from ({str(e).strip()})"
         ) from e
     finally:
@@ -128,6 +145,19 @@ def decode_image_file(path, first_frame_only=False):
     """
     if os.path.splitext(str(path))[1].lower() in HEIF_EXTENSIONS and not HEIF_AVAILABLE:
         raise RuntimeError(f"HEIC/HEIF images need pillow-heif: pip install pillow-heif ({path})")
+    try:
+        return _decode(path, first_frame_only)
+    except CutOffHeicError:
+        raise
+    except (OSError, EOFError, SyntaxError, ValueError, struct.error, IndexError) as e:
+        # What Pillow raises for a bad file. An error with an errno (no such file, no rights, a disk that
+        # cannot be read) is about the file system, not about the picture.
+        if isinstance(e, OSError) and e.errno is not None:
+            raise
+        raise ImageReadError(path, e) from e
+
+
+def _decode(path, first_frame_only):
     img = node_helpers.pillow(Image.open, path)
     try:
         output_images = []

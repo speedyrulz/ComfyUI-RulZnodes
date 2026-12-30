@@ -196,6 +196,8 @@ def pad_image(image, left, right, top, bottom, color, pad_mode, mask=None):
 
 def _upscale(samples, width, height, method):
     """common_upscale without a crop that always returns [B, C, H, W]."""
+    if samples.shape[0] == 0:
+        method = "bilinear"  # lanczos goes frame by frame and fails when there are none
     if method != "lanczos" or samples.shape[1] != 1:
         return common_upscale(samples, width, height, method, crop="disabled")
     # One channel: ComfyUI's lanczos fails before 0.9.2, swaps width and height from 0.9.2 to 0.22.3 and
@@ -237,8 +239,8 @@ class ResizeImageV2Advanced:
             "required": {
                 "image_1": ("IMAGE", {"tooltip": "The image that gets resized."}),
                 "use_input_size": (s.input_size_modes, {"default": "off", "tooltip": "Use image_1's or image_2's width and height as the width/height settings (image_2 is only used for its size). Combined with divisible_by this outputs the closest valid resolution to that image."}),
-                "width": ("INT", {"default": 512, "min": 0, "max": MAX_RESOLUTION, "step": 1, "tooltip": "Target width in pixels. 0 means automatic: with resize, pad and total_pixels it follows image_1's aspect ratio from height; with stretch and crop it keeps image_1's own width. If both width and height are 0, the target is image_1's size."}),
-                "height": ("INT", {"default": 512, "min": 0, "max": MAX_RESOLUTION, "step": 1, "tooltip": "Target height in pixels. 0 means automatic: with resize, pad and total_pixels it follows image_1's aspect ratio from width; with stretch and crop it keeps image_1's own height. If both width and height are 0, the target is image_1's size."}),
+                "width": ("INT", {"default": 512, "min": 0, "max": MAX_RESOLUTION, "step": 1, "tooltip": "Target width in pixels. 0 means automatic: it follows image_1's aspect ratio from height. Only with keep_proportion on stretch or crop and upscale_mode disabled does it keep image_1's own width instead. If both width and height are 0, the target is image_1's size."}),
+                "height": ("INT", {"default": 512, "min": 0, "max": MAX_RESOLUTION, "step": 1, "tooltip": "Target height in pixels. 0 means automatic: it follows image_1's aspect ratio from width. Only with keep_proportion on stretch or crop and upscale_mode disabled does it keep image_1's own height instead. If both width and height are 0, the target is image_1's size."}),
                 "upscale_mode": (s.upscale_modes, {"default": "disabled", "tooltip": "disabled: use width/height as-is.\nupscale_by: multiply both edges of the target size.\ntotal_megapixels: scale the target size to the nearest total pixel count."}),
                 "upscale_by": ("FLOAT", {"default": 1.0, "min": 0.01, "max": 100.0, "step": 0.01, "tooltip": "Edge multiplier used when upscale_mode is 'upscale_by'."}),
                 "total_megapixels": ("FLOAT", {"default": 1.0, "min": 0.01, "max": 1000.0, "step": 0.01, "tooltip": "Target total pixel count in megapixels (1 MP = 1024*1024 px) used when upscale_mode is 'total_megapixels'."}),
@@ -273,16 +275,14 @@ class ResizeImageV2Advanced:
     CATEGORY = "RulZnodes"
     # ComfyUI then sends the resolution text again when it takes the node from its cache.
     HAS_INTERMEDIATE_OUTPUT = True
-    DESCRIPTION = """
-Resizes the image to the specified width and height.
+    DESCRIPTION = """Resizes the image to the specified width and height.
 Size can be taken from image_1 or image_2 (use_input_size), multiplied
 (upscale_by) or fitted to a total pixel count (total_megapixels).
 scale_direction can limit those two to downscaling only or upscaling
 only, relative to image_1's size.
 flip_horizontal mirrors the image and its mask left to right.
 All target sizes are rounded to the nearest multiple of divisible_by.
-The resulting output resolution is shown on the node.
-"""
+The resulting output resolution is shown on the node."""
 
     # ------------------------------------------------------------------
     def compute_target_size(self, W, H, width, height, use_input_size, upscale_mode, upscale_by, total_megapixels, divisible_by, W2=None, H2=None, scale_direction="both"):
@@ -591,7 +591,7 @@ The resulting output resolution is shown on the node.
                         except Exception:
                             pass
                     else:
-                        logging.info(f"[ResizeImageV2Advanced] batch {current_batch}/{total_batches} · images {end_idx}/{B}")
+                        logging.info(f"[RulZ Resize Image Advanced] batch {current_batch}/{total_batches} · images {end_idx}/{B}")
                 if shared_mask and pillarbox_blur and pad_left + pad_right + pad_top + pad_bottom > 0:
                     out_mask = out_mask[:1].repeat(B, 1, 1)     # this mode gives a mask per frame
         finally:

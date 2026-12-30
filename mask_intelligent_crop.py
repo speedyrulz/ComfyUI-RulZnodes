@@ -269,7 +269,7 @@ class MaskIntelligentCrop:
                 }),
                 "aspect_limit": (list(ASPECT_LIMITS.keys()), {
                     "default": "2:3 / 3:2",
-                    "tooltip": "Never crop more elongated than this ratio. A crop that would be taller than 2:3 is widened, one wider than 3:2 is heightened. The crop is only ever grown, never shrunk.",
+                    "tooltip": "Keeps the crop from being longer or wider than this shape: a crop that is too tall is widened and one that is too wide is made taller. The crop only grows. It can still pass the limit when the image is too small to grow into, or after rounding to divisible_by.",
                 }),
                 "divisible_by": ("INT", {
                     "default": 1, "min": 1, "max": 1024, "step": 1,
@@ -290,7 +290,7 @@ class MaskIntelligentCrop:
     RETURN_TYPES = ("IMAGE", "MASK", CROP_BOX)
     RETURN_NAMES = ("image", "mask", "crop_box")
     OUTPUT_TOOLTIPS = (
-        "Cropped image.",
+        "Cropped image. Empty when no image is connected: connect one before you use this output.",
         "Cropped mask, in image coordinates.",
         "Where the crop came from. Connect it to RulZ Mask Stitch to paste an edited crop back.",
     )
@@ -306,7 +306,7 @@ class MaskIntelligentCrop:
              image=None, mask=None, padding_mode="uniform",
              padding_top=10.0, padding_bottom=10.0, padding_left=10.0, padding_right=10.0):
         if image is None and mask is None:
-            raise ValueError("Mask Intelligent Crop needs an image, a mask, or both.")
+            raise ValueError("RulZ Mask Intelligent Crop needs an image, a mask, or both.")
 
         # No mask: nothing to crop by. Pass the image through with a blank mask.
         if mask is None:

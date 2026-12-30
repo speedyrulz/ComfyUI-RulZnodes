@@ -392,7 +392,7 @@ def test_a_dead_link_does_not_make_the_node_run_every_time(rps, library):
     (library / "animal.txt").unlink()
     after = changed(rps)
     assert isinstance(after, str) and after != before and changed(rps) == after
-    with pytest.raises(ValueError, match="no animal.txt"):
+    with pytest.raises(ValueError, match="no file animal.txt"):
         select(rps)
 
 
