@@ -108,8 +108,8 @@ def _not_found(typed, resolved):
     """The message for a folder that is not there. A path that was not typed in full gets a hint."""
     plain = typed.strip().strip("\"'").strip()
     if plain and not os.path.isabs(os.path.expanduser(plain)):
-        return f"Directory not found: {resolved}. Type the full path of the folder."
-    return f"Directory not found: {resolved}"
+        return f"Folder not found: {resolved}. Type the full path of the folder."
+    return f"Folder not found: {resolved}"
 
 
 def _natural_key(name):

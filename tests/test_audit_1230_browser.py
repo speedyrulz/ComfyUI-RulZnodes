@@ -248,7 +248,7 @@ folders["D:/a"] = listing("D:/a", numbered(2));
 folders[""] = listing("", [], ["C:\\"], null);
 const seen = {};
 const note = (name) => { seen[name] = [reason.textContent, loadButton.disabled, loadButton.title !== ""]; };
-await open("D:/a"); note("none");
+await open("D:/a"); note("none"); pick("RulZPersonSelect"); note("single"); pick("LoadImageBatchHEIC");
 choose(1); note("one");
 const sending = loadSelected(); note("sending"); await sending;
 const loading = open("D:/a"); note("loading"); await loading;
@@ -258,7 +258,8 @@ const rail = root.children[1].children[1].children.map((c) => c.className);
 console.log(JSON.stringify({ seen, rail, link: [loadButton.getAttribute("aria-describedby"), reason.id, reason.getAttribute("role") ?? reason.role ?? null] }));
 """)
     assert out["seen"] == {
-        "none": ["Select images first.", True, False], "one": ["", False, True], "sending": ["", True, False],
+        "none": ["Select images first.", True, False], "single": ["Select an image first.", True, False],
+        "one": ["", False, True], "sending": ["", True, False],
         "loading": ["", True, False], "folder": ["", False, True], "drives": ["Open a folder first.", True, False]}
     assert out["rail"] == ["rulz-ib-count", "rulz-ib-why", "rulz-ib-load"]
     assert out["link"] == ["rulz-ib-why", "rulz-ib-why", None]
@@ -380,7 +381,7 @@ def test_a_file_typed_as_a_folder_and_a_missing_folder_say_what_to_do(dirs, tmp_
     file, missing = str(tmp_path / "photo.png"), str(tmp_path / "nope")
     assert _list(mod, file) == (404, f"That is a file, not a folder: {file}. Type the folder it is in.")
     assert _list(mod, missing) == (
-        404, f"Folder not found: {missing}. Check the path, or press Escape in the box to go back.")
+        404, f"Folder not found: {missing}. Check the path.")
     # Another device must not learn which files exist outside its folders: the same answer either way, without a look.
     private = tmp_path / "private"
     private.mkdir()

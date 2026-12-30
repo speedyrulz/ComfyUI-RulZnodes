@@ -92,7 +92,7 @@ def test_sparse_sage_says_which_cards_get_the_speed_up():
     node = load("qwen_sparse_attention").QwenSparseSageAttention
     text = node.DESCRIPTION
     assert "It needs an RTX 40 or RTX 50 card, SageAttention 2.1 or newer" in text
-    assert "Other models and other cards run without the speed-up; the console says what is missing." in text
+    assert "Other models and other cards run without sparse attention; the console says why." in text
     for fact in ("nvcc", "ninja", "C++ compiler", "first run builds the kernel", "a few minutes"):
         assert fact in text
     assert "their attention runs through it, so their pictures can change slightly" in _tip(node, "model")

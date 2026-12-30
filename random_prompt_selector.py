@@ -151,13 +151,13 @@ class RandomPromptSelector:
         return {
             "required": {
                 "prompt_file": (_list_text_files(), {"tooltip": "A .txt file in the input folder with one prompt per line. Blank lines are skipped; every other line is a prompt. Press 'Browse for text file' to add one; it replaces a file with the same name in the input folder."}),
-                "seed": ("INT", {"default": 0, "min": 0, "max": 0xffffffffffffffff, "control_after_generate": True, "tooltip": "Picks the line: the same seed and file always give the same line. In sequential mode it is the prompt number, counted from 0 without the blank lines."}),
+                "seed": ("INT", {"default": 0, "min": 0, "max": 0xffffffffffffffff, "control_after_generate": True, "tooltip": "Picks the prompt: the same seed and file always give the same prompt. In sequential mode it is the prompt number, counted from 0 without the blank lines."}),
             },
             # Optional and last, so workflows saved before they existed load unchanged.
             "optional": {
                 "mode": (MODES, {
                     "default": "random",
-                    "tooltip": "random: the seed picks a line at random. sequential: the seed is the prompt number, "
+                    "tooltip": "random: the seed picks a prompt at random. sequential: the seed is the prompt number, "
                                "from 0, starting over after the last one; set the seed's control after generate to "
                                "increment to take the next prompt each run.",
                 }),

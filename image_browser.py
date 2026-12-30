@@ -348,7 +348,7 @@ async def list_directory(request):
         return web.json_response(await loop.run_in_executor(None, _list, path, request.rel_url.query.get("path", ""),
                                                           _allowed_folders(request)))
     except FileNotFoundError:
-        return _error(404, f"Folder not found: {path}. Check the path, or press Escape in the box to go back.")
+        return _error(404, f"Folder not found: {path}. Check the path.")
     except NotADirectoryError:
         return _error(404, f"That is a file, not a folder: {path}. Type the folder it is in.")
     except PermissionError as e:

@@ -607,7 +607,7 @@ def test_page_keeps_the_saved_height_of_the_node(browser):
 def test_page_selects_with_the_keyboard(browser):
     r = browser["keyboard"]
     assert r["early"] == ["Press an arrow key first to go to a match.", "[]"]
-    assert r["first"] == ["Match 1 of 2. Enter selects it, Shift+Enter adds it.", "[]"]
+    assert r["first"] == ["Match 1 of 2. Enter selects it.", "[]"]
     assert r["one"][0].startswith("1 selected of 2") and len(json.loads(r["one"][1])) == 1
     assert r["both"][0].startswith("2 selected of 2") and len(json.loads(r["both"][1])) == 2
     assert r["stopped"] == 0  # the other keys stay ComfyUI's

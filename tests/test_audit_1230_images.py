@@ -56,7 +56,8 @@ def test_a_wired_count_is_not_refused_and_every_slot_is_checked_before_loading(r
     node = reference.LoadImageReferenceHEIC
     _png(dirs["input"], "a.png")
     assert node.VALIDATE_INPUTS(count=None, image_1="a.png") is True
-    assert "Image 1: no image file selected" in node.VALIDATE_INPUTS(count=None)
+    # count cannot be lower than 1
+    assert node.VALIDATE_INPUTS(count=None) == "Image 1: no image file selected. Pick or upload one."
 
     heic = load("load_image_heic")
     monkeypatch.setattr(heic, "decode_image_file", lambda *a: pytest.fail("loaded before every slot was checked"))
@@ -138,8 +139,8 @@ def test_a_missing_image_is_named_by_stitch_and_save(dirs):
     image = torch.zeros(1, 8, 8, 3)
     box = {"x0": 0, "y0": 0, "x1": 8, "y1": 8, "width": 8, "height": 8}
     for name, original, edited in (("original", [None], [image]), ("edited", [image], [None])):
-        with pytest.raises(ValueError, match=f"^RulZ Mask Stitch: no image arrived on '{name}'. RulZ Mask "
-                                             "Intelligent Crop gives an image only when one is connected to it."):
+        with pytest.raises(ValueError, match=f"^RulZ Mask Stitch: no image arrived on '{name}'. The node "
+                                             "connected to it gave none: RulZ Mask Intelligent Crop, for example"):
             stitch.stitch(original, edited, [box])
 
     save = load("save_image").RulZSaveImage
@@ -161,11 +162,11 @@ def test_a_folder_that_was_not_typed_in_full_gets_a_hint(batch_node, tmp_path):
     hint = ". Type the full path of the folder."
     assert node.VALIDATE_INPUTS("no-such-folder").endswith("no-such-folder" + hint)
     assert node.VALIDATE_INPUTS('"no-such-folder"').endswith(hint)
-    with pytest.raises(FileNotFoundError, match="Directory not found: .*no-such-folder" + hint.replace(".", r"\.")):
+    with pytest.raises(FileNotFoundError, match="Folder not found: .*no-such-folder" + hint.replace(".", r"\.")):
         node().load("no-such-folder", False, False)
     full = str(tmp_path / "gone")
     for typed in (full, f'"{full}"'):
-        assert node.VALIDATE_INPUTS(typed) == f"Directory not found: {full}"
+        assert node.VALIDATE_INPUTS(typed) == f"Folder not found: {full}"
     tip = _tip(node, "directory")
     assert tip.startswith("Folder to read, as a full path. Empty = ComfyUI's input folder.")
     assert tip.endswith("not from input. ~ and quoted paths work.")
@@ -253,6 +254,16 @@ def test_a_subfolder_that_cannot_be_made_is_explained(dirs):
                                       r"there\.$") as err:
         node.save(torch.zeros(1, 4, 4, 3), subfolder="taken")
     assert isinstance(err.value.__cause__, OSError)
+
+
+def test_an_output_folder_that_cannot_be_made_is_named(dirs, monkeypatch):
+    mod = load("save_image")
+
+    def refuse(*args, **kwargs):
+        raise PermissionError(13, "Permission denied")
+    monkeypatch.setattr(mod.os, "makedirs", refuse)
+    with pytest.raises(OSError, match=r"^RulZ Save Image: could not make ComfyUI's output folder \(Permission denied\)"):
+        mod.RulZSaveImage().save(torch.zeros(1, 4, 4, 3))
 
 
 # L15

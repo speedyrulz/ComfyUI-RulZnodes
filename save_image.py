@@ -433,7 +433,8 @@ class RulZSaveImage:
         try:
             os.makedirs(folder, exist_ok=True)
         except OSError as e:
-            raise OSError(f"RulZ Save Image: could not make the folder '{rel_folder}' in ComfyUI's output folder "
+            made = f"the folder '{rel_folder}' in ComfyUI's output folder" if rel_folder else "ComfyUI's output folder"
+            raise OSError(f"RulZ Save Image: could not make {made} "
                           f"({e.strerror or e}). Check that no file has that name and that ComfyUI may write "
                           "there.") from e
         ext = EXTENSIONS[format]

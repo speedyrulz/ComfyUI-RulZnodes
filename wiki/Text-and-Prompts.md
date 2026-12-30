@@ -11,7 +11,7 @@ order, and can fill in wildcards.
 |---|---|
 | `prompt_file` | The `.txt` file to read, one prompt per line. Lists the `.txt` files at the top level of ComfyUI's `input` folder. |
 | `seed` | Picks the prompt. The same seed and file always give the same prompt. Adding or removing prompts can change which one a seed picks. |
-| `mode` | `random` (default): the seed picks a line at random. `sequential`: the seed is the prompt number, counted from 0 without the blank lines, starting over after the last one (with 10 prompts, seed 0 is the first, 9 the last and 13 the fourth). |
+| `mode` | `random` (default): the seed picks a prompt at random. `sequential`: the seed is the prompt number, counted from 0 without the blank lines, starting over after the last one (with 10 prompts, seed 0 is the first, 9 the last and 13 the fourth). |
 | `wildcards` | Default off. On (**expand**): fills in `{a\|b\|c}` and `__name__` in the chosen line; see below. |
 
 **Outputs:** `prompt`, `index` (the prompt's number, from 0) and `total` (how many prompts the file has). After a run the

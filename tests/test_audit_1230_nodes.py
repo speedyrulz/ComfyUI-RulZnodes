@@ -112,8 +112,26 @@ const scenarios = {
     detect = async () => ({ ok: true, status: 200, json: async () =>
       ({ width: 100, height: 100, count: 2, n_detected: 2, labels: "map", point_labels: [], selected: [] }) });
     set("min_area_percent", 90); widget("threshold").callback(0.6); await wait(550);
-    const oldServer = seen(); node.onRemoved();
-    return { two, one, all, none, rounded, single, empty, oldServer };
+    const oldServer = seen();
+    set("min_area_percent", 0.001); const tiny = seen()[0]; node.onRemoved();
+    return { two, one, all, none, rounded, single, empty, oldServer, tiny };
+  },
+  // The click added match 3; "each detected" does not run with it, and it can hide a part of a detected one.
+  async clicks() {
+    newNode(); await wait(200);
+    const sent = [];
+    let spoken; overlay.setAttribute = (name, text) => { if (name === "aria-label") spoken = text; };
+    detect = async (body) => {
+      const n = body.points.length;
+      sent.push(n);
+      return { ok: true, status: 200, json: async () => ({ width: 100, height: 100, count: 2 + n, n_detected: 2,
+        areas: [5000, 5000, 9].slice(0, 2 + n), labels: "map", point_labels: n ? [2] : [], selected: n ? [2] : [] }) };
+    };
+    const mode = async (value) => { widget("mode").value = value; widget("mode").callback(value); await wait(100); return [status.textContent, spoken.split(". ")[1].replace(/\.$/, "")]; };
+    widget("selection").value = "[[0.5,0.5]]"; widget("threshold").callback(0.4); await wait(550);
+    const each = await mode("each detected"); const back = await mode("clicked");
+    node.onRemoved();
+    return { sent, each, back };
   },
   async words() {
     newNode(); let release; detect = () => new Promise((r) => { release = r; }); await wait(200);
@@ -136,8 +154,9 @@ const scenarios = {
     await press("ArrowRight"); const other = await press("ArrowLeft"); // back on the one selected
     await press("ArrowRight"); await press("Enter", { shiftKey: true });
     const together = await press("ArrowLeft");
-    node.onRemoved();
-    return { only: other, together };
+    await press("Enter"); await press("ArrowRight"); const unselected = await press("ArrowRight");
+    const again = await press("ArrowRight"); node.onRemoved();
+    return { only: other, together, add: [unselected, again].find((t) => !t.includes("selected.")) };
   },
   async bar() { newNode(); const css = widget("preview").element.children[0].style.cssText; node.onRemoved(); return css; },
 };
@@ -170,6 +189,7 @@ def test_each_detected_marks_and_counts_only_what_the_run_takes(page):
     assert r["single"] == ["1 found, not used: it is under 90%. Lower min_area_percent.", 0]
     assert r["empty"] == ["1 found, not used: it is empty.", 0]
     # No "areas" (the pack was updated, ComfyUI not restarted): how many are used is not known.
+    assert r["tiny"] == "2 found. Clicks do not count. Those under 0.001% are left out."
     assert r["oldServer"] == ["2 found. Clicks do not count. Those under 90% are left out.", 100]
 
 
@@ -190,7 +210,15 @@ def test_the_picture_has_its_file_name_as_alt_text(page):
 def test_the_keyboard_hint_says_what_enter_does_to_a_selected_match(page):
     assert page["hints"] == {
         "only": "Match 1 of 2, selected. Enter deselects it.",
-        "together": "Match 1 of 2, selected. Enter selects only this one, Shift+Enter deselects it."}
+        "together": "Match 1 of 2, selected. Enter selects only this one, Shift+Enter deselects it.",
+        "add": "Match 2 of 2. Enter selects only this one, Shift+Enter adds it."}
+
+
+def test_each_detected_is_previewed_without_the_clicks(page):
+    r = page["clicks"]
+    assert r["sent"] == [1, 0, 1]  # asked again only because the click had added a match
+    assert r["each"] == ["2 found, all used. Clicks do not count.", "In each detected mode there is nothing to select"]
+    assert r["back"] == ["1 selected of 3. Shift-click for more.", "Arrow keys go through them"]
 
 
 def test_the_toolbar_can_grow_and_leaves_room_for_the_focus_ring(page):

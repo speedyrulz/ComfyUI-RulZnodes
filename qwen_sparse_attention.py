@@ -215,7 +215,7 @@ class QwenSparseSageAttention:
     def INPUT_TYPES(cls):
         return {
             "required": {
-                "model": ("MODEL", {"tooltip": "A Qwen Image 2.1 model. Other models are not made faster by this node; when SageAttention "
+                "model": ("MODEL", {"tooltip": "A Qwen Image 2.1 model. Other models get no sparse attention; when SageAttention "
                                                "is installed their attention runs through it, so their pictures can change slightly."}),
                 "tau": ("FLOAT", {"default": 0.99, "min": 0.9, "max": 1.0, "step": 0.001,
                                   "tooltip": "Share of the estimated attention each query block keeps. Lower skips more blocks: faster, less exact."}),
@@ -230,7 +230,7 @@ class QwenSparseSageAttention:
         "Speeds up Qwen Image 2.1 sampling by computing attention only for the parts of the picture that matter, using "
         "a SageAttention kernel. It needs an RTX 40 or RTX 50 card, SageAttention 2.1 or newer, the CUDA toolkit "
         "(nvcc), ninja and a C++ compiler. The first run builds the kernel, which takes a few minutes. Other models "
-        "and other cards run without the speed-up; the console says what is missing."
+        "and other cards run without sparse attention; the console says why."
     )
     FUNCTION = "patch"
     CATEGORY = "RulZnodes"

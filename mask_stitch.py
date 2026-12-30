@@ -203,8 +203,9 @@ class RulZMaskStitch:
                 raise ValueError(f"RulZ Mask Stitch: no {name} received")
         for name, v in (("original", original), ("edited", edited)):
             if any(item is None for item in v):
-                raise ValueError(f"RulZ Mask Stitch: no image arrived on '{name}'. RulZ Mask Intelligent Crop gives "
-                                 "an image only when one is connected to it.")
+                raise ValueError(f"RulZ Mask Stitch: no image arrived on '{name}'. The node connected to it gave none: "
+                                 "RulZ Mask Intelligent Crop, for example, gives an image only when one is connected to "
+                                 "it.")
         if combine_list[0]:
             if len(original) != 1:
                 raise ValueError(

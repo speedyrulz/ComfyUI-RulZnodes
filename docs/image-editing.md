@@ -228,9 +228,9 @@ name without folder or extension, e.g. `beach_photo`), `each_mask` (one mask per
 - Clicking something that was not detected asks SAM 3 for whatever is at that point and selects that. Where two
   people overlap, the click picks the smaller one. A click that finds nothing shows as a red
   cross, and the status line says so.
-- With the keyboard: Tab to the picture, go through the matches with the arrow keys, and press Enter or Space to
-  select the yellow one, or to deselect it when it is the only one selected. Shift+Enter adds or removes it. The status
-  line says what Enter will do.
+- With the keyboard: Tab to the picture and go through the matches with the arrow keys. The current one is yellow, or
+  stays green when it is selected already. Enter or Space selects only that one, or deselects it when it is the only one
+  selected. Shift+Enter adds or removes it. The status line says what Enter will do.
 - In `each detected` mode the matches a run uses are green and clicks do nothing. Matches smaller than
   `min_area_percent` are left out and stay blue, and the status line says how many.
 - **Clear selection** removes the selection. The status line under the buttons says how many were found and selected, or why
@@ -287,7 +287,7 @@ name without folder or extension, e.g. `beach_photo`), `each_mask` (one mask per
 | `cell_size` | The longest side of each image in the grid, in pixels. Default `1024`. Bigger images are made smaller, smaller ones are never enlarged. `0` keeps the full size. |
 | `gap` | Space in pixels between the images and around the grid. Default `16`. |
 | `theme` | **dark** (default): near-black background, light text. **light**: white background, dark text. |
-| `labels` | Optional. A text for each image, for example the sweep's `label` output or a loader's `filename`. Give one for each picture; extra ones are left out, and a picture without one stays blank. |
+| `labels` | Optional. A text for each image, for example the sweep's `label` output or a loader's `filename`. Give one for each picture, or one for each batch when a list of batches is connected; extra ones are left out, and a picture without one stays blank. |
 
 **Output:** `image`, one picture.
 

@@ -109,7 +109,7 @@ ComfyUI frontend with sidebar tabs; on an older one the console says the browser
   **Refresh** opens the path in the box, or reloads the folder and keeps the selection. Escape in the box puts back the
   folder being shown. The box shows the end of a long path; hover over it to read all of it.
 - The first time it opens it shows the last folder used, or else your home folder. When the last folder cannot be
-  opened, for example because its drive is not connected, a message names it and your home folder, or else the list of drives, is shown instead. The
+  opened, for example because its drive is not connected, a message names it, and your home folder opens instead, or else the top of the folder list (the drives on Windows). The
   browser tries the last folder again the next time you load ComfyUI, unless you open another one.
 - Folders and images whose names start with `.` or `$` are not listed. On Linux, names that are not valid UTF-8 (from
   an old disk or zip file, for example) cannot be opened from the browser; the line above the thumbnails says how

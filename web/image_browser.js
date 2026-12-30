@@ -126,7 +126,7 @@ const CSS = `
   color: var(--input-text, #ddd); }
 .rulz-ib button:hover:not(:disabled) { filter: brightness(1.25); }
 .rulz-ib button:disabled { opacity: 0.45; cursor: default; }
-.rulz-ib-dirs { max-height: 132px; overflow-y: auto; border: 1px solid var(--border-color, #444);
+.rulz-ib-dirs { max-height: min(132px, 15vh); overflow-y: auto; border: 1px solid var(--border-color, #444);
   border-radius: 4px; }
 .rulz-ib-dirs:empty { display: none; }
 .rulz-ib-dir { padding: 3px 8px; cursor: pointer; white-space: nowrap; overflow: hidden;
@@ -338,7 +338,7 @@ function updateCount() {
   } else {
     loadButton.disabled = !!busy || n === 0;
     tip = target.tip(n, target.title);
-    if (!n) why = "Select images first.";
+    if (!n) why = target.max === 1 ? "Select an image first." : "Select images first.";
   }
   loadButton.title = loadButton.disabled ? "" : tip;
   reason.textContent = busy || opening ? "" : why;
@@ -483,7 +483,8 @@ async function open(path) {
     if (id !== requestId) return false;
     opening = false;
     updateCount();
-    setInfo(e.message || String(e), true);
+    const typed = dir !== null && pathInput.value !== dir; // else Escape would do nothing
+    setInfo((e.message || String(e)) + (typed ? " Press Escape in the path box to go back." : ""), true);
     return false;
   }
   if (id !== requestId) return false; // a newer request has taken over

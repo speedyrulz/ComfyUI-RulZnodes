@@ -29,7 +29,7 @@ def _slot_problem(count, slots):
     for i, name in enumerate(SLOT_NAMES[:count], start=1):
         value = slots.get(name)
         if not isinstance(value, str) or not value:
-            return f"Image {i}: no image file selected. Pick or upload one, or lower count."
+            return f"Image {i}: no image file selected. Pick or upload one" + (", or lower count." if i > 1 else ".")
         if not folder_paths.exists_annotated_filepath(value):
             return f"Image {i}: '{value}' was not found in ComfyUI's input folder. Pick another file or upload it again."
     return None

@@ -18,6 +18,9 @@ const TOOLBAR_HEIGHT = 66; // the buttons, and two lines of status text under th
 const BUSY_RETRY_MS = 4000;
 // The file types the node lists.
 const IMAGE_RE = /\.(png|jpe?g|webp|bmp|gif|tiff?|jfif|heic|heif)$/i;
+const KEYS_HINT =
+  "Matches found in the picture. Arrow keys go through them. Enter selects only that one, or deselects it if it is the " +
+  "only one. Shift+Enter adds or removes it.";
 const CANNOT_DISPLAY = "Could not display this image. To click on it, use a PNG or JPEG copy.";
 
 const COLOR_SELECTED = [40, 230, 120, 120];
@@ -150,6 +153,7 @@ function setup(node) {
     size: [0, 0], // the picture's own width and height; the label map is scaled down
     selected: new Set(),
     pointLabels: [],
+    withClicks: true, // whether the matches shown were looked up with the clicked points
     hover: 0,
     seq: 0,
     client: clientId(),
@@ -202,10 +206,7 @@ function setup(node) {
   overlay.className = "rulz-ps-overlay";
   overlay.tabIndex = 0;
   overlay.setAttribute("role", "group");
-  overlay.setAttribute(
-    "aria-label",
-    "Matches found in the picture. Arrow keys go through them. Enter selects only that one, or deselects it if it is the only one. Shift+Enter adds or removes it."
-  );
+  overlay.setAttribute("aria-label", KEYS_HINT);
   frame.append(img, overlay);
   stage.append(frame);
   root.append(bar, stage);
@@ -240,6 +241,10 @@ function setup(node) {
   // "each detected": the run takes every match and does not look at the clicks.
   const everyMatch = () => widget("mode")?.value === "each detected";
   const minShare = () => Math.max(0, Number(widget("min_area_percent")?.value) || 0);
+  const minText = () => `${minShare() < 0.01 ? +minShare().toPrecision(1) : +minShare().toFixed(2)}%`;
+  // "each detected" is previewed without the clicks, as it runs: what a click added can lie over a detected match.
+  const clicksDiffer = () =>
+    state.withClicks === everyMatch() && (everyMatch() ? state.count > state.detected : getPoints().length > 0);
   // "each detected": whether the run takes this match, by the same test as _each_detected in person_select.py.
   function isUsed(label) {
     if (label > state.detected) return false;
@@ -273,6 +278,7 @@ function setup(node) {
     const ctx = overlay.getContext("2d");
     const every = everyMatch();
     overlay.style.cursor = every ? "default" : "crosshair";
+    overlay.setAttribute("aria-label", every ? "Matches found in the picture. In each detected mode there is nothing to select." : KEYS_HINT);
     const out = ctx.createImageData(map.width, map.height);
     const data = out.data;
     for (let i = 0; i < map.labels.length; i++) {
@@ -323,16 +329,15 @@ function setup(node) {
     if (everyMatch()) {
       if (!count) return "Nothing found. Try a lower threshold.";
       // The pack was updated and ComfyUI not restarted yet: how big each match is, is not known here.
-      if (!state.areas && minShare()) return `${count} found. Clicks do not count. Those under ${+minShare().toFixed(2)}% are left out.`;
+      if (!state.areas && minShare()) return `${count} found. Clicks do not count. Those under ${minText()} are left out.`;
       let used = 0;
       for (let label = 1; label <= count; label++) if (isUsed(label)) used++;
       const left = count - used;
       if (!left) return `${count} found, all used. Clicks do not count.`;
       // With min_area_percent at 0 only an empty mask is left out.
-      const share = +minShare().toFixed(2);
-      const why = share ? `under ${share}%` : "empty";
+      const why = minShare() ? `under ${minText()}` : "empty";
       if (used) return `${count} found, ${used} used; ${left} ${left === 1 ? "is" : "are"} ${why} and left out. Clicks do not count.`;
-      const lower = share ? " Lower min_area_percent." : "";
+      const lower = minShare() ? " Lower min_area_percent." : "";
       return count === 1 ? `1 found, not used: it is ${why}.${lower}` : `${count} found, none used: all are ${why}.${lower}`;
     }
     if (state.pointLabels.some((i) => i < 0)) {
@@ -363,7 +368,8 @@ function setup(node) {
     const request = (state.request = new AbortController());
     for (let i = 0; lookingUp.size && i < 100; i++) await new Promise((r) => setTimeout(r, 30));
     if (seq !== state.seq) return;
-    const body = { image, sam3_model: model, points: getPoints(), client: state.client, seq };
+    const withClicks = !everyMatch();
+    const body = { image, sam3_model: model, points: withClicks ? getPoints() : [], client: state.client, seq };
     for (const name of ["prompt", "max_detections", "threshold", "device"]) body[name] = widget(name)?.value;
     try {
       const resp = await api.fetchApi(ROUTE, {
@@ -392,6 +398,7 @@ function setup(node) {
       state.map = map;
       state.selected = new Set(data.selected);
       state.pointLabels = data.point_labels;
+      state.withClicks = withClicks;
       state.count = data.count;
       state.detected = data.n_detected;
       state.areas = data.areas ?? null;
@@ -399,6 +406,7 @@ function setup(node) {
       draw();
       setStatus(describe(), state.pictureFailed);
       showPicture(); // the file may have been replaced since: these masks are for the new one
+      if (clicksDiffer()) scheduleRefresh(0); // mode was changed meanwhile
     } catch (e) {
       if (seq !== state.seq) return;
       setStatus(String(e?.message ?? e), true);
@@ -625,7 +633,8 @@ function setup(node) {
     draw();
     // What Enter and Shift+Enter do to this match: see pick().
     const where = `Match ${at + 1} of ${all.length}`;
-    if (!state.selected.has(state.hover - 1)) setStatus(`${where}. Enter selects it, Shift+Enter adds it.`);
+    if (!state.selected.size) setStatus(`${where}. Enter selects it.`);
+    else if (!state.selected.has(state.hover - 1)) setStatus(`${where}. Enter selects only this one, Shift+Enter adds it.`);
     else if (state.selected.size === 1) setStatus(`${where}, selected. Enter deselects it.`);
     else setStatus(`${where}, selected. Enter selects only this one, Shift+Enter deselects it.`);
   });
@@ -690,6 +699,7 @@ function setup(node) {
       if (!state.map) return;
       state.hover = 0;
       draw();
+      if (clicksDiffer()) return scheduleRefresh(0);
       // Keep an error or the wait for a running workflow: the map is an older one then.
       if (!state.isError && !state.waiting) setStatus(describe());
     });
