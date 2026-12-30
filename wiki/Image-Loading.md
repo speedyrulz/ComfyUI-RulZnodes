@@ -68,7 +68,7 @@ Every slot loads the same way as **RulZ Load Image (HEIC)**.
 
 | Input | Description |
 |---|---|
-| `count` | How many slots to use, 1 to 16, default `1`. Only slots 1 to `count` are shown, checked, hashed and loaded. When `count` comes from a connected node, slot 1 is checked before the run starts and the others when the node runs. |
+| `count` | How many slots to use, 1 to 16, default `1`. Only slots 1 to `count` are shown, checked, hashed and loaded. When `count` comes from a connected node, slots 2 and up are checked when the node runs, not before. So is a slot whose image comes from a connected node. |
 | `image_1` to `image_16` | The file for each slot, picked from the same list as **RulZ Load Image (HEIC)** (PNG, JPEG, WebP, BMP, GIF, TIFF, and HEIC / HEIF when `pillow-heif` is installed). |
 
 **Outputs:** `image_1` to `image_16`, one `IMAGE` per slot. There are no mask or filename outputs. The node only

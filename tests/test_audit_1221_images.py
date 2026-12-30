@@ -49,8 +49,10 @@ def test_reference_loader_with_linked_inputs_checks_only_what_is_known(monkeypat
         ref.LoadImageReferenceHEIC().load_images(count=2, image_1="ok.png", image_2=None)
     changed = ref.LoadImageReferenceHEIC.IS_CHANGED
     assert isinstance(changed(count=None, image_1="ok.png"), str)  # the 15 other slots are absent (None)
-    assert isinstance(changed(count=2, image_1="ok.png", image_2=None), str)  # a linked slot: nothing to hash
-    assert changed(count=2, image_1="ok.png", image_2=None) != changed(count=2, image_1="ok.png", image_2="b.png")
+    # A linked slot: its file may have been replaced under the same name, so the node must run again (NaN != NaN).
+    linked = changed(count=2, image_1="ok.png", image_2=None)
+    assert linked != linked and changed(count=None, image_1=None) != changed(count=None, image_1=None)
+    assert isinstance(changed(count=1, image_1="ok.png", image_2=None), str)  # linked, but hidden: not used
 
 
 def test_batch_loader_skips_hidden_files_such_as_macos_resource_forks(tmp_path):
