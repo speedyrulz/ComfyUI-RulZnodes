@@ -512,7 +512,7 @@ const scenarios = {
     newNode(); await wait(200);
     Object.assign(widget("mode"), { value: "each detected" }).callback();
     const text = status.textContent; overlay.fire("click", { clientX: 20, clientY: 50 }); await wait(30);
-    const clicked = selection(), green = overlay.green;
+    const clicked = selection(), green = overlay.green; widget("selection").value = "[[0.8,0.5]]";
     detect = async () => ({ ok: true, status: 200, json: async () => ({ width: 10, height: 10, count: 2, n_detected: 1, labels: "map", point_labels: [1], selected: [1] }) });
     widget("threshold").callback(0.4); await wait(550); // the second mask is only there because of an old click
     const oldClick = [status.textContent, overlay.green];

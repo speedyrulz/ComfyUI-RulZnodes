@@ -276,7 +276,7 @@ def _text_encoder_options():
 
 
 def _not_sam3(name):
-    return (f"Not a SAM 3 model: '{name}'. Pick a SAM 3 or SAM 3.1 checkpoint in sam3_model. If you have none, put one "
+    return (f"{_NAME}Not a SAM 3 model: '{name}'. Pick a SAM 3 or SAM 3.1 checkpoint in sam3_model. If you have none, put one "
             "in models/checkpoints and press R.")
 
 
@@ -831,7 +831,7 @@ def _resolve(image_name, model_name, device, prompt, max_detections, threshold, 
             with torch.cuda.device(run_on):
                 torch.cuda.empty_cache()
     raise RuntimeError(
-        f"Not enough free VRAM on {run_on} for SAM 3. A workflow running on it, or a model an earlier workflow "
+        f"{_NAME}Not enough free VRAM on {run_on} for SAM 3. A workflow running on it, or a model an earlier workflow "
         "left loaded, is holding the memory. Set device to another GPU, wait until the running workflow has "
         "finished, or free VRAM by unloading models (Unload Models / Free model and node cache)."
     )
@@ -1000,7 +1000,7 @@ async def detect(request):
     except FileNotFoundError as e:
         return web.json_response({"error": _on_node(e)}, status=404)
     except Exception as e:
-        print(f"[RulZ Person Select] preview failed: {e}")
+        print(f"[RulZ Person Select] preview failed: {_on_node(e)}")
         return web.json_response({"error": _on_node(e)}, status=500)
 
 

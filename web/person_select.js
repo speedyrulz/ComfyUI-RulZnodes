@@ -351,8 +351,6 @@ function setup(node) {
     const image = imageWidget?.value;
     const model = widget("sam3_model")?.value;
     if (!image || !model) {
-      state.seq++; // an answer still on its way is for the picture that was here before
-      state.request?.abort();
       state.map = null;
       state.areas = null;
       draw();
@@ -396,9 +394,9 @@ function setup(node) {
       const map = await decodeLabels(data.labels);
       if (seq !== state.seq) return;
       state.map = map;
-      state.selected = new Set(data.selected);
-      state.pointLabels = data.point_labels;
       state.withClicks = withClicks;
+      state.pointLabels = withClicks ? data.point_labels : matchesAt(getPoints());
+      state.selected = new Set(withClicks ? data.selected : state.pointLabels.filter((i) => i >= 0));
       state.count = data.count;
       state.detected = data.n_detected;
       state.areas = data.areas ?? null;
@@ -416,6 +414,8 @@ function setup(node) {
   let timer = null;
   const scheduleRefresh = (delay = 150) => {
     clearTimeout(timer);
+    state.seq++; // an answer still on its way is for what was asked before
+    state.request?.abort();
     timer = setTimeout(refresh, delay);
   };
 
@@ -532,6 +532,10 @@ function setup(node) {
     return map.labels[py * map.width + px];
   };
 
+  // The match each point is on, by the map shown. -1: nothing was found there; undefined: not looked up yet.
+  const matchesAt = (points) =>
+    points.map((p) => labelAt(p) - 1).map((i) => (i < 0 && !state.withClicks ? undefined : i));
+
   overlay.addEventListener("pointermove", (e) => {
     const label = everyMatch() ? 0 : labelAt(toNorm(e));
     if (label !== state.hover) {
@@ -560,7 +564,7 @@ function setup(node) {
     setPoints(next);
     // Show the result at once when the click is on a mask we already have.
     if (index >= 0 || !next.length) {
-      state.pointLabels = next.map((p) => labelAt(p) - 1);
+      state.pointLabels = matchesAt(next);
       state.selected = new Set(state.pointLabels.filter((i) => i >= 0));
       draw();
     }
@@ -699,9 +703,9 @@ function setup(node) {
       if (!state.map) return;
       state.hover = 0;
       draw();
-      if (clicksDiffer()) return scheduleRefresh(0);
       // Keep an error or the wait for a running workflow: the map is an older one then.
       if (!state.isError && !state.waiting) setStatus(describe());
+      if (clicksDiffer()) scheduleRefresh(0);
     });
   }
 

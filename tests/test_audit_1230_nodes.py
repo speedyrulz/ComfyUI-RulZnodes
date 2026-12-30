@@ -86,11 +86,29 @@ const scenarios = {
     let answer;
     detect = () => new Promise((r) => (answer = r));
     widget("threshold").callback(0.4); await wait(550); // asked, not answered yet
-    pick(""); await wait(200);
-    answer({ ok: true, status: 200, json: async () =>
-      ({ width: 100, height: 100, count: 1, n_detected: 1, areas: [5000], labels: "map", point_labels: [0], selected: [0] }) });
-    await wait(200);
-    return [status.textContent, overlay.green ?? 0];
+    const reply = { ok: true, status: 200, json: async () =>
+      ({ width: 100, height: 100, count: 1, n_detected: 1, areas: [5000], labels: "map", point_labels: [0], selected: [0] }) };
+    pick(""); answer(reply); await wait(200);
+    const picture = [status.textContent, overlay.green ?? 0]; node.onRemoved();
+    newNode(); await wait(200);
+    detect = () => new Promise((r) => (answer = r));
+    widget("threshold").callback(0.4); await wait(550);
+    widget("sam3_model").value = ""; widget("sam3_model").callback(""); answer(reply); await wait(50); // before the next request
+    const model = overlay.green ?? 0; node.onRemoved();
+    return { picture, model };
+  },
+  // Looked up without the clicks, then back to "clicked" while the next answer is not there yet.
+  async kept() {
+    newNode(); await wait(200);
+    const found = { width: 100, height: 100, count: 2, n_detected: 2, areas: [5000, 5000], labels: "map", point_labels: [], selected: [] };
+    detect = async () => ({ ok: true, status: 200, json: async () => found });
+    widget("selection").value = "[[0.2,0.5]]"; widget("mode").value = "each detected"; widget("threshold").callback(0.4); await wait(550);
+    detect = () => new Promise(() => {});
+    widget("mode").value = "clicked"; widget("mode").callback("clicked"); await wait(100);
+    const green = overlay.green;
+    overlay.fire("click", { clientX: 20, clientY: 50 });
+    const after = widget("selection").value; node.onRemoved();
+    return { green, after };
   },
   // 100 x 100 picture, 10 x 10 label map: match 1 is the left half, match 2 the right half, match 3 is hidden.
   async eachDetected() {
@@ -194,7 +212,12 @@ def test_each_detected_marks_and_counts_only_what_the_run_takes(page):
 
 
 def test_a_late_answer_does_not_bring_back_the_marks_of_a_cleared_picture(page):
-    assert page["late"] == ["Upload an image to begin.", 0]
+    assert page["late"] == {"picture": ["Upload an image to begin.", 0], "model": 0}
+
+
+def test_the_selection_shows_at_once_after_each_detected(page):
+    # A click on the selected match takes it out, as always; it did not know yet that it was selected.
+    assert page["kept"] == {"green": 50, "after": "[]"}
 
 
 def test_the_texts_do_not_assume_a_person(page):
