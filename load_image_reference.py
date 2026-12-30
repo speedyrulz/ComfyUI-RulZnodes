@@ -94,13 +94,17 @@ class LoadImageReferenceHEIC:
     def IS_CHANGED(cls, count=1, **slots):
         # None: count comes from a connected node, so any slot may be loaded.
         count = MAX_SLOTS if count is None else _count_of(count)
+        if any(name in slots and slots[name] is None for name in SLOT_NAMES[:count]):
+            # A file name wired from another node is not known yet, and the file it names may have been replaced:
+            # NaN is never equal to the last run's value, so the images are loaded again.
+            return float("nan")
         m = hashlib.sha256()
         m.update(str(count).encode())
         for name in SLOT_NAMES[:count]:
             value = slots.get(name)
             m.update(f"\0{name}\0{value}\0".encode("utf-8", "replace"))
             if not isinstance(value, str) or not value:
-                continue  # wired (None) or empty: no file of its own to hash
+                continue  # empty: no file to hash
             try:
                 hash_file(m, folder_paths.get_annotated_filepath(value))
             except (OSError, TypeError, ValueError, KeyError):
