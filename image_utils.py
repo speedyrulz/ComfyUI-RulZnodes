@@ -26,6 +26,8 @@ IMAGE_EXTENSIONS = {
     ".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif", ".tif", ".tiff", ".jfif",
 }
 HEIF_EXTENSIONS = {".heic", ".heif"}
+HEIF_HELP = ("HEIC/HEIF images need pillow-heif. Run: pip install pillow-heif (with ComfyUI's own Python), then restart "
+             "ComfyUI.")
 
 # EXIF orientation -> the turn that shows the picture upright, as ImageOps.exif_transpose.
 EXIF_TURNS = {
@@ -165,7 +167,7 @@ def decode_image_file(path, first_frame_only=False):
     ComfyUI's own loader; a cut-off HEIC with one picture is an error, because its decoder gives black or green instead.
     """
     if os.path.splitext(str(path))[1].lower() in HEIF_EXTENSIONS and not HEIF_AVAILABLE:
-        raise RuntimeError(f"HEIC/HEIF images need pillow-heif: pip install pillow-heif ({path})")
+        raise RuntimeError(f"{os.path.basename(str(path))}: {HEIF_HELP}")
     try:
         return _decode(path, first_frame_only)
     except CutOffHeicError:

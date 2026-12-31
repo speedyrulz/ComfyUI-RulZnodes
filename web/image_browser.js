@@ -221,7 +221,7 @@ const CSS = `
   border: 1px solid var(--border-color, #444); background: var(--comfy-input-bg, #222);
   color: var(--input-text, #ddd); }
 .rulz-ib button:hover:not(:disabled) { filter: brightness(1.25); }
-.rulz-ib button:disabled { opacity: 0.45; cursor: default; }
+.rulz-ib button:disabled { opacity: 0.45; cursor: not-allowed; }
 .rulz-ib-dirs { max-height: min(132px, 15vh); overflow-y: auto; border: 1px solid var(--border-color, #444);
   border-radius: 4px; }
 .rulz-ib-dirs:empty { display: none; }
@@ -273,9 +273,9 @@ const CSS = `
 .rulz-ib-item img.failed { display: none; }
 .rulz-ib-nopreview { height: 40px; display: flex; align-items: center; justify-content: center; font-size: 12px;
   color: var(--descrip-text, #999); }
-.rulz-ib-name { padding: 3px 6px; font-size: 11px; white-space: nowrap; overflow: hidden;
+.rulz-ib-name { padding: 3px 6px; font-size: 12px; white-space: nowrap; overflow: hidden;
   text-overflow: ellipsis; }
-.rulz-ib-folder { margin-top: -3px; padding: 0 6px 3px; font-size: 10px; color: var(--descrip-text, #999);
+.rulz-ib-folder { margin-top: -3px; padding: 0 6px 3px; font-size: 12px; color: var(--descrip-text, #999);
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .rulz-ib-check { position: absolute; top: 6px; right: 6px; width: 22px; height: 22px; border-radius: 50%;
   display: none; align-items: center; justify-content: center; font-size: 13px; font-weight: 700;
@@ -283,7 +283,7 @@ const CSS = `
 .rulz-ib-item.selected .rulz-ib-check { display: flex; }
 .rulz-ib-list.small .rulz-ib-check { top: 3px; right: 3px; width: 18px; height: 18px; font-size: 11px; }
 .rulz-ib-count { padding: 6px 2px; border-radius: 6px 6px 0 0; background: var(--comfy-input-bg, #222);
-  font-size: 11px; line-height: 1.3; color: var(--descrip-text, #999); }
+  font-size: 12px; line-height: 1.3; color: var(--descrip-text, #999); }
 .rulz-ib-count b { display: block; font-size: 22px; line-height: 1.1; color: var(--fg-color, #ddd); }
 /* The lower part of the counter's box. Three lines are always kept for it, so the button below does not move
    when the text comes and goes. */
@@ -370,7 +370,8 @@ const pathInput = h("input", { type: "text", placeholder: "Folder path, e.g. D:\
 pathInput.setAttribute("aria-label", "Folder path");
 const upButton = h("button", { title: "Parent folder" }, "Up");
 const refreshButton = h("button", { title: "Open the path in the box, or reload this folder" }, "Refresh");
-const dirList = h("div", { className: "rulz-ib-dirs" });
+const dirList = h("div", { className: "rulz-ib-dirs", role: "group" });
+dirList.setAttribute("aria-label", "Folders");
 const info = h("div", { className: "rulz-ib-info", role: "status" }); // read out by screen readers when it changes
 const sortSelect = h(
   "select",
@@ -420,8 +421,8 @@ const targetSelect = h(
   ...TARGETS.map((t) => h("option", { value: t.type }, `To: ${t.label}`))
 );
 targetSelect.setAttribute("aria-label", "The node that gets the selected images, or this folder");
-const allButton = h("button", { title: "Select every image the search shows" }, "All");
-const noneButton = h("button", { title: "Clear the selection" }, "None");
+const allButton = h("button", { title: "Select every image the search shows" }, "Select all");
+const noneButton = h("button", { title: "Deselect every image, also those the search does not show" }, "Clear selection");
 const list = h("div", { className: "rulz-ib-list", role: "listbox", ariaMultiSelectable: "true" });
 list.setAttribute("aria-label", "Images in this folder");
 const count = h("div", { className: "rulz-ib-count", role: "status" });
@@ -615,6 +616,10 @@ function renderDirs(dirs) {
           e.preventDefault();
           e.stopPropagation();
           (e.key === "ArrowDown" ? el.nextElementSibling : el.previousElementSibling)?.focus();
+        } else if (e.key === "Home" || e.key === "End") {
+          e.preventDefault();
+          e.stopPropagation();
+          dirList.children[e.key === "Home" ? 0 : dirList.children.length - 1].focus();
         } else if (e.key === "Enter" || e.key === " ") {
           e.preventDefault();
           e.stopPropagation(); // keep ComfyUI's canvas shortcuts out of the pane
@@ -762,7 +767,7 @@ async function searchSubfolders() {
 }
 
 function showCount() {
-  if (dir === "") return setInfo(limited ? "Pick a folder. Other folders open only on the PC that runs ComfyUI." : "Pick a drive");
+  if (dir === "") return setInfo(limited ? "Pick a folder. Other folders open only on the PC that runs ComfyUI." : "Pick a drive.");
   if (subfolders) {
     if (searching) return setInfo("Searching...");
     if (!searchInfo) return;
@@ -893,7 +898,7 @@ async function loadSelected() {
     }
     if (data.errors.length) {
       console.error("[RulZ Image Browser] could not load:", data.errors);
-      toast("error", `${t.someFailed} ${plural(data.errors.length)}: ${data.errors.slice(0, 3).join("; ")}`);
+      toast("error", `${t.someFailed} ${plural(data.errors.length)}: ${data.errors.slice(0, 3).join("; ")}${data.errors.length > 3 ? "; ..." : ""}`);
     }
   } catch (e) {
     console.error("[RulZ Image Browser] load failed", e);

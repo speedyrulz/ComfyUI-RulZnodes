@@ -20,6 +20,7 @@ node shows `prompt n of total`; blank lines are not counted.
 - **Browse for text file** uploads a file from your computer into ComfyUI's `input` folder and selects it.
   Browsers can't give a node the path of a local file, so the node reads that copy: after editing the original,
   browse for it again to replace the copy. A file with the same name in `input` is overwritten.
+  A message says whether the file was added or replaced.
 - The file is read as UTF-8, or as UTF-16 when it starts with a byte order mark (Notepad's "Unicode"). Blank lines and spaces around a line are ignored. A
   file with no prompts stops the run with an error.
 - In `random` mode, set `control after generate` to `randomize` for a new prompt each run, or `fixed` to keep the same one.

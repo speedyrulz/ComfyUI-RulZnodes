@@ -44,8 +44,14 @@ function openPicker(node) {
       toast("warn", `${file.name} is not a .txt file. Pick a text file with one prompt per line.`);
       return;
     }
+    const values = node.widgets?.find((w) => w.name === "prompt_file")?.options?.values;
+    const listed = Array.isArray(values) ? [...values] : [];
     try {
-      selectFile(node, await uploadFile(file));
+      const name = await uploadFile(file);
+      selectFile(node, name);
+      // Picking an edited copy leaves the node looking the same, so say that it worked, and what it replaced.
+      const replaced = listed.includes(name);
+      toast("success", replaced ? `Replaced ${name} in the input folder and selected it.` : `Added ${name} to the input folder and selected it.`);
     } catch (e) {
       console.error(`[RulZ Random Prompt Selector] upload of ${file.name} failed`, e);
       toast("error", `Could not upload ${file.name}: ${e.message}`);

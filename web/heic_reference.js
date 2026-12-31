@@ -123,7 +123,7 @@ function buildGrid(node) {
     cell.style.cssText =
       "position:relative;aspect-ratio:1;overflow:hidden;box-sizing:border-box;border-radius:4px;" +
       "background:var(--comfy-input-bg,#222);border:1px solid var(--border-color,#4e4e4e);" +
-      "color:var(--descrip-text,#999);font:11px sans-serif;display:flex;align-items:center;justify-content:center;";
+      "color:var(--descrip-text,#999);font:12px sans-serif;display:flex;align-items:center;justify-content:center;";
     const img = document.createElement("img");
     img.draggable = false;
     img.alt = "";
@@ -150,12 +150,12 @@ function buildGrid(node) {
     badge.style.cssText =
       "position:absolute;top:2px;left:2px;min-width:16px;padding:0 4px;box-sizing:border-box;border-radius:3px;" +
       "background:var(--comfy-menu-bg,#353535);color:var(--fg-color,#fff);border:1px solid var(--border-color,#4e4e4e);" +
-      "font:bold 11px/15px sans-serif;text-align:center;pointer-events:none;";
+      "font:bold 12px/15px sans-serif;text-align:center;pointer-events:none;";
     const caption = document.createElement("span");
     caption.style.cssText =
       "position:absolute;left:0;right:0;bottom:0;padding:1px 4px;box-sizing:border-box;overflow:hidden;" +
       "text-overflow:ellipsis;white-space:nowrap;background:var(--comfy-menu-bg,#353535);" +
-      "color:var(--input-text,#ddd);font:10px/14px sans-serif;pointer-events:none;display:none;";
+      "color:var(--input-text,#ddd);font:12px/16px sans-serif;pointer-events:none;display:none;";
     cell.append(img, empty, badge, caption);
 
     cell.addEventListener("dragover", (e) => {

@@ -171,7 +171,7 @@ def test_openrouter_stall_message_names_no_provider_setting(monkeypatch):
     monkeypatch.setattr(orv, "STALL_LIMIT", 0.2)
     with pytest.raises(RuntimeError) as error:
         orv._request("a/b", "test-key", {}, "any provider")
-    assert str(error.value).endswith("from a/b; try again, or pick another model")
+    assert str(error.value).endswith("from a/b; try again, or pick another model.")
 
 
 # ---- L8
