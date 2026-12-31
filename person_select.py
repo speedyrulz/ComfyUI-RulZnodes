@@ -27,6 +27,7 @@ import hashlib
 import io
 import json
 import os
+import pickle
 import re
 import threading
 from collections import OrderedDict
@@ -333,10 +334,13 @@ def _get_model(name, device):
                     # The text encoder only runs once per prompt; keep it off every GPU.
                     te_model_options=_text_encoder_options(),
                 )
-        except (RuntimeError, ValueError, EOFError) as e:
+        except (RuntimeError, ValueError, EOFError, pickle.UnpicklingError) as e:
             if _is_damaged(e):
                 raise ValueError(f"{_NAME}'{name}' is damaged or was not downloaded completely. Download it again, or "
                                  "pick another checkpoint in sam3_model.") from e
+            if "weights_only" in str(e) or isinstance(e, pickle.UnpicklingError):  # PyTorch's advice is for programmers
+                raise ValueError(f"{_NAME}'{name}' cannot be opened: it is damaged, or in a format ComfyUI does not load. Pick "
+                                 "a SAM 3 or SAM 3.1 checkpoint in sam3_model, a .safetensors file if you can.") from e
             if "Could not detect model type" not in str(e):
                 raise
             # A .ckpt/.pt file the header check could not look inside.

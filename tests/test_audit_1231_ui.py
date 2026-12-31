@@ -1,5 +1,6 @@
 """Interface audit of 2026-12-31: errors shown whole, words for keyboard users, and feedback after an upload."""
 import contextlib
+import pickle
 import types
 
 import pytest
@@ -63,12 +64,20 @@ def test_the_status_line_names_keys_to_the_keyboard_and_clicks_to_the_mouse(pers
     assert words["mouse"].endswith("Shift-click for more.")
 
 
-@pytest.mark.parametrize("error", [
-    ValueError("header too small\n\nFile path: /secret/m.safetensors\n\nThe safetensors file is corrupt/incomplete. Check"),
-    RuntimeError("PytorchStreamReader failed finding central directory"),
-    EOFError("Ran out of input"),
+DAMAGED = ("'m.safetensors' is damaged or was not downloaded completely. Download it again, or pick another checkpoint in "
+           "sam3_model.")
+UNREADABLE = ("'m.safetensors' cannot be opened: it is damaged, or in a format ComfyUI does not load. Pick a SAM 3 or SAM 3.1 "
+              "checkpoint in sam3_model, a .safetensors file if you can.")
+
+
+@pytest.mark.parametrize("error, message", [
+    (ValueError("header too small\n\nFile path: /secret/m.safetensors\n\nThe safetensors file is corrupt/incomplete. Check"), DAMAGED),
+    (RuntimeError("PytorchStreamReader failed finding central directory"), DAMAGED),
+    (EOFError("Ran out of input"), DAMAGED),
+    (RuntimeError("Cannot use ``weights_only=True`` with a checkpoint that is not in the zipfile format"), UNREADABLE),
+    (pickle.UnpicklingError("Weights only load failed."), UNREADABLE),
 ])
-def test_a_damaged_checkpoint_says_what_to_do_without_the_path(monkeypatch, tmp_path, ps, error):
+def test_a_damaged_checkpoint_says_what_to_do_without_the_path(monkeypatch, tmp_path, ps, error, message):
     real = {}
     with open(ps.__file__, encoding="utf-8") as f:
         source = f.read()
@@ -90,8 +99,7 @@ def test_a_damaged_checkpoint_says_what_to_do_without_the_path(monkeypatch, tmp_
     monkeypatch.setattr(ps, "_start_on_cpu", contextlib.nullcontext)
     with pytest.raises(ValueError) as shown:
         real["_get_model"]("m.safetensors", None)
-    assert ps._on_node(shown.value) == ("'m.safetensors' is damaged or was not downloaded completely. Download it "
-                                        "again, or pick another checkpoint in sam3_model.")
+    assert ps._on_node(shown.value) == message
 
 
 def test_other_load_errors_stay_as_they_are(ps):
