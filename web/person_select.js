@@ -24,6 +24,7 @@ const KEYS_HINT =
 const CANNOT_DISPLAY = "Could not display this image. To click on it, use a PNG or JPEG copy.";
 
 const COLOR_SELECTED = [40, 230, 120, 120];
+const COLOR_SELECTED_HOVER = [40, 230, 120, 200]; // or the keyboard would not show which selected match it is on
 const COLOR_HOVER = [255, 215, 60, 110];
 const COLOR_OTHER = [70, 140, 255, 60];
 
@@ -155,6 +156,7 @@ function setup(node) {
     pointLabels: [],
     withClicks: true, // whether the matches shown were looked up with the clicked points
     hover: 0,
+    keys: false, // the picture was last used with the keyboard: the status line names keys, not clicks
     seq: 0,
     client: clientId(),
     request: null, // AbortController of the newest preview request
@@ -185,7 +187,7 @@ function setup(node) {
   }
   const status = document.createElement("span");
   // 2px closer to the buttons: with the room above them the bar stays as tall as it was.
-  status.style.cssText = "flex:1 1 100%;min-width:0;height:32px;margin-top:-2px;line-height:16px;overflow:hidden;overflow-wrap:anywhere;opacity:0.85;";
+  status.style.cssText = "flex:1 1 100%;min-width:0;height:32px;min-height:32px;max-height:144px;margin-top:-2px;line-height:16px;overflow:hidden auto;overflow-wrap:anywhere;opacity:0.85;";
   // Screen readers announce each new status ("3 found", errors) without a focus move.
   status.setAttribute("role", "status");
   status.setAttribute("aria-live", "polite");
@@ -224,6 +226,9 @@ function setup(node) {
     // ComfyUI's error red alone is too dark on a node (about 2:1), so it is mixed with the text colour.
     status.style.color = isError ? "color-mix(in srgb, var(--error-text, #ff8a8e) 45%, var(--input-text, #ddd))" : "var(--input-text, #ddd)";
     status.style.opacity = isError ? "1" : "0.85";
+    // An error ends with what to do, so it takes the lines it needs from the picture. Other texts keep their two
+    // lines, so the picture does not move with every click.
+    status.style.height = isError ? "auto" : "32px";
   };
 
   const getPoints = () => {
@@ -285,7 +290,8 @@ function setup(node) {
       const label = map.labels[i];
       if (!label) continue;
       const used = every ? isUsed(label) : state.selected.has(label - 1);
-      const c = used ? COLOR_SELECTED : label === state.hover ? COLOR_HOVER : COLOR_OTHER;
+      const on = label === state.hover;
+      const c = used ? (on ? COLOR_SELECTED_HOVER : COLOR_SELECTED) : on ? COLOR_HOVER : COLOR_OTHER;
       const o = i * 4;
       data[o] = c[0];
       data[o + 1] = c[1];
@@ -344,6 +350,7 @@ function setup(node) {
       return `Nothing found at the red cross. Click the middle of what you want.${n ? ` ${n} selected of ${count}.` : ""}`;
     }
     if (!count) return "Nothing found. Try a lower threshold, or click the image.";
+    if (state.keys) return n ? `${n} selected of ${count}. Shift+Enter adds more.` : `${count} found. Press an arrow key to go to one.`;
     return n ? `${n} selected of ${count}. Shift-click for more.` : `${count} found. Click one to select it.`;
   }
 
@@ -575,6 +582,7 @@ function setup(node) {
     if (!state.map) return;
     e.preventDefault();
     e.stopPropagation();
+    state.keys = false;
     if (document.activeElement === overlay) passFocusOn(); // the mouse is in use now
     if (!everyMatch()) pick(toNorm(e), e.shiftKey || e.ctrlKey || e.metaKey);
   });
@@ -624,6 +632,7 @@ function setup(node) {
     if (!step && !press) return;
     e.preventDefault();
     e.stopPropagation();
+    state.keys = true;
     const all = matches();
     let at = all.findIndex((m) => m.label === state.hover);
     if (press) {

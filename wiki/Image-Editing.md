@@ -231,12 +231,12 @@ name without folder or extension, e.g. `beach_photo`), `each_mask` (one mask per
   people overlap, the click picks the smaller one. A click that finds nothing shows as a red
   cross, and the status line says so.
 - With the keyboard: Tab to the picture and go through the matches with the arrow keys. The current one is yellow, or
-  stays green when it is selected already. Enter or Space selects only that one, or deselects it when it is the only one
+  a stronger green when it is selected already. Enter or Space selects only that one, or deselects it when it is the only one
   selected. Shift+Enter adds or removes it. The status line says what Enter will do.
 - In `each detected` mode the matches a run uses are green and clicks do nothing. Matches smaller than
   `min_area_percent` are left out and stay blue, and the status line says how many.
 - **Clear selection** removes the selection. The status line under the buttons says how many were found and selected, or why
-  the preview is waiting.
+  the preview is waiting. An error there is shown in full, with what to do about it.
 - The selection is saved with the workflow as click positions, so it is cleared when you change the image.
   Ctrl+Z takes back a click.
 - Picking an image sets the node's height to suit it. A saved workflow opens with the size you gave the node.

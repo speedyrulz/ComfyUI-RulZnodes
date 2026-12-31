@@ -280,6 +280,13 @@ def _not_sam3(name):
             "in models/checkpoints and press R.")
 
 
+def _is_damaged(error):
+    """Whether loading failed because the file is cut off or not what its name says. ComfyUI's own text for that
+    is several lines long, with the file's full path in the middle."""
+    text = str(error).lower()
+    return isinstance(error, EOFError) or "file is corrupt" in text or "pytorchstreamreader failed" in text
+
+
 def _check_sam3(name, path):
     """Refuse a checkpoint that is not SAM 3 before loading it. The list holds every
     checkpoint, and loading a 6-20 GB SDXL or Flux file on each preview refresh just
@@ -326,7 +333,10 @@ def _get_model(name, device):
                     # The text encoder only runs once per prompt; keep it off every GPU.
                     te_model_options=_text_encoder_options(),
                 )
-        except RuntimeError as e:
+        except (RuntimeError, ValueError, EOFError) as e:
+            if _is_damaged(e):
+                raise ValueError(f"{_NAME}'{name}' is damaged or was not downloaded completely. Download it again, or "
+                                 "pick another checkpoint in sam3_model.") from e
             if "Could not detect model type" not in str(e):
                 raise
             # A .ckpt/.pt file the header check could not look inside.

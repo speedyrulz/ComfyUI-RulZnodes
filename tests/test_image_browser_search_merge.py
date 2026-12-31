@@ -81,7 +81,7 @@ await open("");
 console.log(JSON.stringify({ before, drives, limited: info.textContent }));
 """)
     assert out["before"] == ["No images here or in the subfolders. Press Up, or type another path.", "0 images in 2 folders"]
-    assert out["drives"] == ["", "Pick a drive"]
+    assert out["drives"] == ["", "Pick a drive."]
     assert out["limited"] == "Pick a folder. Other folders open only on the PC that runs ComfyUI."
 
 

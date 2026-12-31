@@ -137,7 +137,7 @@ ComfyUI frontend with sidebar tabs; on an older one the console says the browser
   ComfyUI's server and reads only folder listings and each file's date and size, never the images. Other devices can
   search only the folders they may open (see below).
 - Click a thumbnail to select or deselect it; Shift-click selects the range from the last clicked one.
-  **All** selects every image the search shows and **None** clears the selection. Images stay selected when
+  **Select all** selects every image the search shows and **Clear selection** deselects them all. Images stay selected when
   the search hides them, also when you search for something else, and are still sent, so you can pick images
   from several searches and send them together. Opening another folder clears the selection. The counter to the
   right of the thumbnails shows how many are selected, and the line under it how many of those the search does not show.
@@ -146,8 +146,8 @@ ComfyUI frontend with sidebar tabs; on an older one the console says the browser
 - With the keyboard: Tab goes to the thumbnails in one step, then the arrow keys move between them (up and down by a
   row), Home and End go to the first and last, and Enter or Space selects or deselects. Shift with an arrow key, Home,
   End, Enter or Space selects the range, Ctrl+A (Cmd+A on a Mac) selects every image the search shows and Esc clears
-  the selection. The folder list is one Tab step too: the up and down arrows move between folders and Enter or Space
-  opens one. While the focus is anywhere in the pane, these keys, Delete and Backspace do not reach ComfyUI's canvas, so
+  the selection. The folder list is one Tab step too: the up and down arrows move between folders, Home and End go to the
+  first and last, and Enter or Space opens one. While the focus is anywhere in the pane, these keys, Delete and Backspace do not reach ComfyUI's canvas, so
   they never select or delete nodes.
 - The **To:** menu picks the node the images go to. The pane remembers it. The main button beside the thumbnails is named
   after what it does for that node. When it is greyed out because nothing is selected or no folder is

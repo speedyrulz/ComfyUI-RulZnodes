@@ -386,7 +386,7 @@ def _import_one(src, input_dir, folders=None):
     _check_allowed(src, folders)
     if (src and os.path.splitext(src)[1].lower() in _image_utils.HEIF_EXTENSIONS
             and not _image_utils.HEIF_AVAILABLE and os.path.isfile(src)):
-        raise RuntimeError("HEIC/HEIF images need pillow-heif: pip install pillow-heif")
+        raise RuntimeError(_image_utils.HEIF_HELP)
     if src and _is_image(src) and not os.path.isfile(src):
         raise FileNotFoundError("the file is no longer there. Press Refresh.")
     if not src or not _is_image(src):

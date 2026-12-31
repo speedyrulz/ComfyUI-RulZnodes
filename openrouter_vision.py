@@ -726,7 +726,7 @@ def _request(model, key, body, data_policy):
                 raise _http_error(event[1], event[2], model, data_policy, event[3])
             elif kind == "stalled":
                 raise RuntimeError(f"OpenRouter sent no answer for {STALL_LIMIT} s from {model}; "
-                                   f"try again, or pick another model")
+                                   f"try again, or pick another model.")
             else:
                 raise _transport_error(event[1], model)
     except RuntimeError as e:
