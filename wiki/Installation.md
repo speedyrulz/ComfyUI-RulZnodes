@@ -27,6 +27,7 @@ Some nodes need more than the install above:
 |---|---|
 | RulZ Person Select (SAM3) | A ComfyUI version with built-in SAM 3 support and a SAM 3 or SAM 3.1 checkpoint in `models/checkpoints`. |
 | RulZ Qwen Sparse Sage Attention | SageAttention 2.1 or newer (`sageattention`), an RTX 40 or RTX 50 GPU, the CUDA toolkit (`nvcc`), `ninja` and a C++ compiler. |
+| RulZ Sol-Attn2 Sparse Attention | An RTX 50 card, `nvcc` 12.8 or newer (from the CUDA toolkit or pip) and a C++ compiler. |
 | RulZ Resize Image Advanced (`nvidia_rtx_vsr` method only) | The `nvidia-vfx` library and an NVIDIA RTX GPU. |
 | RulZ Generate Text | A ComfyUI version with the built-in **Generate Text** node and a text encoder that writes text. Its speed needs an NVIDIA GPU. |
 | RulZ Claude Vision | An Anthropic API key. |
@@ -47,6 +48,8 @@ Some nodes need more than the install above:
 - RulZ DeskinTexture is based on ComfyUI-DeSkin 1.4.0 (MIT).
 - RulZ Qwen Sparse Sage Attention's kernel in `sparse_sage/csrc` is
   [SageAttention 2](https://github.com/thu-ml/SageAttention), changed to skip key blocks.
+- RulZ Sol-Attn2 Sparse Attention's kernel in `sol_attn2/csrc` is Sol-Attn2 from
+  [NVlabs/Sana](https://github.com/NVlabs/Sana) by NVIDIA, unchanged.
 - RulZ Generate Text started from the Fast Generate Text node of
   [WAS Node Suite](https://github.com/WASasquatch/was-node-suite-comfyui) by WASasquatch (MIT).
 - The photos in the screenshots were generated for this README.
@@ -55,4 +58,5 @@ Some nodes need more than the install above:
 
 [GPL-3.0](https://github.com/speedyrulz/ComfyUI-RulZnodes/blob/main/LICENSE). RulZ Resize Image Advanced is derived from GPL-3.0 code in ComfyUI-KJNodes, so the pack as a
 whole is released under the same license. `sparse_sage/csrc` keeps SageAttention's
-[Apache-2.0](https://github.com/speedyrulz/ComfyUI-RulZnodes/blob/main/sparse_sage/LICENSE) license.
+[Apache-2.0](https://github.com/speedyrulz/ComfyUI-RulZnodes/blob/main/sparse_sage/LICENSE) license, and `sol_attn2/csrc` keeps NVIDIA's
+[Apache-2.0](https://github.com/speedyrulz/ComfyUI-RulZnodes/blob/main/sol_attn2/LICENSE) license.

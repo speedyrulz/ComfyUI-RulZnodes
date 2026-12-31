@@ -25,6 +25,7 @@ Click a node for its full reference. Pages: [[Image-Loading]], [[Image-Editing]]
 | [**RulZ Labeled Grid**](Image-Editing#rulz-labeled-grid) | Puts images in one grid picture with a label under each, for example the results of a strength sweep. |
 | [**RulZ Disable Comfy Compiler**](Model-Tools#rulz-disable-comfy-compiler) | Per-workflow replacement for the `--disable-comfy-compiler` flag. |
 | [**RulZ Qwen Sparse Sage Attention**](Model-Tools#rulz-qwen-sparse-sage-attention) | Block-sparse SageAttention for Qwen Image 2.1, about 23% faster steps at 4 MP. |
+| [**RulZ Sol-Attn2 Sparse Attention**](Model-Tools#rulz-sol-attn2-sparse-attention) | NVIDIA's 4-bit block-sparse attention for long videos and very large pictures on RTX 50 cards. Not tested on a graphics card yet. |
 | [**RulZ Load Model, CLIP and VAE**](Model-Tools#rulz-load-model-clip-and-vae) | Load Diffusion Model, Load CLIP and Load VAE in one node. |
 | [**RulZ OFT + LoRA + LoKr Loader**](Model-Tools#rulz-oft--lora--lokr-loader) | Loads a RulZ AI Trainer combined file (OFT + LoRA, OFT + LoKr, LoRA + LoKr or all three): rotation first, the rest on top, a strength for each. |
 | [**RulZ OFT + LoRA + LoKr Sweep**](Model-Tools#rulz-oft--lora--lokr-sweep) | Renders one prompt at several strengths of such a file in one queue, all parts together or one at a time. |

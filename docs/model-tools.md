@@ -74,6 +74,54 @@ to 10.8 s on an RTX 4060 Ti at `tau` 0.8, with no visible change.
   later start. The console then names the lock file: close ComfyUI, delete that file and start again.
 - Tested on Linux (WSL2) with ComfyUI 0.44.0, PyTorch 2.15 and CUDA 13.4.
 
+## RulZ Sol-Attn2 Sparse Attention
+
+`RulZSolAttn2`: NVIDIA's [Sol-Attn2](https://nvlabs.github.io/Sana/Sol-Attn2/) attention for long videos and very large
+pictures on RTX 50 cards.
+
+The picture's tokens are split into blocks. Each block of 128 queries looks token by token at the key blocks that
+matter most to it and sees the others as one average each, all in 4-bit numbers. Text and audio are never
+approximated: every token sees all of them, and what they themselves see is computed with the model's normal attention.
+
+> **Not tested on a graphics card yet.** The node was checked on a CPU with small versions of the models below, with
+> normal attention in place of the kernel, and the kernel was only compiled. Its speed, memory use and picture quality
+> in ComfyUI are not measured. Compare a run with and without it before you rely on it.
+
+| Input | Description |
+|---|---|
+| `model` | The diffusion model. |
+| `sparsity` | Share of the picture's key blocks that are replaced by their average. 0 to 0.95, default `0.8`. Higher is faster and less exact; 0 replaces none and only computes in 4 bits. |
+| `start_percent` / `end_percent` | The part of the sampling where the node works. Default `0.2` to `1.0`: the first steps set the composition and run with normal attention. |
+| `dense_blocks` | Transformer blocks that always run with normal attention, e.g. `0-1, 47`. Default `0-1`. Models with double and single blocks count each kind from 0. LTX, HiDream and Cosmos 1 do not number their blocks, so it does nothing for them. |
+| `min_tokens` | Shorter sequences run with normal attention, which is usually faster for them. Default `12288`, about a 3 megapixel picture. |
+
+**Output:** `model`.
+
+It works with these models:
+
+- **Video:** MiniMax-H3, PAN2, HunyuanVideo, Wan, LTX, Kandinsky 5, Cosmos.
+- **Pictures:** Flux.1, Flux 2 (Klein), Flux 3, Chroma, Qwen Image (not 2.1), Krea 2, Z-Image, HiDream I1 and E1,
+  JoyImage, Mage Flow.
+
+Other models are left as they are, and the console says so. For Qwen Image 2.1 use
+[RulZ Qwen Sparse Sage Attention](#rulz-qwen-sparse-sage-attention). Masked attention, attention whose heads do not
+have 128 channels, seamless tiling and training also run with normal attention.
+
+Connect it after other nodes that change the attention, such as **Patch Sage Attention KJ**; that attention then does
+what this node leaves. An attention patch placed after it can replace it. Do not combine it with ComfyUI's built-in
+**Model Sparse Attention**, which takes the same work.
+
+- Needs an RTX 50 or RTX PRO Blackwell card (sm120). RTX 40 and older cards and the DGX Spark cannot run this kernel.
+- Needs `nvcc` 12.8 or newer and a C++ compiler: the first run builds the kernel, which takes up to a minute, and
+  later runs load it. Without the CUDA toolkit, `nvcc` can come from pip, in ComfyUI's Python:
+  `pip install nvidia-cuda-nvcc nvidia-cuda-runtime nvidia-cuda-cccl`. That is CUDA 13, which needs NVIDIA driver 580
+  or newer.
+- When something is missing the node changes nothing and the console says what. A failed build is not tried again until
+  ComfyUI restarts.
+- If the kernel stops with an error while sampling, the console says so once and attention runs dense from then on.
+- Changing the order of the tokens, which NVIDIA's own code does for some models to skip more, is not included.
+- The build on Windows is untested.
+
 ## RulZ Load Model, CLIP and VAE
 
 `RulZLoadModelClipVae`: **Load Diffusion Model**, **Load CLIP** and **Load VAE** in one node.

@@ -16,6 +16,7 @@ _MODULES = (
     "random_prompt_selector",
     "save_image",
     "qwen_sparse_attention",
+    "sol_attn2_attention",
     "person_select",
     "generate_text",
     "claude_vision",
