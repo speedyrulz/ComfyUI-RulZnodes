@@ -13,11 +13,14 @@ pip install -r ComfyUI-RulZnodes/requirements.txt
 
 Then restart ComfyUI and hard-refresh the browser. All nodes are in the **RulZnodes** category.
 
-`requirements.txt` installs `pillow-heif` (HEIC/HEIF support; without it the HEIC loaders handle the usual
-formats only and the console says so) and `anthropic` (only for RulZ Claude Vision). Nothing else is installed
-for you. Both have a minimum version (pillow-heif 1.3.0, anthropic 0.108.0), so running the `pip install`
-again after an update also upgrades a copy that is too old.
+`requirements.txt` installs two packages and nothing else:
 
+| Package | Minimum version | Used for |
+|---|---|---|
+| `pillow-heif` | 1.3.0 | HEIC/HEIF support. Without it the HEIC loaders handle the usual formats only and the console says so. |
+| `anthropic` | 0.108.0 | RulZ Claude Vision only. |
+
+After an update, run the `pip install` again: it also upgrades a copy that is too old.
 
 ## Extra requirements
 
@@ -26,8 +29,8 @@ Some nodes need more than the install above:
 | Node | Needs |
 |---|---|
 | RulZ Person Select (SAM3) | A ComfyUI version with built-in SAM 3 support and a SAM 3 or SAM 3.1 checkpoint in `models/checkpoints`. |
-| RulZ Qwen Sparse Sage Attention | SageAttention 2.1 or newer (`sageattention`), an RTX 40 or RTX 50 GPU, the CUDA toolkit (`nvcc`), `ninja` and a C++ compiler. |
-| RulZ Sol-Attn2 Sparse Attention | An RTX 50 card, `nvcc` 12.8 or newer (from the CUDA toolkit or pip) and a C++ compiler. |
+| RulZ Qwen Sparse Sage Attention | SageAttention 2.1 or newer (`sageattention`), an RTX 40, RTX 50 or DGX Spark GPU, the CUDA toolkit (`nvcc`), `ninja` and a C++ compiler. |
+| RulZ Sol-Attn2 Sparse Attention | An RTX 50 or RTX PRO Blackwell card, `nvcc` 12.8 or newer (from the CUDA toolkit or pip) and a C++ compiler. |
 | RulZ Resize Image Advanced (`nvidia_rtx_vsr` method only) | The `nvidia-vfx` library and an NVIDIA RTX GPU. |
 | RulZ Generate Text | A ComfyUI version with the built-in **Generate Text** node and a text encoder that writes text. Its speed needs an NVIDIA GPU. |
 | RulZ Claude Vision | An Anthropic API key. |
@@ -40,8 +43,7 @@ Some nodes need more than the install above:
 > `custom_nodes`. Node IDs are unchanged, so existing workflows keep working, but with both installed the same
 > nodes are registered twice.
 
-
-## Credits and license
+## Credits
 
 - RulZ Resize Image Advanced is based on the Resize Image v2 node, its pad helpers and its colour parser from
   [ComfyUI-KJNodes](https://github.com/kijai/ComfyUI-KJNodes) by kijai.
@@ -52,7 +54,7 @@ Some nodes need more than the install above:
   [NVlabs/Sana](https://github.com/NVlabs/Sana) by NVIDIA, unchanged.
 - RulZ Generate Text started from the Fast Generate Text node of
   [WAS Node Suite](https://github.com/WASasquatch/was-node-suite-comfyui) by WASasquatch (MIT).
-- The photos in the screenshots were generated for this README.
+- The photos in the screenshots were generated for the README and this wiki.
 
 ## License
 
