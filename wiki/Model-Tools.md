@@ -81,14 +81,10 @@ The picture's tokens are split into blocks. Each block of 128 queries looks toke
 matter most to it and sees the others as one average each, all in 4-bit numbers. Text and audio are never
 approximated: every token sees all of them, and what they themselves see is computed with the model's normal attention.
 
-> **Not tested on a graphics card yet.** The node was checked on a CPU with small versions of the models below, with
-> normal attention in place of the kernel, and the kernel was only compiled. Its speed, memory use and picture quality
-> in ComfyUI are not measured. Compare a run with and without it before you rely on it.
-
 | Input | Description |
 |---|---|
 | `model` | The diffusion model. |
-| `sparsity` | Share of the picture's key blocks that are replaced by their average. 0 to 0.95, default `0.8`. Higher is faster and less exact; 0 replaces none and only computes in 4 bits. |
+| `sparsity` | Share of the picture's key blocks that are replaced by their average. 0 to 0.95, default `0.5`. Higher is faster and less exact; 0.8 is only a little faster than 0.5. 0 replaces none and only computes in 4 bits. |
 | `start_percent` / `end_percent` | The part of the sampling where the node works. Default `0.2` to `1.0`: the first steps set the composition and run with normal attention. |
 | `dense_blocks` | Transformer blocks that always run with normal attention, e.g. `0-1, 47`. Default `0-1`. Models with double and single blocks count each kind from 0. LTX, HiDream and Cosmos 1 do not number their blocks, so it does nothing for them. |
 | `min_tokens` | Shorter sequences run with normal attention, which is usually faster for them. Default `12288`, about a 3 megapixel picture. |
@@ -109,6 +105,24 @@ Connect it after other nodes that change the attention, such as **Patch Sage Att
 what this node leaves. An attention patch placed after it can replace it. Do not combine it with ComfyUI's built-in
 **Model Sparse Attention**, which takes the same work.
 
+Measured on an RTX 5060 Ti with ComfyUI 0.50, PyTorch 2.16 and CUDA 13 on Linux, in seconds per step while the node
+works. `sol-attn` is ComfyUI's built-in **Model Sparse Attention** at its default `tau`, with the same start and dense
+blocks.
+
+| Test | Tokens | Normal | `sparsity` 0.5 | `sparsity` 0.8 | Built-in `sol-attn` |
+|---|---|---|---|---|---|
+| Z-Image Turbo, 2048x2048 | 16,448 | 7.2 | 5.0 | 4.9 | 4.8 |
+| Z-Image Turbo, 1024x1024, `min_tokens` 1024 | 4,160 | 1.30 | 1.18 | 1.17 | 1.18 |
+| Flux 2 Klein 4B edit, 2048x2048 with a 4 MP reference | 33,280 | 12.4 | 7.0 | 6.6 | 6.7 |
+| Wan 2.2 5B, 1280x704, 81 frames | 18,480 | 13.6 | 9.5 | 9.1 | 9.4 |
+
+The first steps run with normal attention, so a whole run gains less: 258 s became 204 s for the Wan video and 56 s
+became 44 s for the Klein edit (at 0.8).
+
+The pictures were as sharp and clean as with normal attention. Small things in the scene change, more so at 0.8 than at
+0.5, and the built-in node changes them about as much. In the Wan video 0.8 was visibly less clean in the moving fox and
+in thin branches. The built-in node stayed closest to normal attention there, so try it too for video.
+
 - Needs an RTX 50 or RTX PRO Blackwell card (sm120). RTX 40 and older cards and the DGX Spark cannot run this kernel.
 - Needs `nvcc` 12.8 or newer and a C++ compiler: the first run builds the kernel, which takes up to a minute, and
   later runs load it. Without the CUDA toolkit, `nvcc` can come from pip, in ComfyUI's Python:
@@ -118,7 +132,8 @@ what this node leaves. An attention patch placed after it can replace it. Do not
   ComfyUI restarts.
 - If the kernel stops with an error while sampling, the console says so once and attention runs dense from then on.
 - Changing the order of the tokens, which NVIDIA's own code does for some models to skip more, is not included.
-- The build on Windows is untested.
+- Run on a graphics card with Z-Image Turbo, Flux 2 Klein 4B and Wan 2.2 5B. The other models were only checked on a CPU,
+  with small versions and normal attention in place of the kernel. The build on Windows is untested.
 
 ## RulZ Load Model, CLIP and VAE
 

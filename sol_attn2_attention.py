@@ -374,9 +374,9 @@ class RulZSolAttn2:
         return {
             "required": {
                 "model": ("MODEL", {"tooltip": "The diffusion model. It pays off for long sequences: video, or pictures of about 4 megapixels and up."}),
-                "sparsity": ("FLOAT", {"default": 0.8, "min": 0.0, "max": 0.95, "step": 0.01,
+                "sparsity": ("FLOAT", {"default": 0.5, "min": 0.0, "max": 0.95, "step": 0.01,
                                        "tooltip": "Share of the picture's key blocks that are approximated by their mean. Higher is faster and less exact. "
-                                                  "0 approximates none and only computes in 4 bits."}),
+                                                  "0 approximates none and only computes in 4 bits. 0.8 is only a little faster than 0.5 and less exact, which shows most in video."}),
                 "start_percent": ("FLOAT", {"default": 0.2, "min": 0.0, "max": 1.0, "step": 0.01,
                                             "tooltip": "Where in the sampling the node starts working. The steps before it set the composition and run with normal attention."}),
                 "end_percent": ("FLOAT", {"default": 1.0, "min": 0.0, "max": 1.0, "step": 0.01,
@@ -401,7 +401,7 @@ class RulZSolAttn2:
     FUNCTION = "patch"
     CATEGORY = "RulZnodes"
 
-    def patch(self, model, sparsity=0.8, start_percent=0.2, end_percent=1.0, dense_blocks="0-1", min_tokens=12288):
+    def patch(self, model, sparsity=0.5, start_percent=0.2, end_percent=1.0, dense_blocks="0-1", min_tokens=12288):
         if not _LAYERS_TEXT.fullmatch(dense_blocks or ""):
             logging.warning(f"{NAME}: dense_blocks: could not read all of '{dense_blocks}'. Use block numbers from 0 and "
                             "ranges, such as 0-1, 47.")
