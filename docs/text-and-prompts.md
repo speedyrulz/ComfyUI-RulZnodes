@@ -380,7 +380,7 @@ stops with an error and sends no request.
 | `seed` | Sent to the model, lowered to 31 bits. It makes answers repeatable, not guaranteed identical. It also lets you force the node to run again. |
 | `image` (optional) | A picture or an image batch to ask about. Up to 100 images per request. Needs a vision model; see below. |
 | `image_mode` (optional) | `all images in one request`, or `one answer per image`, which asks the prompt once per image. |
-| `server_url` (optional) | Where LLM Suite's API server listens. Default `http://127.0.0.1:1234`. Works with or without a trailing slash or `/v1`. |
+| `server_url` (optional) | Leave it empty for `http://127.0.0.1:1234`, or for the address in `RULZ_LLM_SUITE_URL` when that is set. No other address is used; see **Server address** below. |
 | `api_key` (optional) | The API key of LLM Suite's API server, only needed when you set one there. See the warning below. |
 | `cache` (optional) | `off` (default), `read and write` or `refresh`. Keeps answers on disk so an identical request is not sent again; see [Answer cache](#answer-cache). |
 
@@ -417,9 +417,13 @@ that it is on the CPU, on a rental, or split over several cards), and adds "same
 ComfyUI uses. This is a best-effort note: it never stops a run.
 
 **Server address.** ComfyUI in WSL with mirrored networking reaches LLM Suite on Windows at `127.0.0.1`, so the
-default works. Otherwise set LLM Suite's API server to listen on the network, put the PC's address in `server_url`,
-and set an API key in LLM Suite. To change the default for every new node, set the `RULZ_LLM_SUITE_URL` environment
-variable. The node ignores proxy settings: a call to your own PC never goes through a proxy.
+default works. For an LLM Suite on another PC or port, set the `RULZ_LLM_SUITE_URL` environment variable to its
+address, for example `http://192.168.1.20:1234`, restart ComfyUI and leave `server_url` empty. On another PC, LLM
+Suite's API server must also listen on the network, and should have an API key.
+
+The node only uses `http://127.0.0.1:1234` and the address in `RULZ_LLM_SUITE_URL`. Any other `server_url` is an error
+and nothing is sent: a workflow from someone else could otherwise send your prompts, images and key to its own server.
+The node ignores proxy settings: a call to your own PC never goes through a proxy.
 
 **API key.** Only needed when LLM Suite's API server has one. The node looks in this order and uses the first it finds:
 
@@ -427,12 +431,6 @@ variable. The node ignores proxy settings: a call to your own PC never goes thro
 2. the `RULZ_LLM_SUITE_API_KEY` environment variable;
 3. the first line of `llm_suite_api_key.txt` in this node pack's folder, `custom_nodes/ComfyUI-RulZnodes` (the file is git-ignored);
 4. none: no key is sent.
-
-A key from the environment variable or the key file is sent only to this PC, to the local network (private,
-link-local and Tailscale addresses, and names such as `desktop`, `nas.local` or `pc.lan`) and to the address in
-`RULZ_LLM_SUITE_URL`. A workflow you load can set any `server_url`, so a server on the internet does not get your
-stored key: the node logs a warning and sends none. To use a remote server, set `RULZ_LLM_SUITE_URL` to it, or type
-the key into `api_key`.
 
 > **Warning:** a key typed into `api_key` is saved in the workflow file and in the metadata of every PNG that
 > ComfyUI saves, so anyone you share those with gets your key. Use the environment variable or the key file instead.

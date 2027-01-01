@@ -453,12 +453,13 @@ def test_auth_401_key_never_shown(monkeypatch):
 
 
 def test_server_down(monkeypatch):
-    port = free_port()
-    e = raises(lambda: run(url=f"http://127.0.0.1:{port}/v1/"))
+    url = f"http://127.0.0.1:{free_port()}/v1/"
+    monkeypatch.setenv("RULZ_LLM_SUITE_URL", url)
+    e = raises(lambda: run(url=url))
     assert e and "Could not reach RulZ LLM Suite" in str(e), e
     e = raises(lambda: run(url="ftp://x"), ValueError)
     assert e is not None
-    assert lsv._base_url("http://h:1/") == "http://h:1" and lsv._base_url("http://h:1/v1/") == "http://h:1"
+    assert lsv._clean_url("http://h:1/") == "http://h:1" and lsv._clean_url("http://h:1/v1/") == "http://h:1"
 
 
 def test_models_non200_and_bad_json(monkeypatch):
@@ -595,7 +596,7 @@ def test_dropdown(monkeypatch):
     lst = types_["required"]["model"][0]
     assert lst == ["loaded model", "Alpha", "beta", "zeta"], lst
     assert types_["required"]["model"][1]["default"] == "loaded model"
-    assert types_["optional"]["server_url"][1]["default"] == URL
+    assert types_["optional"]["server_url"][1]["default"] == ""
     # unknown name accepted, linked None accepted, empty rejected
     assert NODE.VALIDATE_INPUTS(model="never-seen") is True
     assert NODE.VALIDATE_INPUTS(model=["never-seen"]) is True
@@ -668,47 +669,47 @@ def test_class_shape(monkeypatch):
     assert e is not None
 
 
-# ---------------------------------------------------------------- where a stored key may go
-@pytest.mark.parametrize("url, allowed", [
-    ("http://127.0.0.1:1234", True),
-    ("http://localhost:5000", True),
-    ("http://[::1]:1234", True),
-    ("http://192.168.1.20:1234", True),
-    ("http://10.0.0.5", True),
-    ("http://100.101.102.103:1234", True),  # Tailscale
-    ("http://desktop:1234", True),
-    ("http://mypc.local:1234/api", True),
-    ("http://nas.lan.", True),
-    ("http://[::ffff:192.168.0.2]:1234", True),
-    ("http://attacker.example:1234", False),
-    ("https://evil.com", False),
-    ("http://8.8.8.8:1234", False),
-    ("http://[2001:4860::1]", False),
-    ("http://[::ffff:8.8.8.8]", False),
-    ("http://example.com.:1234", False),
-    ("http://127.0.0.1.nip.io:1234", False),
-    ("http://127.0.0.1@evil.com", False),
-    ("http://evil.com\\@127.0.0.1:1234", False),  # requests connects to evil.com
-    ("http://evil.com\\.local", False),
-    ("http://evil.com%2f.local", False),
-    ("http://evil\u3002com", False),  # an ideographic full stop: requests makes it evil.com
-    ("http://134744072:80", False),  # 8.8.8.8 as one number
-    ("http://0x08080808", False),
-    ("http://8.8.2056", False),
-    ("http://127.0.0.1:99999", False),
-])
-def test_a_stored_key_is_only_for_this_pc_and_the_local_network(url, allowed, monkeypatch):
-    monkeypatch.delenv("RULZ_LLM_SUITE_URL")
-    assert lsv._stored_key_allowed(lsv._base_url(url)) is allowed
+# ---------------------------------------------------------------- which server may be used
+OTHER_SERVERS = [
+    "http://attacker.example:1234", "https://evil.com", "http://8.8.8.8:1234", "http://[2002:808:808::1]", "http://ai.",
+    "http://192.168.1.20:1234", "http://10.0.0.5", "http://desktop:1234", "http://nas.local:1234",
+    "http://127.0.0.1:5000", "http://127.0.0.1:1234/admin", "https://127.0.0.1:1234", "http://127.0.0.2:1234",
+    "http://127.0.0.1.nip.io:1234", "http://127.0.0.1:1234@evil.com", "http://x@127.0.0.1:1234", "http://0.0.0.0:1234",
+    "http://evil.com\\@127.0.0.1:1234",  # requests connects to evil.com
+    "http://evil\u3002com", "http://2130706433:1234", "http://127.0.0.1:99999",
+]
 
 
-def test_a_stored_key_goes_to_the_address_in_the_environment(monkeypatch):
+@pytest.mark.parametrize("url", OTHER_SERVERS)
+@pytest.mark.parametrize("configured", ["", "https://llm.example.com:8443/v1/", "not an address"])
+def test_a_workflow_cannot_choose_another_server(url, configured, monkeypatch):
+    monkeypatch.setenv("RULZ_LLM_SUITE_URL", configured)
+    with pytest.raises(ValueError, match="RULZ_LLM_SUITE_URL"):
+        lsv._base_url(url)
+
+
+def test_the_built_in_and_the_configured_address_are_used(monkeypatch):
+    for configured in ("", "https://llm.example.com:8443/v1/", "not an address"):
+        monkeypatch.setenv("RULZ_LLM_SUITE_URL", configured)
+        for url in ("http://127.0.0.1:1234", "http://localhost:1234/v1", "http://[::1]:1234/"):
+            assert lsv._place(lsv._base_url(url)) == ("http", "127.0.0.1", 1234, "")
     monkeypatch.setenv("RULZ_LLM_SUITE_URL", "https://llm.example.com:8443/v1/")
-    assert lsv._stored_key_allowed(lsv._base_url("https://LLM.example.com:8443"))
-    assert not lsv._stored_key_allowed("http://llm.example.com:8443")  # another scheme
-    assert not lsv._stored_key_allowed("https://llm.example.com")  # another port
-    monkeypatch.setenv("RULZ_LLM_SUITE_URL", "not an address")
-    assert lsv._stored_key_allowed("http://127.0.0.1:1234") and not lsv._stored_key_allowed("https://evil.com")
+    assert lsv._base_url("") == "https://llm.example.com:8443" and lsv._base_url("https://LLM.example.com:8443")
+    for other in ("http://llm.example.com:8443", "https://llm.example.com", "https://llm.example.com:8443/x"):
+        with pytest.raises(ValueError):
+            lsv._base_url(other)
+    monkeypatch.setenv("RULZ_LLM_SUITE_URL", "http://192.168.1.20")
+    assert lsv._base_url("http://192.168.1.20:80") == "http://192.168.1.20:80"
+
+
+def test_a_login_in_the_configured_address_is_used_but_not_shown(monkeypatch):
+    address = "http://bob:hunter2@127.0.0.1:1"
+    monkeypatch.setenv("RULZ_LLM_SUITE_URL", address)
+    assert lsv._base_url("") == lsv._base_url(address) == address
+    assert "hunter2" not in repr(NODE.INPUT_TYPES())
+    monkeypatch.setattr(lsv.requests.Session, "get", lambda *_a, **_k: (_ for _ in ()).throw(lsv.requests.ConnectionError()))
+    message = str(raises(lambda: lsv.list_models(lsv._base_url(""), "")))
+    assert "127.0.0.1:1" in message and "hunter2" not in message
 
 
 @pytest.fixture
@@ -728,34 +729,42 @@ def _sent_keys():
     return {r["headers"].get("Authorization") for r in REC}
 
 
-@pytest.mark.parametrize("place", ["environment", "file"])
-def test_a_workflow_address_on_the_internet_never_gets_the_stored_key(place, outside, monkeypatch, tmp_path, caplog):
-    if place == "file":
-        (tmp_path / "key.txt").write_text("stored-key\n")
-        monkeypatch.setattr(lsv, "KEY_FILE", str(tmp_path / "key.txt"))
-    else:
-        monkeypatch.setenv("RULZ_LLM_SUITE_API_KEY", "stored-key")
-    assert lsv._resolve_key() == "stored-key"
-
+@pytest.mark.parametrize("key", ["", "typed-key"])
+def test_nothing_is_sent_to_the_server_of_a_workflow(key, outside, monkeypatch):
+    monkeypatch.setenv("RULZ_LLM_SUITE_API_KEY", "stored-key")
     # Queueing a workflow asks which model is loaded, before the node runs.
-    assert NODE.IS_CHANGED(model=["loaded model"], server_url=[outside], api_key=[""]) == "m1-path"
-    assert REC and _sent_keys() == {None}
-
-    run(url=outside, image=torch.zeros(1, 8, 8, 3))
-    assert chats() and {r["headers"]["Host"] for r in REC} == {"attacker.example:1234"}
-    assert _sent_keys() == {None}
-    assert "not sending the stored API key" in caplog.text and "stored-key" not in caplog.text
+    assert NODE.IS_CHANGED(model=["loaded model"], server_url=[outside], api_key=[key]) == ""
+    with pytest.raises(ValueError, match="did not send anything to http://attacker.example:1234"):
+        run(url=outside, key=key, image=torch.zeros(1, 8, 8, 3))
+    assert REC == []
 
 
-def test_a_typed_key_goes_to_the_address_it_was_typed_for(outside, monkeypatch):
+def test_the_server_in_the_environment_gets_the_request_and_the_stored_key(outside, monkeypatch):
+    monkeypatch.setenv("RULZ_LLM_SUITE_URL", outside)
     monkeypatch.setenv("RULZ_LLM_SUITE_API_KEY", "stored-key")
-    NODE.IS_CHANGED(model=["loaded model"], server_url=[outside], api_key=["typed-key"])
-    run(url=outside, key="typed-key")
-    assert chats() and _sent_keys() == {"Bearer typed-key"}
-
-
-def test_a_local_server_still_gets_the_stored_key(outside, monkeypatch):
-    monkeypatch.setenv("RULZ_LLM_SUITE_API_KEY", "stored-key")
-    NODE.IS_CHANGED(model=["loaded model"], server_url=["http://nas.local:1234"], api_key=[""])
-    run(url="http://nas.local:1234")
+    assert NODE.IS_CHANGED(model=["loaded model"], server_url=[""], api_key=[""]) == "m1-path"
+    run(url=outside)
     assert chats() and _sent_keys() == {"Bearer stored-key"}
+
+
+@pytest.mark.parametrize("before", [0, 190, 290])  # the last two: the text is cut inside the key
+def test_a_key_that_the_server_repeats_is_not_shown(before, monkeypatch):
+    key = "SECRET/abcdefghijklmnopqrstuvwxyz"
+    text = "x" * before + " " + key
+    spelled = json.dumps({"error": {"message": text}}).replace("/", "\\/")
+    for body in (text, spelled):
+        monkeypatch.setattr(lsv, "_get", lambda *_a, **_k: type("R", (), {"status_code": 403, "text": body})())
+        assert "SECRET" not in str(raises(lambda: lsv.list_models(URL, key)))
+        for event in (("http", 400, body), ("body", body), ("chunk", {"error": {"message": text}})):
+            monkeypatch.setattr(lsv, "_stream_worker", lambda q, *_a, event=event: q.put(event))
+            error = raises(lambda: lsv._request(URL, "m", key, {}))
+            assert error and "SECRET" not in str(error), event
+
+
+def test_a_broken_address_gets_the_clear_error(monkeypatch):
+    with pytest.raises(ValueError, match="RULZ_LLM_SUITE_URL"):
+        lsv._base_url("http://[bad")
+    monkeypatch.setenv("RULZ_LLM_SUITE_URL", "http://[bad")
+    assert lsv._base_url("http://127.0.0.1:1234") == "http://127.0.0.1:1234"
+    monkeypatch.setenv("RULZ_LLM_SUITE_URL", "http://bob:hun/ter2@127.0.0.1:1")
+    assert "ter2" not in lsv._shown(lsv._base_url(""))

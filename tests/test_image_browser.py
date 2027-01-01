@@ -239,7 +239,20 @@ class _Request:
     (_Request(), True),
     (_Request(peer="::1", host="[::1]:8188"), True),
     (_Request(peer="::ffff:127.0.0.1", host="localhost:8188", Origin="http://localhost:8188"), True),
-    (_Request(peer="192.168.1.5", own="192.168.1.5", host="192.168.1.5:8188"), True),
+    (_Request(peer="192.168.1.5", own="192.168.1.5", host="192.168.1.5:8188", Referer="http://192.168.1.5:8188/"), True),
+    (_Request(peer="192.168.1.5", own="192.168.1.5", host="192.168.1.5:8188", Origin="http://192.168.1.5:8188"), True),
+    (_Request(host="0.0.0.0:8188", Referer="http://0.0.0.0:8188/"), True),  # the link ComfyUI prints with --listen
+    (_Request(peer="192.168.1.5", own="192.168.1.5", host="192.168.1.5:8188"), False),  # a browser does not say that another website asks
+    (_Request(host="0.0.0.0:8188"), False),
+    (_Request(peer="192.168.1.5", own="192.168.1.5", host="192.168.1.5:8188", Origin="http://203.0.113.9"), False),  # a website without a name
+    (_Request(peer="192.168.1.5", own="192.168.1.5", host="192.168.1.5:8188", Referer="http://203.0.113.9/x"), False),
+    (_Request(peer="192.168.1.5", own="192.168.1.5", host="192.168.1.5:8188", Referer="http://[bad"), False),
+    (_Request(peer="192.168.1.5", own="192.168.1.5", host="192.168.1.6:8188", Referer="http://192.168.1.6:8188/"), False),
+    (_Request(host="203.0.113.50:8188", Referer="http://203.0.113.50:8188/"), False),  # a tunnel to this PC
+    (_Request(Origin="http://127.0.0.1:9999"), False),  # another program on this PC
+    (_Request(Sec_Fetch_Site="same-site"), False),
+    (_Request(Sec_Fetch_Site="same-origin", Referer="http://127.0.0.1:8188/"), True),
+    (_Request(Sec_Fetch_Site="none"), True),
     (_Request(peer="192.168.1.9", own="192.168.1.5", host="192.168.1.5:8188"), False),
     (_Request(peer="192.168.1.9", own="192.168.1.5"), False),  # a made-up Host
     (_Request(host="evil.example:8188"), False),  # a website whose DNS points to this PC

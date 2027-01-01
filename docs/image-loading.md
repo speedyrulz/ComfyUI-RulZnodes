@@ -183,13 +183,16 @@ ComfyUI frontend with sidebar tabs; on an older one the console says the browser
   environment variable before you start ComfyUI: folders separated by `;` on Windows and `:` on Linux and macOS, for
   example `D:\Photos;E:\Datasets`, or `*` for every folder. With `*`, anyone who can reach your ComfyUI can view and
   copy any image on the machine.
-- To count as that machine, open ComfyUI as `localhost`, `127.0.0.1` or its IP address, not by a computer name. If
+- To count as that machine, open ComfyUI as `localhost`, `127.0.0.1` or its IP address, not by a computer name. (If a
+  privacy setting hides the `Referer` header, its IP address does not work.) If
   ComfyUI runs in WSL, `localhost` normally works from Windows too. A proxy on the same machine that hides where
-  visitors come from (no `X-Forwarded-For` header) makes them count as that machine, so let it add that header.
+  visitors come from (no `X-Forwarded-For` header) makes them count as that machine, so let it add that header. A tunnel
+  that passes on raw connections (`ssh -R`, a TCP tunnel) cannot add it, so only give trusted people its address.
 - This limits the sidebar tab only. Anyone who can reach your ComfyUI can also run workflows, and **RulZ Simple Load
   Image Batch** reads images from any folder it is given. Only let people you trust reach your ComfyUI.
-- Requests that a page on another website makes are refused, also when ComfyUI runs with `--enable-cors-header` (which
-  turns ComfyUI's own check for them off).
+- Requests that a page on another website makes are refused when you open ComfyUI as `localhost` or `127.0.0.1`, also with
+  `--enable-cors-header` (which turns ComfyUI's own check for them off). With `--listen`, such a page gets at most the
+  folders other devices may open.
 
 ## RulZ Simple Load Image Batch
 

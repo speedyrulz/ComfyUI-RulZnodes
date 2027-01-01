@@ -14,11 +14,11 @@ example on a second GPU while ComfyUI renders on the first. It needs no package 
   computer is skipped), and is an error when none or several are loaded. A name picks the model whose id (or library
   path) is exactly that, when it is loaded. OpenRouter models that LLM Suite lists are never used: they cost money,
   and RulZ OpenRouter Vision exists for them.
-- The server is `server_url` (default `http://127.0.0.1:1234`, or the `RULZ_LLM_SUITE_URL` environment variable). The
-  call never goes through a proxy. The API key is optional: the `api_key` input, else the `RULZ_LLM_SUITE_API_KEY`
-  environment variable, else the first line of `llm_suite_api_key.txt` in this folder, else none is sent. A workflow can
-  name any server, so a key from the variable or the file goes only to this PC, the local network or the address in
-  `RULZ_LLM_SUITE_URL`. The key is never logged and never appears in an error message.
+- The server is `http://127.0.0.1:1234` or the address in the `RULZ_LLM_SUITE_URL` environment variable. A workflow can
+  name any server in `server_url`, so any other address is an error and nothing is sent to it. The call never goes
+  through a proxy. The API key is optional: the `api_key` input, else the `RULZ_LLM_SUITE_API_KEY`
+  environment variable, else the first line of `llm_suite_api_key.txt` in this folder, else none is sent. The key is
+  never logged and never appears in an error message.
 - Thinking is sent the way llama-server takes it: `off` and `on` set `chat_template_kwargs.enable_thinking`, and `low`,
   `medium` and `high` also set `reasoning_effort`. `model default` sends nothing.
 - The status line says which GPU the model runs on (from LLM Suite's load settings, best effort) and warns when it is
@@ -28,7 +28,6 @@ example on a second GPU while ComfyUI renders on the first. It needs no package 
   from LLM Suite means a model load failed, and a retry could start another load.
 - Several prompts (a list wired into `prompt`) or `one answer per image` give one request, and one answer, each.
 """
-import ipaddress
 import json
 import logging
 import math
@@ -81,8 +80,7 @@ POLL = 0.1
 _KEY_HELP = ("RulZ LLM Suite did not accept the API key. Give the key in the api_key input, set the "
              "RULZ_LLM_SUITE_API_KEY environment variable, or put the key on the first line of "
              "llm_suite_api_key.txt in this node pack's folder (custom_nodes/ComfyUI-RulZnodes). (LLM Suite: Developer "
-             "tab, API server.) A key from the environment or the file is only sent to this PC, the local network or "
-             "the RULZ_LLM_SUITE_URL address.")
+             "tab, API server.)")
 
 _LOCK = threading.Lock()
 _DROPDOWN = None      # the ids for the dropdown from the last fetch; None until a fetch ended
@@ -100,15 +98,64 @@ def _default_url():
     return os.environ.get(URL_ENV, "").strip() or DEFAULT_URL
 
 
-def _base_url(value):
-    """The server address without a trailing slash or `/v1`. An error for anything that is not http(s)."""
-    text = str(value or "").strip() or _default_url()
+def _clean_url(text):
+    """An address without a trailing slash or `/v1`. An error for anything that is not http(s)."""
+    text = text.strip()
     if re.fullmatch(r"https?://[^\s/?#]+(/[^\s?#]*)?", text, flags=re.I) is None:
-        raise ValueError("server_url must be an address like http://127.0.0.1:1234 (starting with http:// or https://).")
+        raise ValueError("server_url must be an address like http://127.0.0.1:1234 (starting with http:// or https://). "
+                         f"When server_url is empty, check the {URL_ENV} environment variable.")
     text = text.rstrip("/")
     if text.lower().endswith("/v1"):
         text = text[:-3].rstrip("/")
     return text
+
+
+# The host and port of an address every URL reader understands the same way: a plain name or IPv4 address, or an IPv6
+# one in brackets. With anything else (http://evil.com\@127.0.0.1, or a dot from another alphabet) the request can go to
+# another host than the one checked here.
+_PLAIN_HOST = re.compile(r"(?:[a-z0-9._-]+|\[[0-9a-f:.]+\])(?::[0-9]+)?", flags=re.I)
+
+
+def _place(base):
+    """(scheme, host, port, path) of `base`, or None when its host is not plainly written or its port is out of range.
+    The names of this PC count as one."""
+    try:
+        parts = urlsplit(base)
+        if _PLAIN_HOST.fullmatch(parts.netloc) is None:
+            return None
+        scheme = parts.scheme.lower()
+        port = parts.port or (443 if scheme == "https" else 80)
+    except ValueError:
+        return None
+    host = (parts.hostname or "").lower()
+    return scheme, "127.0.0.1" if host in ("localhost", "::1") else host, port, parts.path
+
+
+def _base_url(value):
+    """The address to call for the `server_url` input: empty means RULZ_LLM_SUITE_URL, else the built-in address.
+
+    A workflow can name any server, and it would get the prompt, the images and the key. So only those two addresses are
+    used, and any other one is an error before anything is sent."""
+    text = str(value or "").strip()
+    if not text:
+        return _clean_url(_default_url())
+    base = _clean_url(text)
+    known = [DEFAULT_URL]
+    try:
+        known.append(_clean_url(_default_url()))
+    except ValueError:  # a mistyped RULZ_LLM_SUITE_URL allows nothing extra
+        pass
+    place = _place(base)
+    if base in known or (place is not None and place in map(_place, known)):
+        return base
+    raise ValueError(f"RulZ LLM Suite Vision did not send anything to {_shown(base)}: a workflow could name any server, so the "
+                     f"node only uses {DEFAULT_URL} and the address in the {URL_ENV} environment variable. If this is "
+                     f"your LLM Suite, set {URL_ENV} to this address and restart ComfyUI. If not, empty server_url.")
+
+
+def _shown(base):
+    """`base` for a message: without a user name and password."""
+    return re.sub(r"//.*@", "//***@", base)
 
 
 def _key_from_file():
@@ -119,66 +166,6 @@ def _key_from_file():
 def _resolve_key(widget_key=""):
     """The API key to use: the widget, then the environment, then the key file. '' means none."""
     return (widget_key or "").strip() or os.environ.get(KEY_ENV, "").strip() or _key_from_file()
-
-
-# Names that only a home or office network resolves: one label ("desktop"), or a local-only suffix.
-_LOCAL_SUFFIXES = (".localhost", ".local", ".lan", ".home", ".home.arpa", ".internal", ".intranet", ".corp")
-_CGNAT = ipaddress.ip_network("100.64.0.0/10")  # Tailscale and other overlay networks use it
-# The host and port of an address every URL reader understands the same way: a plain name or IPv4 address, or an IPv6
-# one in brackets. With anything else (http://evil.com\@127.0.0.1, or a dot from another alphabet) the request can go to
-# another host than the one checked here.
-_PLAIN_HOST = re.compile(r"(?:[a-z0-9._-]+|\[[0-9a-f:.]+\])(?::[0-9]+)?", flags=re.I)
-
-
-def _netloc(base):
-    """(scheme, host, port) of `base`, or None when its host is not plainly written or its port is out of range."""
-    parts = urlsplit(base)
-    if _PLAIN_HOST.fullmatch(parts.netloc) is None:
-        return None
-    try:
-        port = parts.port or (443 if parts.scheme.lower() == "https" else 80)
-    except ValueError:
-        return None
-    return parts.scheme.lower(), (parts.hostname or "").lower().rstrip("."), port
-
-
-def _stored_key_allowed(base):
-    """Whether a key from the environment or llm_suite_api_key.txt may be sent to `base`.
-
-    A workflow can name any server_url, so a stored key goes only to the address set in RULZ_LLM_SUITE_URL (or the
-    default), to this PC and to the local network, never to a host on the internet. The test uses the address alone,
-    without a DNS lookup."""
-    try:
-        default = _base_url("")
-    except ValueError:  # a mistyped RULZ_LLM_SUITE_URL allows nothing extra
-        default = ""
-    if base == default:
-        return True
-    place = _netloc(base)
-    if place is None:
-        return False
-    if default and place == _netloc(default):
-        return True
-    host = place[1]
-    try:
-        ip = ipaddress.ip_address(host)
-    except ValueError:
-        if re.fullmatch(r"0x[0-9a-f]*|[0-9]+", host.rsplit(".", 1)[-1]):
-            return False  # an IPv4 address in another notation: 134744072 is 8.8.8.8
-        return "." not in host or host.endswith(_LOCAL_SUFFIXES)
-    ip = getattr(ip, "ipv4_mapped", None) or ip
-    return ip.is_loopback or ip.is_private or ip.is_link_local or (ip.version == 4 and ip in _CGNAT)
-
-
-def _key_for(base, widget_key="", warn=False):
-    """The checked key to send to `base`, '' for none. Every request to an address from a workflow takes its key from
-    here. `warn`: log it when a stored key is held back."""
-    if (widget_key or "").strip() or not _resolve_key() or _stored_key_allowed(base):
-        return _checked_key(widget_key)
-    if warn:
-        logger.warning("RulZ LLM Suite Vision: not sending the stored API key to %s, which is not this PC, the local "
-                       "network or %s. Type the key in api_key, or set %s to this address.", base, URL_ENV, URL_ENV)
-    return ""
 
 
 def _checked_key(widget_key=""):
@@ -273,8 +260,14 @@ def get_models(wait=LIST_WAIT):
 
 # ---- talking to LLM Suite before the request ----
 
-def _error_message(text):
-    """The message of an OpenAI-shaped error body `text`, or the text itself, short."""
+def _without_key(text, key):
+    """`text` of a server without the key. Before it is cut to length: a part of the key would stay."""
+    return str(text).replace(key, "***") if key else str(text)
+
+
+def _error_message(text, key=""):
+    """The message of an OpenAI-shaped error body `text`, or the text itself, short and without the key."""
+    text = _without_key(text, key)
     try:
         err = json.loads(text)
     except (ValueError, TypeError):
@@ -282,13 +275,13 @@ def _error_message(text):
     err = err.get("error", err) if isinstance(err, dict) else err
     message = err.get("message") if isinstance(err, dict) else err
     if isinstance(message, (str, int, float)) and str(message).strip():
-        return _short(message, 300)
+        return _short(_without_key(message, key), 300)  # again: JSON may have spelled the key another way
     return _short(text, 200) or "no message given"
 
 
 def _unreachable(base):
-    return RuntimeError(f"Could not reach RulZ LLM Suite at {base}. Start LLM Suite and turn on its API server "
-                        f"(Developer tab), or check server_url.")
+    return RuntimeError(f"Could not reach RulZ LLM Suite at {_shown(base)}. Start LLM Suite and turn on its API server "
+                        f"(Developer tab), or check server_url and {URL_ENV}.")
 
 
 def _get(base, path, key, params=None):
@@ -301,7 +294,7 @@ def _get(base, path, key, params=None):
     except (requests.ConnectionError, requests.Timeout):
         raise _unreachable(base) from None
     except requests.RequestException as e:
-        raise RuntimeError(f"The connection to RulZ LLM Suite at {base} broke ({type(e).__name__}).") from None
+        raise RuntimeError(f"The connection to RulZ LLM Suite at {_shown(base)} broke ({type(e).__name__}).") from None
 
 
 def list_models(base, key):
@@ -311,13 +304,13 @@ def list_models(base, key):
         raise RuntimeError(_KEY_HELP)
     if response.status_code != 200:
         raise RuntimeError(f"RulZ LLM Suite answered the model list request with HTTP {response.status_code}: "
-                           f"{_error_message(response.text)}. Check server_url: it must be LLM Suite's API server.")
+                           f"{_error_message(response.text, key)}. Check server_url: it must be LLM Suite's API server.")
     try:
         payload = response.json()
         _local_entries(payload)
         return payload
     except ValueError:
-        raise RuntimeError(f"RulZ LLM Suite at {base} did not send a model list. Check server_url: it must be "
+        raise RuntimeError(f"RulZ LLM Suite at {_shown(base)} did not send a model list. Check server_url: it must be "
                            f"LLM Suite's API server.") from None
 
 
@@ -526,9 +519,9 @@ def _build_request(model, level, system_prompt, prompt, images, max_tokens, temp
 
 # ---- reading the answer ----
 
-def _http_error(status, text, model):
+def _http_error(status, text, model, key=""):
     """The RuntimeError for an HTTP error reply `text` (JSON or not) with status `status`."""
-    detail = _error_message(text)
+    detail = _error_message(text, key)
     if status == 401:
         return RuntimeError(f"{_KEY_HELP} ({detail})")
     if status == 404:
@@ -548,10 +541,10 @@ def _http_error(status, text, model):
 def _transport_error(exc, base, model):
     """The RuntimeError for an exception the worker met. Its text is not used: it may name the request."""
     if is_read_timeout(exc):  # a ConnectTimeout is a ConnectionError: "lost the connection" below
-        return RuntimeError(f"RulZ LLM Suite at {base} did not answer for {model} in time (timed out after "
+        return RuntimeError(f"RulZ LLM Suite at {_shown(base)} did not answer for {model} in time (timed out after "
                             f"{TIMEOUT[1]} s). Try again, or lower max_tokens.")
     if isinstance(exc, requests.ConnectionError):
-        return RuntimeError(f"Lost the connection to RulZ LLM Suite at {base} while {model} was answering. "
+        return RuntimeError(f"Lost the connection to RulZ LLM Suite at {_shown(base)} while {model} was answering. "
                             f"Check that LLM Suite is still running.")
     if isinstance(exc, requests.RequestException):
         return RuntimeError(f"The connection to RulZ LLM Suite broke while {model} was answering ({type(exc).__name__}).")
@@ -613,8 +606,8 @@ def _stream_worker(q, stop, url, headers, data):
 class _Answer:
     """What the chunks of one reply add up to."""
 
-    def __init__(self, model):
-        self.asked = model
+    def __init__(self, model, key=""):
+        self.asked, self.key = model, key  # the key only to keep it out of messages
         self.text, self.thinking = [], []
         self.served = None
         self.finish = self.usage = self.timings = None
@@ -632,7 +625,7 @@ class _Answer:
             err = obj["error"]
             message = err.get("message") if isinstance(err, dict) else err
             raise RuntimeError(f"LLM Suite / llama-server reported an error while {self.asked} was answering: "
-                               f"{_short(message, 300) if message else 'no message given'}")
+                               f"{_short(_without_key(message, self.key), 300) if message else 'no message given'}")
         if isinstance(obj.get("usage"), dict):
             self.usage = obj["usage"]
         if isinstance(obj.get("timings"), dict):
@@ -691,7 +684,7 @@ def _request(base, model, key, body):
                              "Accept-Encoding": "identity"})
     data = json.dumps(body).encode("utf-8")
     q, stop = queue.Queue(), llm_common.StopSignal()
-    answer, complete = _Answer(model), False
+    answer, complete = _Answer(model, key), False
     try:
         comfy.model_management.throw_exception_if_processing_interrupted()
         threading.Thread(target=_stream_worker, args=(q, stop, f"{base}/v1/chat/completions", headers, data),
@@ -717,14 +710,14 @@ def _request(base, model, key, body):
                     reply = json.loads(event[1])
                 except ValueError:
                     raise RuntimeError(f"RulZ LLM Suite sent a reply for {model} that is neither a stream nor JSON: "
-                                       f"{_short(event[1], 200)}") from None
+                                       f"{_short(_without_key(event[1], key), 200)}") from None
                 answer.feed(reply, "message")
                 complete = True
                 break
             elif answer.finish is not None:
                 break  # the connection broke after the end of the answer: only token counts are missing
             elif kind == "http":
-                raise _http_error(event[1], event[2], model)
+                raise _http_error(event[1], event[2], model, key)
             elif kind == "stalled":
                 raise RuntimeError(f"RulZ LLM Suite sent only keep-alive pings and no answer from {model} for "
                                    f"{STALL_LIMIT / 60:g} minutes. Check in LLM Suite that the model still works, "
@@ -815,9 +808,12 @@ class RulZLLMSuiteVision:
                 "image": ("IMAGE", {"tooltip": "A picture, or a batch of pictures, to ask about. Needs a vision model loaded with its mmproj file. Can stay empty for a text-only question."}),
                 "image_mode": (IMAGE_MODES, {"default": IMAGE_MODES[0],
                                              "tooltip": "What an image batch means: every image in one request, or the prompt asked once per image."}),
-                "server_url": ("STRING", {"default": _default_url(),
-                                          "tooltip": "Where RulZ LLM Suite's API server listens (Developer tab). With or without a "
-                                                     "trailing slash or /v1."}),
+                "server_url": ("STRING", {"default": "",
+                                          "tooltip": "Where RulZ LLM Suite's API server listens (Developer tab). Leave it empty for "
+                                                     "http://127.0.0.1:1234, or for the address in the RULZ_LLM_SUITE_URL "
+                                                     "environment variable when that is set. No other address is used, because a "
+                                                     "workflow could send your prompt and images anywhere: for another PC or port, "
+                                                     "set that variable and restart ComfyUI."}),
                 "api_key": ("STRING", {"default": "",
                                        "tooltip": "The API key of LLM Suite's API server, only needed when you set one there. WARNING: a "
                                                   "key typed here is saved in the workflow file and in the metadata of every PNG "
@@ -848,7 +844,7 @@ class RulZLLMSuiteVision:
             return ""
         try:
             base = _base_url(url)
-            key = _key_for(base, str(_at(api_key, 0, "") or ""))  # the same key as the run
+            key = _checked_key(str(_at(api_key, 0, "") or ""))  # the same key as the run
         except (ValueError, RuntimeError):  # the run itself says what is wrong with them
             return ""
         return _loaded_now(base, key)
@@ -901,7 +897,7 @@ class RulZLLMSuiteVision:
                 jobs.append((text, system, frames, number))
         llm_common.check_not_empty("RulZ LLM Suite Vision", jobs)
 
-        key = _key_for(base, widget_key, warn=True)
+        key = _checked_key(widget_key)
         entry = pick_model(list_models(base, key), wanted)
         shown, sent = entry["id"], _sent_id(entry)
         has_images = any(job[2] for job in jobs)

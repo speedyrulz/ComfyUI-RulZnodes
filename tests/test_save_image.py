@@ -164,3 +164,20 @@ def test_existing_caption_also_triggers_a_new_number(mod, dirs):
     open(os.path.join(dirs["output"], "t.txt"), "w").close()
     assert _save(mod, filename="t", caption="x")["result"] == ("t (1).png",)
     assert _save(mod, filename="u")["result"] == ("u.png",)  # no caption: only the image name counts
+
+
+@pytest.mark.parametrize("extension", ["/../../custom_nodes/evil.py", ".py", "", None])
+def test_a_connected_caption_extension_cannot_choose_another_file(mod, dirs, extension):
+    os.mkdir(os.path.join(dirs["output"], "ok"))
+    with pytest.raises(ValueError, match="caption_extension"):
+        _save(mod, filename="ok", caption="print(1)", caption_extension=extension)
+    assert os.listdir(dirs["output"]) == ["ok"]
+
+
+@pytest.mark.parametrize("lists", [False, True])
+def test_a_connected_number_is_ignored(mod, dirs, lists):
+    wrap = (lambda v: [v]) if lists else (lambda v: v)
+    node = mod.RulZSaveImage()
+    node.save_items(wrap(torch.zeros(1, 8, 8, 3)), filename=wrap("ok"), caption=wrap("text"),
+                    number=wrap("/../../escape"))
+    assert sorted(os.listdir(dirs["output"])) == ["ok.png", "ok.txt"]

@@ -727,6 +727,7 @@ def suite(serve, monkeypatch):
     if hasattr(lsv, "_LAST_LOADED"):
         monkeypatch.setattr(lsv, "_LAST_LOADED", {})
     monkeypatch.setattr(lsv, "_NO_ANSWER", {}, raising=False)
+    monkeypatch.setenv("RULZ_LLM_SUITE_URL", state.server.url)
     return state
 
 
@@ -758,15 +759,16 @@ def test_a_model_picked_by_name_is_not_looked_up(suite):
 def test_the_look_up_never_raises_and_never_waits_long(serve, monkeypatch):
     silent = serve(lambda conn, _request: time.sleep(4))
     monkeypatch.setattr(lsv, "_LAST_LOADED", {}, raising=False)
-    monkeypatch.setenv("RULZ_LLM_SUITE_URL", "http://127.0.0.1:1")  # "" is the default address: not the user's own server
     started = time.monotonic()
     for url in (silent.url, "ftp://nowhere", "http://127.0.0.1:1", ""):
+        monkeypatch.setenv("RULZ_LLM_SUITE_URL", url or "http://127.0.0.1:1")  # "" alone is the user's own server
         assert lsv.RulZLLMSuiteVision.IS_CHANGED(model=["loaded model"], server_url=[url], api_key=["bad key"]) == ""
     assert time.monotonic() - started < 6
 
 
 def test_one_unanswered_look_up_counts_for_every_node_of_the_workflow(serve, monkeypatch):
     silent = serve(lambda conn, _request: time.sleep(4))
+    monkeypatch.setenv("RULZ_LLM_SUITE_URL", silent.url)
     monkeypatch.setattr(lsv, "_LAST_LOADED", {silent.url: "lib/gemma.gguf"}, raising=False)
     monkeypatch.setattr(lsv, "_NO_ANSWER", {}, raising=False)
     monkeypatch.setattr(lsv, "NO_ANSWER_FOR", 0.5, raising=False)
