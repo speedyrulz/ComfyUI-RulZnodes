@@ -37,9 +37,9 @@ NO_TEXT = {"WanModel", "LTXVModel", "GeneralDIT", "MiniTrainDIT", "Kandinsky5"}
 TEXT_FIRST = {"Flux", "Chroma", "QwenImageTransformer2DModel", "MageFlowTransformer2DModel"}
 KNOWN = NO_TEXT | TEXT_FIRST | {"MiniMaxH3Model", "PAN2", "SingleStreamDiT", "HunyuanVideo", "NextDiT", "Flux3",
                                 "HiDreamImageTransformer2DModel", "JoyImageTransformer3DModel"}
-# The kernel gets the rows of a last key block wrong when that block holds only a few keys: by 50% for 1 key and 10% for
-# 6, against 5 to 8% elsewhere, and no more than elsewhere from 16 on (its CPU emulation against exact attention).
-SHORT_BLOCK = 16
+# The kernel gets the rows of a last key block wrong when that block holds only a few keys, more so in long sequences: by
+# about 60% for 8 keys of 5000, against 6% elsewhere. From about 20 keys on it is as good as elsewhere.
+SHORT_BLOCK = 32
 
 
 def _is_oom(error):

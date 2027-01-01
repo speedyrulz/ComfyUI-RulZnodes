@@ -99,7 +99,7 @@ def test_output_is_the_models_own_attention(seen, by_head, keep_heads, batch, dt
 
 
 def test_text_rows_move_to_the_front(seen):
-    q, k, v = qkv()
+    q, k, v = qkv(1536)
     patch = make_patch()
     patch.override(core_attention, q, k, v, HEADS, transformer_options=step(patch, ("back", 100, None)))
     rows = k.unflatten(2, (HEADS, 128))
@@ -180,11 +180,11 @@ def test_the_attention_patch_before_it_serves_the_rest(seen):
 
     patch = make_patch(previous)
     override = patch.override
-    q, k, v = qkv()
+    q, k, v = qkv(1536)
     override(core_attention, q, k, v, HEADS, transformer_options=step(patch, ("front", 50, None)))
     assert used == [(1, HEADS, 50, 128)]      # the text rows
     override(core_attention, q, k, v, HEADS, transformer_options={})
-    assert used[1:] == [(1, 1500, HEADS * 128)]
+    assert used[1:] == [(1, 1536, HEADS * 128)]
 
 
 class Container:
@@ -234,7 +234,7 @@ def test_an_earlier_node_below_another_patch_stays_out(seen):
     assert not seen
 
 
-@pytest.mark.parametrize("tokens, last", [(1537, 1), (1551, 15), (1552, 0), (1536, 0)])
+@pytest.mark.parametrize("tokens, last", [(1537, 1), (1567, 31), (1568, 0), (1536, 0)])
 def test_the_rows_of_a_short_last_block_are_computed_exactly(seen, monkeypatch, tokens, last):
     fake = kernel.attention
 
