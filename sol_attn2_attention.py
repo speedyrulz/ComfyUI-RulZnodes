@@ -256,7 +256,8 @@ class SolAttn2Patch:
             return None
         exact = exact_rows(step.rows, options, tokens)
         if exact is None:
-            self.log_once(("declined", tokens), f"attention over {tokens} tokens runs dense, it is not the picture's or its text was not found")
+            if options.get("block_type") is not None or options.get("block_index") is not None:   # else a refiner, as expected
+                self.log_once(("declined", tokens), f"attention over {tokens} tokens runs dense, its text was not found")
             return None
         if sol_attn2.unsupported_reason(q.device) is not None:
             return None
