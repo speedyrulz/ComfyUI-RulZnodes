@@ -46,7 +46,7 @@ import comfy.utils
 import folder_paths
 from server import PromptServer
 
-from .load_image_heic import LoadImageWithFilenameHEIC, _list_images
+from .load_image_heic import LoadImageWithFilenameHEIC, _list_images, image_problem
 
 DEFAULT_DEVICE = "default"
 LABEL_MAX_SIDE = 1024  # longest side of the label map sent to the frontend
@@ -1147,13 +1147,16 @@ class RulZPersonSelect:
         return LoadImageWithFilenameHEIC.IS_CHANGED(image)
 
     @classmethod
-    def VALIDATE_INPUTS(cls, image, device=DEFAULT_DEVICE, mode=MODES[0]):
+    def VALIDATE_INPUTS(cls, image=None, device=DEFAULT_DEVICE, mode=MODES[0]):
         # Taking `device` here skips ComfyUI's "Value not in list" check for it:
         # a saved GPU that is now numbered differently, or missing, is resolved
         # by name or falls back to the main GPU in _target_device. The same goes
         # for `mode`, which an older workflow can have empty (_mode).
-        if not folder_paths.exists_annotated_filepath(image):
-            return f"'{image}' was not found in ComfyUI's input folder. Pick another file or upload it again."
+        # None: connected, so _image_path() checks it. Not in the request at all (the dropdown is empty): ComfyUI
+        # says that image is missing. A message from here would be listed under device and mode instead.
+        problem = image is not None and image_problem(image)
+        if problem:
+            return problem
         if mode and mode not in MODES:
             return f"mode: '{mode}' not in {MODES}"
         return True

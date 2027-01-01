@@ -287,7 +287,7 @@ const CSS = `
 .rulz-ib-count b { display: block; font-size: 22px; line-height: 1.1; color: var(--fg-color, #ddd); }
 /* The lower part of the counter's box. Three lines are always kept for it, so the button below does not move
    when the text comes and goes. */
-.rulz-ib-why { min-height: 3.9em; margin-top: -6px; padding: 0 2px 6px; border-radius: 0 0 6px 6px;
+.rulz-ib-why { min-height: calc(3.9em + 6px); margin-top: -6px; padding: 0 2px 6px; border-radius: 0 0 6px 6px;
   background: var(--comfy-input-bg, #222); font-size: 12px; line-height: 1.3; color: var(--fg-color, #ddd);
   overflow-wrap: anywhere; }
 .rulz-ib button.rulz-ib-load { padding: 12px 2px; font-size: 13px; font-weight: 600; white-space: normal;
@@ -889,7 +889,7 @@ async function loadSelected() {
       const n = t.send(node, data.files);
       toast("success", `${t.done(n, t.title)}${note}.`);
       if (left) {
-        const others = `the other ${left} you selected ${left === 1 ? "was" : "were"} left out`;
+        const others = left === 1 ? "the other image you selected was left out" : `the other ${left} you selected were left out`;
         toast("warn", `${t.title} takes ${plural(t.max)}: ${others}.`);
       }
       const failed = new Set(data.failed ?? []); // these stay selected, to try again
@@ -1049,14 +1049,21 @@ function rove(container, selector) {
 rove(list, ".rulz-ib-item");
 rove(dirList, ".rulz-ib-dir");
 
+// Typing and editing keys stay in the text box: ComfyUI would use them for the canvas. Its other Ctrl shortcuts,
+// such as Ctrl+Enter to run and Ctrl+S to save, go on to it. (With Alt too it is AltGr, which types a character.)
+function keepEditingKeys(e) {
+  const shortcut = (e.ctrlKey || e.metaKey) && !e.altKey;
+  if (!shortcut || /^([acvxyz]|Backspace|Delete|Insert|Home|End|Arrow.+)$/i.test(e.key)) e.stopPropagation();
+}
+
 pathInput.addEventListener("keydown", (e) => {
-  if (e.key === "Enter") open(pathInput.value); // the server trims it, unless the name really ends in a space
+  if (e.key === "Enter" && !e.ctrlKey && !e.metaKey) open(pathInput.value); // the server trims it, unless the name really ends in a space
   if (e.key === "Escape" && dir !== null) {
     pathInput.value = dir; // back to the folder being shown
     showPathEnd();
     updateCount();
   }
-  e.stopPropagation(); // keep ComfyUI's canvas shortcuts out of the text box
+  keepEditingKeys(e);
 });
 pathInput.addEventListener("input", updateCount); // "Use this folder" takes a typed path too
 pathInput.addEventListener("blur", showPathEnd);
@@ -1089,7 +1096,7 @@ searchInput.addEventListener("keydown", (e) => {
     searchText = searchInput.value;
     refilter();
   }
-  e.stopPropagation(); // keep ComfyUI's canvas shortcuts out of the text box
+  keepEditingKeys(e);
 });
 subfoldersBox.onchange = () => {
   subfolders = subfoldersBox.checked;

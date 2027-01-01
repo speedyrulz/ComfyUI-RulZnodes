@@ -148,7 +148,8 @@ ComfyUI frontend with sidebar tabs; on an older one the console says the browser
   End, Enter or Space selects the range, Ctrl+A (Cmd+A on a Mac) selects every image the search shows and Esc clears
   the selection. The folder list is one Tab step too: the up and down arrows move between folders, Home and End go to the
   first and last, and Enter or Space opens one. While the focus is anywhere in the pane, these keys, Delete and Backspace do not reach ComfyUI's canvas, so
-  they never select or delete nodes.
+  they never select or delete nodes. ComfyUI's other shortcuts, such as Ctrl+Enter to run and Ctrl+S to save, work from every
+  part of the pane, the path and search boxes included.
 - The **To:** menu picks the node the images go to. The pane remembers it. The main button beside the thumbnails is named
   after what it does for that node. When it is greyed out because nothing is selected or no folder is
   open, a line above it says what to do first.

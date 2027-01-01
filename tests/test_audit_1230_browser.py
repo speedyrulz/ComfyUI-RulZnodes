@@ -238,7 +238,7 @@ pick("RulZPersonSelect"); choose(2); await loadSelected();
 console.log(JSON.stringify(toasts.map((t) => t[1])));
 """)
     assert out[0].startswith("Set 1 slot of RulZ Load Image (HEIC) - Reference (added")
-    assert out[2] == "RulZ Person Select (SAM3) takes 1 image: the other 1 you selected was left out."
+    assert out[2] == "RulZ Person Select (SAM3) takes 1 image: the other image you selected was left out."
 
 
 @needs_node

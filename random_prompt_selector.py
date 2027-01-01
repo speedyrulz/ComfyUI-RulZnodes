@@ -185,7 +185,7 @@ class RandomPromptSelector:
     CATEGORY = "RulZnodes"
 
     @classmethod
-    def VALIDATE_INPUTS(cls, prompt_file):
+    def VALIDATE_INPUTS(cls, prompt_file=""):  # "": the browser leaves an empty dropdown out of the request
         # Naming `prompt_file` here makes ComfyUI skip its dropdown check for that input only, which would list
         # every file instead of saying what is wrong. So the same check is made here, on a fresh list: nothing
         # outside the input folder passes. No **kwargs: with them ComfyUI would skip the checks of every input.
