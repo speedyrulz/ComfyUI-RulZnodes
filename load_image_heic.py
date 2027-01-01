@@ -35,6 +35,20 @@ def _list_images():
     return sorted(files)
 
 
+NO_IMAGE = "No image is selected. Pick or upload one."
+
+
+def _not_found(image):
+    return f"'{image}' was not found in ComfyUI's input folder. Pick another file or upload it again."
+
+
+def image_problem(image):
+    """What is wrong with the picked image name, or None."""
+    if not isinstance(image, str) or not image:
+        return NO_IMAGE
+    return None if folder_paths.exists_annotated_filepath(image) else _not_found(image)
+
+
 class LoadImageWithFilenameHEIC:
     node_label = "RulZ Load Image (HEIC)"  # the name an error starts with
 
@@ -59,7 +73,12 @@ class LoadImageWithFilenameHEIC:
     FUNCTION = "load_image"
 
     def load_image(self, image, first_frame_only=False):
+        # Checked here too: a name from a connected node is not known when the inputs are validated.
+        if not isinstance(image, str) or not image:
+            raise ValueError(f"{self.node_label}: {NO_IMAGE}")
         image_path = folder_paths.get_annotated_filepath(image)
+        if not os.path.exists(image_path):
+            raise ValueError(f"{self.node_label}: {_not_found(image)}")
         try:
             output_image, output_mask = decode_image_file(image_path, first_frame_only)
         except (ImageReadError, CutOffHeicError) as e:
@@ -71,14 +90,16 @@ class LoadImageWithFilenameHEIC:
 
     @classmethod
     def IS_CHANGED(cls, image):
+        if image is None:  # from a connected node, not known yet: NaN never equals the last run's value
+            return float("nan")
         image_path = folder_paths.get_annotated_filepath(image)
         return image_utils.hash_file(hashlib.sha256(), image_path).hexdigest()
 
     @classmethod
-    def VALIDATE_INPUTS(cls, image):
-        if not folder_paths.exists_annotated_filepath(image):
-            return f"'{image}' was not found in ComfyUI's input folder. Pick another file or upload it again."
-        return True
+    def VALIDATE_INPUTS(cls, image=""):
+        # None: connected, so load_image() checks it. The browser leaves an empty dropdown out of the request,
+        # so without a default this would fail on the missing argument instead of saying what to do.
+        return image is None or image_problem(image) or True
 
 
 class LoadImageBatchHEIC(LoadImageWithFilenameHEIC):
@@ -154,17 +175,20 @@ class LoadImageBatchHEIC(LoadImageWithFilenameHEIC):
         entries = cls._entries(image, True, image_list)
         if output_mode is None and image not in entries:
             entries = [image, *entries]
+        if None in entries:  # the image comes from a connected node
+            return float("nan")
         for entry in entries:
             m.update(super().IS_CHANGED(entry).encode())
         return m.digest().hex()
 
     @classmethod
-    def VALIDATE_INPUTS(cls, image, output_mode=False, image_list=""):
+    def VALIDATE_INPUTS(cls, image="", output_mode=False, image_list=""):
         # In list mode only the files that will be loaded are checked: `image` is
         # unused when the list has entries.
         for entry in cls._entries(image, output_mode, image_list):
-            if not folder_paths.exists_annotated_filepath(entry):
-                return f"'{entry}' was not found in ComfyUI's input folder. Pick another file or upload it again."
+            problem = entry is not None and image_problem(entry)  # None: connected
+            if problem:
+                return problem
         return True
 
 

@@ -205,6 +205,16 @@ def prepared_patches(prepared, model, parts, part):
     return prepared[part]
 
 
+def lora_problem(lora_name):
+    """What is wrong with the picked file, or None. Naming lora_name in VALIDATE_INPUTS makes ComfyUI skip its own
+    dropdown check, so this makes the same one. None: the name comes from a connected node."""
+    if lora_name is None or lora_name in folder_paths.get_filename_list("loras"):
+        return None
+    if not lora_name:
+        return "No adapter file is selected. Put a RulZ AI Trainer combined file in models/loras, press R, then pick it."
+    return f"'{lora_name}' was not found in models/loras. Pick another file, or put it there and press R."
+
+
 class RulZOFTLoRALoader:
     def __init__(self):
         self.loaded = None  # (path, layout, parts, metadata) of the last file
@@ -254,6 +264,10 @@ class RulZOFTLoRALoader:
         "oft lokr", "lora lokr", "oft lora lokr", "oft + lora + lokr", "lokr", "combined adapter",
         "rulz oft lora lokr loader",
     ]
+
+    @classmethod
+    def VALIDATE_INPUTS(cls, lora_name=""):  # "": the browser leaves an empty dropdown out of the request
+        return lora_problem(lora_name) or True
 
     @classmethod
     def IS_CHANGED(cls, lora_name=None, **kwargs):

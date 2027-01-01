@@ -23,7 +23,7 @@ import comfy.lora
 import comfy.model_management
 import folder_paths
 
-from .oftlora_loader import PART_LABELS, PART_ORDER, RulZOFTLoRALoader, prepared_patches
+from .oftlora_loader import PART_LABELS, PART_ORDER, RulZOFTLoRALoader, lora_problem, prepared_patches
 
 MAX_VALUES = 32
 STRENGTH_LIMIT = 100.0
@@ -137,6 +137,10 @@ class RulZStrengthSweep:
         "strength sweep", "lora sweep", "oft sweep", "lokr sweep", "lora strength comparison", "xy plot lora",
         "compare lora strengths", "rulz sweep", "adapter strength list",
     ]
+
+    @classmethod
+    def VALIDATE_INPUTS(cls, lora_name=""):  # "": the browser leaves an empty dropdown out of the request
+        return lora_problem(lora_name) or True
 
     @classmethod
     def IS_CHANGED(cls, lora_name=None, **kwargs):
