@@ -9,7 +9,8 @@
 
 <p align="center">
   A pack of ComfyUI nodes for loading images (including HEIC), masking and cropping, resizing, skin cleanup,
-  faster Qwen Image 2.1 sampling, and text generation with local or cloud language models.
+  faster
+  sampling, LoRA tools, and text generation with local or cloud language models.
 </p>
 
 ## Install
@@ -27,14 +28,21 @@ pip install -r ComfyUI-RulZnodes/requirements.txt
 
 Then restart ComfyUI and hard-refresh the browser. All nodes are in the **RulZnodes** category.
 
-`requirements.txt` installs `pillow-heif` (HEIC/HEIF support; without it the HEIC loaders handle the usual
-formats only and the console says so) and `anthropic` (only for RulZ Claude Vision). Nothing else is installed
-for you. Both have a minimum version (pillow-heif 1.3.0, anthropic 0.108.0), so running the `pip install`
-again after an update also upgrades a copy that is too old.
+`requirements.txt` installs two packages and nothing else:
+
+| Package | Minimum version | Used for |
+|---|---|---|
+| `pillow-heif` | 1.3.0 | HEIC/HEIF support. Without it the HEIC loaders handle the usual formats only and the console says so. |
+| `anthropic` | 0.108.0 | RulZ Claude Vision only. |
+
+After an update, run the `pip install` again: it also upgrades a copy that is too old.
 
 ## Nodes
 
-Click a node for its full reference.
+Click a node for its full reference. The same pages are on the
+[wiki](https://github.com/speedyrulz/ComfyUI-RulZnodes/wiki).
+
+### Loading and saving images
 
 | Node | What it does |
 |---|---|
@@ -45,12 +53,22 @@ Click a node for its full reference.
 | [**RulZ Simple Load Image Batch**](docs/image-loading.md#rulz-simple-load-image-batch) | Steps through a folder (HEIC too, subfolders optional) one image per run and resumes where it stopped. |
 | [**RulZ Dataset Check**](docs/image-loading.md#rulz-dataset-check) | Finds blurry, too small and duplicate images in a training dataset and sorts them out, with a report. |
 | [**RulZ Save Image**](docs/image-loading.md#rulz-save-image) | Saves under the loader's file name as PNG, JPEG or WebP, with an optional caption `.txt` for datasets. |
+
+### Masking, cropping and editing images
+
+| Node | What it does |
+|---|---|
 | [**RulZ Mask Intelligent Crop**](docs/image-editing.md#rulz-mask-intelligent-crop) | Crops to a mask with padding, an aspect limit and divisible-by snapping. |
 | [**RulZ Mask Stitch**](docs/image-editing.md#rulz-mask-stitch) | Pastes an edited crop back into the original, resized and feathered; can combine one crop per person into one image. |
 | [**RulZ Resize Image Advanced**](docs/image-editing.md#rulz-resize-image-advanced) | Resize Image v2 with megapixel, scale-factor and input-size targets, and a horizontal flip. |
 | [**RulZ DeskinTexture**](docs/image-editing.md#rulz-deskintexture) | Removes honeycomb skin texture and restores natural grain. |
 | [**RulZ Person Select (SAM3)**](docs/image-editing.md#rulz-person-select-sam3) | Click a person in the preview to get a mask of them and a mask of everyone else, or get one mask per person with no clicking. |
 | [**RulZ Labeled Grid**](docs/image-editing.md#rulz-labeled-grid) | Puts images in one grid picture with a label under each, for example the results of a strength sweep. |
+
+### Models, LoRAs and sampling
+
+| Node | What it does |
+|---|---|
 | [**RulZ Disable Comfy Compiler**](docs/model-tools.md#rulz-disable-comfy-compiler) | Per-workflow replacement for the `--disable-comfy-compiler` flag. |
 | [**RulZ Qwen Sparse Sage Attention**](docs/model-tools.md#rulz-qwen-sparse-sage-attention) | Block-sparse SageAttention for Qwen Image 2.1, about 23% faster steps at 4 MP. |
 | [**RulZ Sol-Attn2 Sparse Attention**](docs/model-tools.md#rulz-sol-attn2-sparse-attention) | NVIDIA's 4-bit block-sparse attention for long videos and very large pictures on RTX 50 cards, about 30% faster steps at 4 MP. |
@@ -59,6 +77,11 @@ Click a node for its full reference.
 | [**RulZ OFT + LoRA + LoKr Sweep**](docs/model-tools.md#rulz-oft--lora--lokr-sweep) | Renders one prompt at several strengths of such a file in one queue, all parts together or one at a time. |
 | [**RulZ Late LoRA Start**](docs/model-tools.md#rulz-late-lora-start) | Keeps LoRAs off for the first, noisiest steps, so the base model sets the composition and seeds differ more. |
 | [**RulZ KSampler Step**](docs/model-tools.md#rulz-ksampler-step) | KSampler that can select the next sampler and / or scheduler in the list after each run. |
+
+### Text and prompts
+
+| Node | What it does |
+|---|---|
 | [**RulZ Random Prompt Selector**](docs/text-and-prompts.md#rulz-random-prompt-selector) | A line from a text file of prompts, at random or in order, with `{a\|b}` and `__file__` wildcards. |
 | [**RulZ Generate Text**](docs/text-and-prompts.md#rulz-generate-text) | Writes several answers in one pass; eight take about as long as one. |
 | [**RulZ Claude Vision**](docs/text-and-prompts.md#rulz-claude-vision) | Asks Claude about images through the Anthropic API (paid). |
@@ -73,8 +96,8 @@ Some nodes need more than the install above:
 | Node | Needs |
 |---|---|
 | RulZ Person Select (SAM3) | A ComfyUI version with built-in SAM 3 support and a SAM 3 or SAM 3.1 checkpoint in `models/checkpoints`. |
-| RulZ Qwen Sparse Sage Attention | SageAttention 2.1 or newer (`sageattention`), an RTX 40 or RTX 50 GPU, the CUDA toolkit (`nvcc`), `ninja` and a C++ compiler. |
-| RulZ Sol-Attn2 Sparse Attention | An RTX 50 card, `nvcc` 12.8 or newer (from the CUDA toolkit or pip) and a C++ compiler. |
+| RulZ Qwen Sparse Sage Attention | SageAttention 2.1 or newer (`sageattention`), an RTX 40, RTX 50 or DGX Spark GPU, the CUDA toolkit (`nvcc`), `ninja` and a C++ compiler. |
+| RulZ Sol-Attn2 Sparse Attention | An RTX 50 or RTX PRO Blackwell card, `nvcc` 12.8 or newer (from the CUDA toolkit or pip) and a C++ compiler. |
 | RulZ Resize Image Advanced (`nvidia_rtx_vsr` method only) | The `nvidia-vfx` library and an NVIDIA RTX GPU. |
 | RulZ Generate Text | A ComfyUI version with the built-in **Generate Text** node and a text encoder that writes text. Its speed needs an NVIDIA GPU. |
 | RulZ Claude Vision | An Anthropic API key. |
