@@ -139,3 +139,20 @@ def test_is_changed_follows_wildcard_files_only_when_on(rps, dirs):
     _write(dirs, "wildcards/w.txt", ["two"])
     assert cls.IS_CHANGED("p.txt", 0) == off
     assert cls.IS_CHANGED("p.txt", 0, "random", True) != on
+
+
+def test_a_connected_file_name_cannot_leave_the_input_folder(rps, dirs, tmp_path):
+    (tmp_path / "secret.txt").write_text("SECRET")
+    (tmp_path / "input2").mkdir()
+    (tmp_path / "input2" / "a.txt").write_text("SECRET")
+    _write(dirs, "key.pem", ["SECRET"])
+    for name in (str(tmp_path / "secret.txt"), "../secret.txt", "x/../../secret.txt", "../input2/a.txt", "key.pem", "", None):
+        with pytest.raises(ValueError, match="not found in the input folder|no prompt file is selected"):
+            _run(rps, file=name)
+        assert rps.RandomPromptSelector.IS_CHANGED(name, 0) != rps.RandomPromptSelector.IS_CHANGED(name, 0)
+
+
+def test_a_connected_file_name_inside_the_input_folder_works(rps, dirs):
+    _write(dirs, "sub/s.txt", ["hello"])
+    for name in ("sub/s.txt", os.path.join(dirs["input"], "sub", "s.txt")):
+        assert _run(rps, file=name)[0] == "hello"

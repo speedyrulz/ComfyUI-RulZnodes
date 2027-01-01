@@ -73,23 +73,33 @@ def _ip(text):
     return getattr(ip, "ipv4_mapped", None) or ip
 
 
-def _names_an_address(netloc):
-    """Whether a Host is localhost or an IP address. A name could be that of a website whose DNS points here."""
+def _host(netloc):
+    """The IP address in a Host such as localhost:8188, or None for any other name: that could be a website whose DNS
+    points here."""
     try:
-        host = urlsplit(f"//{netloc}").hostname or ""
+        name = urlsplit(f"//{netloc}").hostname or ""
     except ValueError:
-        return False
-    return host == "localhost" or _ip(host) is not None
+        return None
+    return _ip("127.0.0.1" if name == "localhost" else name)
 
 
 def _from_this_pc(request):
     """Whether the request comes from a page of ComfyUI opened on the PC that runs it. When in doubt: no."""
     headers = request.headers
-    if any(name in headers for name in _PROXY_HEADERS) or headers.get("Sec-Fetch-Site") == "cross-site":
+    if any(name in headers for name in _PROXY_HEADERS):
         return False
-    if not _names_an_address(headers.get("Host", "")):
+    if headers.get("Sec-Fetch-Site", "same-origin") not in ("same-origin", "none"):
         return False
-    if "Origin" in headers and not _names_an_address(headers["Origin"].partition("://")[2]):
+    netloc = headers.get("Host", "").lower()
+    host = _host(netloc)
+    if host is None:
+        return False
+    # The page that asks must be ComfyUI's own, not one that another address or port serves.
+    pages = [headers[name] for name in ("Origin", "Referer") if name in headers]
+    try:
+        if any(urlsplit(page).netloc.lower() != netloc for page in pages):
+            return False
+    except ValueError:
         return False
     transport = request.transport
     peer = transport.get_extra_info("peername") if transport is not None else None
@@ -97,8 +107,13 @@ def _from_this_pc(request):
     if not isinstance(peer, tuple) or not isinstance(own, tuple):
         return False
     peer, own = _ip(peer[0]), _ip(own[0])
-    # The same address on both ends: this PC, opened by its network address.
-    return peer is not None and (peer.is_loopback or peer == own)
+    if peer is None:
+        return False
+    if host.is_loopback:
+        return peer.is_loopback
+    # This PC, opened by its network address, or by 0.0.0.0, the link ComfyUI prints with --listen. Browsers do not
+    # send Sec-Fetch-Site to those, so only the page's own address tells that no other website asks.
+    return bool(pages) and (peer == own == host or (peer.is_loopback and host.is_unspecified))
 
 
 def _allowed_folders(request):
@@ -455,8 +470,9 @@ def _error(status, message):
 def _cross_site(request):
     """True for a request that a page on another site made. ComfyUI refuses those
     itself unless it runs with --enable-cors-header; these routes can read any
-    folder on the PC, so they refuse them always. Browsers send this header on every
-    request; the pane's own requests are same-origin."""
+    folder on the PC, so they refuse them always. Browsers send this header to localhost
+    and https addresses only; at a network address _from_this_pc limits such a page to
+    the folders other devices may open. The pane's own requests are same-origin."""
     return request.headers.get("Sec-Fetch-Site", "").lower() == "cross-site"
 
 

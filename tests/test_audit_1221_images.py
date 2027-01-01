@@ -139,8 +139,9 @@ def test_cross_site_requests_are_refused(ib, tmp_path):  # noqa: F811
     assert run(ib.list_directory(_Get(headers=cross, path=str(tmp_path)))).status == 403
     assert run(ib.thumbnail(_Get(headers=cross, path=str(tmp_path / "a.png")))).status == 403
     assert run(ib.import_images(_Post({"paths": []}, headers=cross))).status == 403
-    for site in ("same-origin", "same-site", "none"):  # the pane itself, a dev frontend, a typed URL
-        assert run(ib.list_directory(_Get(headers={"Sec-Fetch-Site": site}, path=str(tmp_path)))).status == 200
+    # The pane itself, a typed URL, and a page of another port on this PC, which gets ComfyUI's own folders only.
+    for site, status in (("same-origin", 200), ("none", 200), ("same-site", 403)):
+        assert run(ib.list_directory(_Get(headers={"Sec-Fetch-Site": site}, path=str(tmp_path)))).status == status
     assert run(ib.list_directory(_Get(path=str(tmp_path)))).status == 200  # no header (not a browser)
 
 

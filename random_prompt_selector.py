@@ -17,7 +17,14 @@ def _list_text_files():
 
 
 def _file_path(prompt_file):
-    return os.path.join(folder_paths.get_input_directory(), prompt_file)
+    """The path of a .txt file in the input folder. Anything else is "not found": ComfyUI does not check a name that
+    comes from a connected node, and a workflow must not read other files of this PC."""
+    base = os.path.abspath(folder_paths.get_input_directory())
+    path = os.path.abspath(os.path.join(base, str(prompt_file or "")))
+    inside = os.path.normcase(path).startswith(os.path.normcase(os.path.join(base, "")))
+    if not inside or not path.lower().endswith(".txt"):
+        raise FileNotFoundError(prompt_file)
+    return path
 
 
 def _not_found(prompt_file):
@@ -189,7 +196,7 @@ class RandomPromptSelector:
         # Naming `prompt_file` here makes ComfyUI skip its dropdown check for that input only, which would list
         # every file instead of saying what is wrong. So the same check is made here, on a fresh list: nothing
         # outside the input folder passes. No **kwargs: with them ComfyUI would skip the checks of every input.
-        if prompt_file is None or prompt_file in _list_text_files():  # None: connected
+        if prompt_file is None or prompt_file in _list_text_files():  # None: connected, see _file_path
             return True
         return _not_found(prompt_file)
 

@@ -394,6 +394,8 @@ class RulZSaveImage:
 
     def save_items(self, images, **inputs):
         """One list item, or the whole lists when check_lazy_status asked for them."""
+        # Not an input of the node, but ComfyUI passes on whatever a workflow connects, and it is added to a path.
+        inputs.pop("number", None)
         if self._run is not None:
             self._run.saving = True
         lists = isinstance(images, (list, tuple))
@@ -419,6 +421,10 @@ class RulZSaveImage:
         """Save one image or batch. `number` is added to the name of a frame that was taken out of a batch."""
         if format not in EXTENSIONS:
             raise ValueError(f"RulZ Save Image: unknown format '{format}'.")
+        # ComfyUI does not check a choice that comes from a connected node, and this one becomes part of a path.
+        if caption_extension not in CAPTION_EXTENSIONS:
+            raise ValueError(f"RulZ Save Image: unknown caption_extension '{caption_extension}'. "
+                             f"Use {' or '.join(CAPTION_EXTENSIONS)}.")
         if images is None:
             raise ValueError(_NO_IMAGE)
         shape = tuple(getattr(images, "shape", ()))
